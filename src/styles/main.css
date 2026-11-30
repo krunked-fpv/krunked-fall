@@ -4033,7 +4033,7 @@ input[type='range'].kf-gp-focus {
 
 /* Narrow screens: keep the hub MENU button and title LOAD button on-screen.
    Hub top bar wraps (controls row first, badge below); title art-pack pill wraps. */
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px) {
   .kf-hub-top { flex-wrap: wrap; }
   .kf-hub-top > .kf-interactive:not(.kf-hub-badge) {
     order: -1;
