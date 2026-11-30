@@ -4031,6 +4031,23 @@ input[type='range'].kf-gp-focus {
   #app.kf-touch-active .kf-hub-station-prompt { bottom: calc(210px + env(safe-area-inset-bottom, 0px)); max-width: calc(100vw - 24px); }
 }
 
+/* Narrow screens: keep the hub MENU button and title LOAD button on-screen.
+   Hub top bar wraps (controls row first, badge below); title art-pack pill wraps. */
+@media (max-width: 760px) {
+  .kf-hub-top { flex-wrap: wrap; }
+  .kf-hub-top > .kf-interactive:not(.kf-hub-badge) {
+    order: -1;
+    flex: 1 1 100%;
+    justify-content: flex-end;
+  }
+  .kf-hub-top > .kf-hub-badge { flex: 1 1 100%; min-width: 0; }
+  #app.kf-touch-active .kf-hub-top .kf-btn { min-height: 40px; }
+  #app.kf-touch-active .kf-hub-dock { top: calc(158px + env(safe-area-inset-top, 0px)); }
+  .kf-title-topbar { flex-wrap: wrap; }
+  .kf-title-pack-dock { max-width: 100%; }
+  .kf-title-pack-pill { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
+}
+
 @media (min-width: 1200px) and (min-height: 680px) {
   .kf-touch-layer { --kf-stick-size: 124px; }
   .kf-touch-stick-zone-left { left: calc(22px + env(safe-area-inset-left, 0px)); bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
