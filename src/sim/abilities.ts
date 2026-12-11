@@ -103,14 +103,14 @@ export function triggerOutcastAbility(state: SimState, input: InputFrame): boole
 
   switch (p.outcastId) {
     case 'britta': {
-      // Pneumatic Dash: invulnerable burst dash + contact impact + wall smash
-      const dashSpd = 8.4;
-      p.dashTicks = 14;
+      // Pneumatic Dash: explosive invulnerable burst dash + generous grace i-frames + wall smash
+      const dashSpd = 9.2;
+      p.dashTicks = 12;
       p.dashVx = Math.cos(dirAngle) * dashSpd;
       p.dashVy = Math.sin(dirAngle) * dashSpd;
-      p.iframes = Math.max(p.iframes, 20);
-      p.abilityActiveTicks = 14;
-      addCameraTrauma(state, 0.22, Math.cos(dirAngle), Math.sin(dirAngle));
+      p.iframes = Math.max(p.iframes, 22);
+      p.abilityActiveTicks = 12;
+      addCameraTrauma(state, 0.24, Math.cos(dirAngle), Math.sin(dirAngle));
       break;
     }
 
@@ -507,11 +507,11 @@ export function stepOutcastAbilities(state: SimState, input: InputFrame): void {
       const e = state.enemies[i];
       if (e.hp > 0 && e.hitFlashTicks <= 0 && Math.hypot(e.x - p.x, e.y - p.y) <= p.radius + e.radius + 8) {
         const len = Math.hypot(p.dashVx, p.dashVy) || 1;
-        applyDamageToEnemy(state, e, 32 + bonusDashDmg + state.act * 6, {
+        applyDamageToEnemy(state, e, 36 + bonusDashDmg + state.act * 6, {
           isMelee: true,
           dirX: p.dashVx / len,
           dirY: p.dashVy / len,
-          knockback: 5.5,
+          knockback: 6.4,
         });
       }
     }

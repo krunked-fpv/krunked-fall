@@ -4622,7 +4622,19 @@ export class WebGL2Renderer {
       r = Math.min(1.25, r * 1.15); g = Math.min(1.28, g * 1.22); b *= 0.45;
     }
 
-    const flash = e.hitFlashTicks > 0 ? 1.0 : 0.0;
+    const isWindup = !e.isBoss && e.aiState === 'telegraph' && e.hp > 0;
+    let windupProg = 0;
+    if (isWindup) {
+      const total = Math.max(1, e.telegraphTotal ?? 22);
+      windupProg = Math.max(0, Math.min(1, 1 - e.stateTimer / total));
+      const pulse = 0.5 + 0.5 * Math.sin(timeSec * 36);
+      r = Math.min(1.4, r + 0.25 + windupProg * 0.25);
+      g = Math.min(1.3, g + 0.14 + pulse * 0.18);
+      b *= 0.65;
+    }
+
+    const windupLockFlash = isWindup && windupProg >= 0.7 && Math.floor(e.stateTimer / 2) % 2 === 0;
+    const flash = e.hitFlashTicks > 0 ? 1.0 : windupLockFlash ? 0.62 : 0.0;
     const fxMode = e.isBoss && e.bossPhase === 2 ? FX_MODE_OVERDRIVE : FX_MODE_NORMAL;
     const scaleX = e.facing < 0 ? -1 : 1;
 
@@ -4657,16 +4669,39 @@ export class WebGL2Renderer {
           enemyDef.projectileDamage > 0 ||
           Boolean(enemyDef.splitsOnDeath)
         : true);
+    let hasHpBar = false;
     if (!e.isBoss && isCombatTarget && e.hp > 0 && e.hp < e.maxHp && e.maxHp > 0) {
       const white = this.packManager.getWhitePixel();
       const bw = Math.max(14, Math.min(26, Math.round(e.radius * 2)));
       const fillW = computeEnemyHpFillWidth(e.hp, e.maxHp, bw);
       if (fillW > 0) {
+        hasHpBar = true;
         const bx = Math.round(ex - bw * 0.5);
         const by = Math.round(ey - sp.height - 2);
         batch.drawQuad(white.pageTexture, bx - 1, by - 1, bw + 2, 4, white.u0, white.v0, white.u1, white.v1, 0.03, 0.02, 0.06, 0.96);
         batch.drawQuad(white.pageTexture, bx, by, bw, 2, white.u0, white.v0, white.u1, white.v1, 0.16, 0.07, 0.11, 0.92);
         batch.drawQuad(white.pageTexture, bx, by, fillW, 2, white.u0, white.v0, white.u1, white.v1, 1.0, 0.18, 0.28, 1.0);
+      }
+    }
+
+    // Crisp 1x-pixel pre-fire windup '!' glyph & muzzle aim gleam for telegraphing mobs
+    if (isWindup) {
+      const white = this.packManager.getWhitePixel();
+      const locked = windupProg >= 0.7;
+      const tr = 1.0;
+      const tg = locked ? 0.95 : 0.78;
+      const tb = locked ? 0.65 : 0.18;
+      const ix = Math.round(ex) - 1;
+      const iy = Math.round(ey - sp.height - (hasHpBar ? 13 : 10));
+      batch.drawQuad(white.pageTexture, ix - 1, iy - 1, 4, 6, white.u0, white.v0, white.u1, white.v1, 0.04, 0.02, 0.05, 0.95);
+      batch.drawQuad(white.pageTexture, ix, iy, 2, 4, white.u0, white.v0, white.u1, white.v1, tr, tg, tb, 1.0);
+      batch.drawQuad(white.pageTexture, ix - 1, iy + 5, 4, 4, white.u0, white.v0, white.u1, white.v1, 0.04, 0.02, 0.05, 0.95);
+      batch.drawQuad(white.pageTexture, ix, iy + 6, 2, 2, white.u0, white.v0, white.u1, white.v1, tr, tg, tb, 1.0);
+      if (!e.bossTelegraph) {
+        const gx = Math.round(ex + Math.cos(e.aimAngle) * (e.radius + 3)) - 1;
+        const gy = Math.round(ey - sp.height * 0.42 + Math.sin(e.aimAngle) * (e.radius + 3)) - 1;
+        const gSize = locked ? 3 : 2;
+        batch.drawQuad(white.pageTexture, gx, gy, gSize, gSize, white.u0, white.v0, white.u1, white.v1, tr, tg, tb, 0.95);
       }
     }
   }

@@ -3,9 +3,14 @@
 // ============================================================================
 // rusher, shooter, sniper (aim telegraph), bomber (self-detonate), charger,
 // turret, spawner, summoner, mimic, giant, flier, and boss delegation.
+// Features idle patrol/alert sightlines, planted-foot pre-fire windup tells,
+// aim lock on the closing 30% of telegraphs, post-attack recovery pauses,
+// light-enemy hit-stagger, and crisp pack separation.
 
 import type {
+  EnemyDef,
   EnemyState,
+  PlayerState,
   ProjectileState,
   SimState,
 } from '../contracts/index.js';
@@ -21,8 +26,73 @@ import {
 } from './combat.js';
 import { stepBossAI } from './bosses.js';
 import { computeRunModifiers } from './modGraph.js';
-import { nextRange, pick } from './rng.js';
+import { nextInt, nextRange, pick } from './rng.js';
 import { damageTilesInRadius } from './tilemap.js';
+
+export const ENEMY_ALERT_LOS_RANGE = 220;
+export const ENEMY_SNIPER_ALERT_LOS_RANGE = 265;
+export const ENEMY_ALERT_PROXIMITY_RANGE = 128;
+export const ENEMY_DEAGGRO_RANGE = 360;
+export const ENEMY_AIM_LOCK_PROGRESS = 0.7;
+
+const ENEMY_PROJECTILE_LIFE_TICKS = 145;
+const SNIPER_TELEGRAPH_TICKS = 44;
+const BOMBER_TELEGRAPH_TICKS = 28;
+const CHARGER_TELEGRAPH_TICKS = 28;
+
+export function getRangedTelegraphTicks(def: Pick<EnemyDef, 'archetype' | 'actMin'>): number {
+  switch (def.archetype) {
+    case 'giant':
+      return 28;
+    case 'summoner':
+      return 26;
+    case 'rusher':
+    case 'flier':
+      return 20;
+    default:
+      return def.actMin <= 1 ? 24 : def.actMin === 2 ? 21 : 19;
+  }
+}
+
+export function computeChargerBurstSpeed(baseMoveSpeed: number, actMin: number): number {
+  const mult = actMin <= 1 ? 2.48 : actMin === 2 ? 2.58 : 2.68;
+  return Math.max(3.4, Math.min(4.65, baseMoveSpeed * mult));
+}
+
+function enterRangedTelegraph(e: EnemyState, angleToPlayer: number, windupTicks: number): void {
+  e.aiState = 'telegraph';
+  e.stateTimer = windupTicks;
+  e.telegraphTotal = windupTicks;
+  e.aimAngle = angleToPlayer;
+}
+
+function stepRangedTelegraph(
+  e: EnemyState,
+  p: PlayerState,
+  angleToPlayer: number,
+  postCooldownTicks: number,
+  postRecoveryTicks: number,
+  onFire: (aimAngle: number) => void,
+): void {
+  const total = Math.max(1, e.telegraphTotal ?? 22);
+  e.stateTimer -= 1;
+  const progress = Math.max(0, Math.min(1, 1 - e.stateTimer / total));
+  if (progress < ENEMY_AIM_LOCK_PROGRESS && !p.isInvisible) {
+    e.aimAngle = angleToPlayer;
+    e.facing = p.x >= e.x ? 1 : -1;
+  }
+  if (e.stateTimer <= 0) {
+    onFire(e.aimAngle);
+    e.aiState = 'chase';
+    e.telegraphTotal = 0;
+    e.recoveryTicks = postRecoveryTicks;
+    e.attackCooldown = postCooldownTicks;
+  }
+}
+
+function scaledPostFireCooldown(baseTicks: number, speedMult: number, minTicks = 35): number {
+  return Math.max(minTicks, Math.round(baseTicks / Math.max(0.5, speedMult)));
+}
 
 function fireEnemyShot(
   state: SimState,
@@ -54,8 +124,8 @@ function fireEnemyShot(
     damage,
     damageType: 0,
     speed,
-    lifeTicks: 115,
-    maxLifeTicks: 115,
+    lifeTicks: ENEMY_PROJECTILE_LIFE_TICKS,
+    maxLifeTicks: ENEMY_PROJECTILE_LIFE_TICKS,
     scale: 1,
     bouncesLeft: 0,
     pierceLeft: 0,
@@ -118,7 +188,7 @@ export function stepEnemies(state: SimState): void {
 
     const freezeMult = e.status.freezeTicks > 0 ? 0.55 : 1;
     const shockMult = e.status.shockTicks > 0 ? 0.3 : 1;
-    const moveSpeed = def.speed * runMods.enemySpeedMult * freezeMult * shockMult;
+    const baseMoveSpeed = def.speed * runMods.enemySpeedMult * freezeMult * shockMult;
     const isFlier = def.archetype === 'flier';
 
     const dx = p.x - e.x;
@@ -126,12 +196,23 @@ export function stepEnemies(state: SimState): void {
     const dist = Math.hypot(dx, dy) || 1;
     const angleToPlayer = Math.atan2(dy, dx);
 
-    if (!p.isInvisible) {
+    const isStaggered = (e.staggerTicks ?? 0) > 0;
+    if (isStaggered) {
+      e.staggerTicks = (e.staggerTicks ?? 1) - 1;
+    }
+    const isRecovering = (e.recoveryTicks ?? 0) > 0;
+    if (isRecovering && e.aiState !== 'idle') {
+      e.recoveryTicks = (e.recoveryTicks ?? 1) - 1;
+    }
+
+    if (!p.isInvisible && e.aiState !== 'telegraph' && e.aiState !== 'charge' && e.aiState !== 'idle') {
       e.aimAngle = angleToPlayer;
       e.facing = dx >= 0 ? 1 : -1;
     }
 
-    if (e.attackCooldown > 0) e.attackCooldown -= 1;
+    if (e.attackCooldown > 0 && e.aiState !== 'telegraph' && e.aiState !== 'charge') {
+      e.attackCooldown -= 1;
+    }
 
     const elemOpts = {
       burnTier: def.elementResist === 'burn' ? 1 : 0,
@@ -142,6 +223,9 @@ export function stepEnemies(state: SimState): void {
     const projDmg = Math.round(def.projectileDamage * loopDmgMult);
     const contactDmg = Math.round(def.contactDamage * loopDmgMult);
 
+    const recoveryMoveMult = isRecovering ? (def.archetype === 'charger' ? 0.14 : 0.24) : 1;
+    const moveSpeed = baseMoveSpeed * recoveryMoveMult;
+
     let desiredVx = 0;
     let desiredVy = 0;
 
@@ -149,6 +233,7 @@ export function stepEnemies(state: SimState): void {
     if (def.archetype === 'mimic' && e.aiState === 'idle') {
       if (!p.isInvisible && dist < 92) {
         e.aiState = 'chase';
+        e.attackCooldown = Math.max(e.attackCooldown, 24);
         state.events.push({
           type: 'floating_text',
           x: e.x,
@@ -163,56 +248,137 @@ export function stepEnemies(state: SimState): void {
       }
     }
 
-    // Stealth handling: Gustaf Ghost Walk makes foes wander aimlessly
-    if (p.isInvisible) {
+    // Idle patrol state: stroll casually with pauses until within fair alert range / LOS
+    if (e.aiState === 'idle') {
+      const losRange = def.archetype === 'sniper' ? ENEMY_SNIPER_ALERT_LOS_RANGE : ENEMY_ALERT_LOS_RANGE;
+      const inProximity = dist <= ENEMY_ALERT_PROXIMITY_RANGE;
+      const spotted = !p.isInvisible && (inProximity || (dist <= losRange && hasLineOfSight(state.map, e.x, e.y, p.x, p.y)));
+      if (spotted) {
+        e.aiState = 'chase';
+        e.recoveryTicks = 0;
+        e.stateTimer = nextInt(state, 18, 40);
+        e.attackCooldown = Math.max(e.attackCooldown, 18);
+        e.aimAngle = angleToPlayer;
+        e.facing = dx >= 0 ? 1 : -1;
+      } else {
+        e.bossTelegraph = null;
+        if ((e.recoveryTicks ?? 0) > 0) {
+          e.recoveryTicks = (e.recoveryTicks ?? 1) - 1;
+        } else if (e.stateTimer > 0) {
+          e.stateTimer -= 1;
+          if (baseMoveSpeed > 0.05) {
+            const wa = e.wanderAngle ?? e.aimAngle;
+            desiredVx = Math.cos(wa) * baseMoveSpeed * 0.34;
+            desiredVy = Math.sin(wa) * baseMoveSpeed * 0.34;
+            e.facing = desiredVx >= 0 ? 1 : -1;
+          }
+          if (e.stateTimer <= 0) {
+            e.recoveryTicks = nextInt(state, 42, 84);
+          }
+        } else {
+          e.wanderAngle = nextRange(state, 0, Math.PI * 2);
+          e.stateTimer = nextInt(state, 28, 56);
+        }
+      }
+    } else if (p.isInvisible) {
+      // Stealth handling: Gustaf Ghost Walk cancels windups and makes foes wander aimlessly
       e.bossTelegraph = null;
+      if (e.aiState === 'telegraph') {
+        e.aiState = 'chase';
+        e.telegraphTotal = 0;
+      }
       if (e.stateTimer <= 0) {
-        e.aimAngle = nextRange(state, 0, Math.PI * 2);
+        e.wanderAngle = nextRange(state, 0, Math.PI * 2);
+        e.aimAngle = e.wanderAngle;
         e.stateTimer = 45;
       } else {
         e.stateTimer -= 1;
       }
-      desiredVx = Math.cos(e.aimAngle) * moveSpeed * 0.4;
-      desiredVy = Math.sin(e.aimAngle) * moveSpeed * 0.4;
+      desiredVx = Math.cos(e.aimAngle) * baseMoveSpeed * 0.38;
+      desiredVy = Math.sin(e.aimAngle) * baseMoveSpeed * 0.38;
+    } else if (
+      e.aiState === 'chase' &&
+      dist > ENEMY_DEAGGRO_RANGE &&
+      !hasLineOfSight(state.map, e.x, e.y, p.x, p.y)
+    ) {
+      // Drop aggro gracefully when far away behind walls instead of hugging distant corners
+      e.aiState = 'idle';
+      e.recoveryTicks = nextInt(state, 35, 70);
+      e.stateTimer = 0;
     } else {
       switch (def.archetype) {
         case 'rusher': {
-          // Direct pursuit with slight flanking weave
-          const weave = Math.sin((state.tick + e.id * 17) * 0.08) * 0.35;
-          const a = angleToPlayer + weave;
-          desiredVx = Math.cos(a) * moveSpeed;
-          desiredVy = Math.sin(a) * moveSpeed;
-          if (def.projectileDamage > 0 && e.attackCooldown <= 0 && dist < 150 && hasLineOfSight(state.map, e.x, e.y, p.x, p.y)) {
-            fireEnemyShot(state, e, angleToPlayer, def.projectileSpeed || 3.8, projDmg, e.tintColor, elemOpts);
-            e.attackCooldown = def.fireCooldownTicks;
+          if (e.aiState === 'telegraph') {
+            stepRangedTelegraph(
+              e,
+              p,
+              angleToPlayer,
+              scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 42),
+              22,
+              (aim) => {
+                fireEnemyShot(state, e, aim, def.projectileSpeed || 3.0, projDmg, e.tintColor, elemOpts);
+              },
+            );
+          } else {
+            // Direct pursuit with readable flanking weave
+            const weave = Math.sin((state.tick + e.id * 17) * 0.065) * 0.32;
+            const a = angleToPlayer + weave;
+            desiredVx = Math.cos(a) * moveSpeed;
+            desiredVy = Math.sin(a) * moveSpeed;
+            if (
+              def.projectileDamage > 0 &&
+              e.attackCooldown <= 0 &&
+              !isRecovering &&
+              dist < 155 &&
+              hasLineOfSight(state.map, e.x, e.y, p.x, p.y)
+            ) {
+              enterRangedTelegraph(e, angleToPlayer, getRangedTelegraphTicks(def));
+            }
           }
           break;
         }
 
         case 'shooter':
         case 'mimic': {
-          const idealDist = def.archetype === 'mimic' ? 75 : 118;
-          if (dist > idealDist + 22) {
-            desiredVx = (dx / dist) * moveSpeed;
-            desiredVy = (dy / dist) * moveSpeed;
-          } else if (dist < idealDist - 24) {
-            desiredVx = -(dx / dist) * moveSpeed * 0.7;
-            desiredVy = -(dy / dist) * moveSpeed * 0.7;
+          if (e.aiState === 'telegraph') {
+            stepRangedTelegraph(
+              e,
+              p,
+              angleToPlayer,
+              scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 35),
+              24,
+              (aim) => {
+                if (def.id === 'bandit_shotgunner' || def.archetype === 'mimic') {
+                  for (let s = -1; s <= 1; s++) {
+                    fireEnemyShot(state, e, aim + s * 0.21, def.projectileSpeed || 3.1, projDmg, e.tintColor, elemOpts);
+                  }
+                } else {
+                  fireEnemyShot(state, e, aim, def.projectileSpeed || 3.0, projDmg, e.tintColor, elemOpts);
+                }
+              },
+            );
           } else {
-            const strafeSign = (e.id % 2 === 0 ? 1 : -1) * (Math.floor(state.tick / 90) % 2 === 0 ? 1 : -1);
-            desiredVx = (-dy / dist) * moveSpeed * 0.75 * strafeSign;
-            desiredVy = (dx / dist) * moveSpeed * 0.75 * strafeSign;
-          }
-
-          if (e.attackCooldown <= 0 && dist < 240 && hasLineOfSight(state.map, e.x, e.y, p.x, p.y)) {
-            if (def.id === 'bandit_shotgunner' || def.archetype === 'mimic') {
-              for (let s = -1; s <= 1; s++) {
-                fireEnemyShot(state, e, angleToPlayer + s * 0.2, def.projectileSpeed || 4.2, projDmg, e.tintColor, elemOpts);
-              }
+            const idealDist = def.archetype === 'mimic' ? 80 : 124;
+            if (dist > idealDist + 24) {
+              desiredVx = (dx / dist) * moveSpeed;
+              desiredVy = (dy / dist) * moveSpeed;
+            } else if (dist < idealDist - 26) {
+              desiredVx = -(dx / dist) * moveSpeed * 0.68;
+              desiredVy = -(dy / dist) * moveSpeed * 0.68;
             } else {
-              fireEnemyShot(state, e, angleToPlayer, def.projectileSpeed || 4.2, projDmg, e.tintColor, elemOpts);
+              const strafeSign = (e.id % 2 === 0 ? 1 : -1) * (Math.floor(state.tick / 96) % 2 === 0 ? 1 : -1);
+              desiredVx = (-dy / dist) * moveSpeed * 0.72 * strafeSign;
+              desiredVy = (dx / dist) * moveSpeed * 0.72 * strafeSign;
             }
-            e.attackCooldown = Math.max(24, Math.round(def.fireCooldownTicks / runMods.enemySpeedMult));
+
+            if (
+              e.attackCooldown <= 0 &&
+              !isRecovering &&
+              dist < 235 &&
+              hasLineOfSight(state.map, e.x, e.y, p.x, p.y)
+            ) {
+              enterRangedTelegraph(e, angleToPlayer, getRangedTelegraphTicks(def));
+            }
           }
           break;
         }
@@ -220,39 +386,45 @@ export function stepEnemies(state: SimState): void {
         case 'sniper': {
           if (e.aiState === 'telegraph') {
             e.stateTimer -= 1;
+            const total = Math.max(1, e.telegraphTotal ?? SNIPER_TELEGRAPH_TICKS);
             if (e.bossTelegraph) {
               e.bossTelegraph.x = e.x;
               e.bossTelegraph.y = e.y;
-              e.bossTelegraph.progress = Math.min(1, 1 - e.stateTimer / 42);
-              if (e.bossTelegraph.progress < 0.65) {
+              e.bossTelegraph.progress = Math.min(1, 1 - e.stateTimer / total);
+              if (e.bossTelegraph.progress < ENEMY_AIM_LOCK_PROGRESS) {
                 e.bossTelegraph.targetX = p.x;
                 e.bossTelegraph.targetY = p.y;
+                e.aimAngle = angleToPlayer;
+                e.facing = dx >= 0 ? 1 : -1;
               }
             }
             if (e.stateTimer <= 0) {
               const aim = e.bossTelegraph
                 ? Math.atan2(e.bossTelegraph.targetY - e.y, e.bossTelegraph.targetX - e.x)
-                : angleToPlayer;
-              fireEnemyShot(state, e, aim, def.projectileSpeed || 7.5, projDmg, '#ff2a85', {
+                : e.aimAngle;
+              fireEnemyShot(state, e, aim, def.projectileSpeed || 4.8, projDmg, '#ff2a85', {
                 ...elemOpts,
                 radius: 4,
               });
               e.bossTelegraph = null;
+              e.telegraphTotal = 0;
               e.aiState = 'chase';
-              e.attackCooldown = def.fireCooldownTicks;
+              e.recoveryTicks = 30;
+              e.attackCooldown = scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 65);
             }
           } else {
-            // Keep long range
-            if (dist < 140) {
+            if (dist < 145) {
               desiredVx = -(dx / dist) * moveSpeed;
               desiredVy = -(dy / dist) * moveSpeed;
             } else if (dist > 250) {
               desiredVx = (dx / dist) * moveSpeed;
               desiredVy = (dy / dist) * moveSpeed;
             }
-            if (e.attackCooldown <= 0 && dist < 310 && hasLineOfSight(state.map, e.x, e.y, p.x, p.y)) {
+            if (e.attackCooldown <= 0 && !isRecovering && dist < 305 && hasLineOfSight(state.map, e.x, e.y, p.x, p.y)) {
               e.aiState = 'telegraph';
-              e.stateTimer = 42;
+              e.stateTimer = SNIPER_TELEGRAPH_TICKS;
+              e.telegraphTotal = SNIPER_TELEGRAPH_TICKS;
+              e.aimAngle = angleToPlayer;
               e.bossTelegraph = {
                 kind: 'line',
                 x: e.x,
@@ -271,40 +443,42 @@ export function stepEnemies(state: SimState): void {
         case 'bomber': {
           if (e.aiState === 'telegraph') {
             e.stateTimer -= 1;
+            const total = Math.max(1, e.telegraphTotal ?? BOMBER_TELEGRAPH_TICKS);
             if (e.bossTelegraph) {
               e.bossTelegraph.x = e.x;
               e.bossTelegraph.y = e.y;
-              e.bossTelegraph.progress = Math.min(1, 1 - e.stateTimer / 22);
+              e.bossTelegraph.progress = Math.min(1, 1 - e.stateTimer / total);
             }
             if (e.stateTimer <= 0) {
-              // Self-detonate, smashing interior walls and blasting player
               triggerExplosion(
                 state,
                 e.x,
                 e.y,
-                52,
-                Math.max(18, contactDmg),
+                50,
+                Math.max(16, contactDmg),
                 def.elementResist === 'acid' ? 'acid' : 'explosive',
                 'enemy',
                 false,
               );
               e.bossTelegraph = null;
+              e.telegraphTotal = 0;
               e.hp = 0;
               continue;
             }
           } else {
-            desiredVx = (dx / dist) * moveSpeed * 1.1;
-            desiredVy = (dy / dist) * moveSpeed * 1.1;
-            if (dist <= 36 + p.radius + e.radius) {
+            desiredVx = (dx / dist) * moveSpeed;
+            desiredVy = (dy / dist) * moveSpeed;
+            if (dist <= 34 + p.radius + e.radius) {
               e.aiState = 'telegraph';
-              e.stateTimer = 22;
+              e.stateTimer = BOMBER_TELEGRAPH_TICKS;
+              e.telegraphTotal = BOMBER_TELEGRAPH_TICKS;
               e.bossTelegraph = {
                 kind: 'circle',
                 x: e.x,
                 y: e.y,
                 targetX: e.x,
                 targetY: e.y,
-                radius: 52,
+                radius: 50,
                 progress: 0,
                 color: '#ff4d6d',
               };
@@ -316,19 +490,29 @@ export function stepEnemies(state: SimState): void {
         case 'charger': {
           if (e.aiState === 'telegraph') {
             e.stateTimer -= 1;
+            const total = Math.max(1, e.telegraphTotal ?? CHARGER_TELEGRAPH_TICKS);
             if (e.bossTelegraph) {
               e.bossTelegraph.x = e.x;
               e.bossTelegraph.y = e.y;
-              e.bossTelegraph.progress = Math.min(1, 1 - e.stateTimer / 26);
+              e.bossTelegraph.progress = Math.min(1, 1 - e.stateTimer / total);
+              if (e.bossTelegraph.progress < ENEMY_AIM_LOCK_PROGRESS) {
+                e.bossTelegraph.targetX = p.x;
+                e.bossTelegraph.targetY = p.y;
+                e.aimAngle = angleToPlayer;
+                e.facing = dx >= 0 ? 1 : -1;
+              }
             }
             if (e.stateTimer <= 0) {
               const ang = e.bossTelegraph
                 ? Math.atan2(e.bossTelegraph.targetY - e.y, e.bossTelegraph.targetX - e.x)
-                : angleToPlayer;
-              e.vx = Math.cos(ang) * moveSpeed * 2.6;
-              e.vy = Math.sin(ang) * moveSpeed * 2.6;
+                : e.aimAngle;
+              const burstSpeed = computeChargerBurstSpeed(baseMoveSpeed, def.actMin);
+              e.vx = Math.cos(ang) * burstSpeed;
+              e.vy = Math.sin(ang) * burstSpeed;
+              e.aimAngle = ang;
               e.aiState = 'charge';
-              e.stateTimer = 24;
+              e.stateTimer = def.actMin <= 1 ? 20 : 22;
+              e.telegraphTotal = 0;
               e.bossTelegraph = null;
             }
           } else if (e.aiState === 'charge') {
@@ -337,22 +521,27 @@ export function stepEnemies(state: SimState): void {
             desiredVx = e.vx;
             desiredVy = e.vy;
             if (e.stateTimer <= 0) {
+              e.vx *= 0.2;
+              e.vy *= 0.2;
               e.aiState = 'chase';
-              e.attackCooldown = def.fireCooldownTicks;
+              e.recoveryTicks = 38;
+              e.attackCooldown = scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 60);
             }
           } else {
             desiredVx = (dx / dist) * moveSpeed;
             desiredVy = (dy / dist) * moveSpeed;
-            if (e.attackCooldown <= 0 && dist < 175 && hasLineOfSight(state.map, e.x, e.y, p.x, p.y)) {
+            if (e.attackCooldown <= 0 && !isRecovering && dist < 175 && hasLineOfSight(state.map, e.x, e.y, p.x, p.y)) {
               e.aiState = 'telegraph';
-              e.stateTimer = 26;
+              e.stateTimer = CHARGER_TELEGRAPH_TICKS;
+              e.telegraphTotal = CHARGER_TELEGRAPH_TICKS;
+              e.aimAngle = angleToPlayer;
               e.bossTelegraph = {
                 kind: 'line',
                 x: e.x,
                 y: e.y,
                 targetX: p.x,
                 targetY: p.y,
-                radius: 140,
+                radius: 132,
                 progress: 0,
                 color: '#ff9f1c',
               };
@@ -362,30 +551,41 @@ export function stepEnemies(state: SimState): void {
         }
 
         case 'turret': {
-          // Stationary or creeping emitter firing volleys
-          if (moveSpeed > 0.05 && dist > 100) {
-            desiredVx = (dx / dist) * moveSpeed;
-            desiredVy = (dy / dist) * moveSpeed;
-          }
-          if (e.attackCooldown <= 0 && dist < 260 && hasLineOfSight(state.map, e.x, e.y, p.x, p.y)) {
-            if (def.id === 'mil_artillery' || def.id === 'supertorch' || def.id === 'shrine_sentinel') {
-              for (let s = -1; s <= 1; s++) {
-                fireEnemyShot(state, e, angleToPlayer + s * 0.22, def.projectileSpeed || 4.6, projDmg, e.tintColor, elemOpts);
-              }
-            } else {
-              fireEnemyShot(state, e, angleToPlayer, def.projectileSpeed || 4.4, projDmg, e.tintColor, elemOpts);
+          if (e.aiState === 'telegraph') {
+            stepRangedTelegraph(
+              e,
+              p,
+              angleToPlayer,
+              scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 38),
+              18,
+              (aim) => {
+                if (def.id === 'mil_artillery' || def.id === 'supertorch' || def.id === 'shrine_sentinel') {
+                  for (let s = -1; s <= 1; s++) {
+                    fireEnemyShot(state, e, aim + s * 0.23, def.projectileSpeed || 3.8, projDmg, e.tintColor, elemOpts);
+                  }
+                } else {
+                  fireEnemyShot(state, e, aim, def.projectileSpeed || 3.2, projDmg, e.tintColor, elemOpts);
+                }
+              },
+            );
+          } else {
+            if (moveSpeed > 0.05 && dist > 105) {
+              desiredVx = (dx / dist) * moveSpeed;
+              desiredVy = (dy / dist) * moveSpeed;
             }
-            e.attackCooldown = def.fireCooldownTicks;
+            if (e.attackCooldown <= 0 && !isRecovering && dist < 245 && hasLineOfSight(state.map, e.x, e.y, p.x, p.y)) {
+              enterRangedTelegraph(e, angleToPlayer, getRangedTelegraphTicks(def));
+            }
           }
           break;
         }
 
         case 'spawner': {
-          if (moveSpeed > 0.05 && dist > 110) {
+          if (moveSpeed > 0.05 && dist > 115) {
             desiredVx = (dx / dist) * moveSpeed;
             desiredVy = (dy / dist) * moveSpeed;
           }
-          if (e.attackCooldown <= 0 && state.enemies.length < Math.min(36, MAX_ENEMIES - 4) && dist < 280) {
+          if (e.attackCooldown <= 0 && state.enemies.length < Math.min(34, MAX_ENEMIES - 4) && dist < 260) {
             const childId = def.splitsOnDeath ?? 'roach';
             const a = nextRange(state, 0, Math.PI * 2);
             const spawned = createEnemyState(
@@ -394,77 +594,119 @@ export function stepEnemies(state: SimState): void {
               e.x + Math.cos(a) * (e.radius + 12),
               e.y + Math.sin(a) * (e.radius + 12),
             );
+            spawned.aiState = 'chase';
             state.enemies.push(spawned);
-            e.attackCooldown = Math.max(90, def.fireCooldownTicks);
+            e.attackCooldown = Math.max(105, def.fireCooldownTicks);
           }
           break;
         }
 
         case 'summoner': {
-          if (dist < 130) {
-            desiredVx = -(dx / dist) * moveSpeed * 0.8;
-            desiredVy = -(dy / dist) * moveSpeed * 0.8;
-          } else if (dist > 220) {
-            desiredVx = (dx / dist) * moveSpeed * 0.8;
-            desiredVy = (dy / dist) * moveSpeed * 0.8;
-          }
-          if (e.attackCooldown <= 0 && dist < 280) {
-            if (state.enemies.length < 28 && state.tick % 2 === 0) {
-              const node = getOverworldNode(state.currentNodeId);
-              const pool = node.enemyPool.filter((id) => id !== e.defId && id !== 'training_dummy');
-              const summonId = pool.length > 0 ? pick(state, pool) : 'draug';
-              const child = createEnemyState(
-                state,
-                summonId,
-                e.x + Math.cos(angleToPlayer) * 18,
-                e.y + Math.sin(angleToPlayer) * 18,
-              );
-              state.enemies.push(child);
-            } else {
-              for (let s = -1; s <= 1; s++) {
-                fireEnemyShot(state, e, angleToPlayer + s * 0.25, def.projectileSpeed || 4.6, projDmg, '#c77dff', elemOpts);
-              }
+          if (e.aiState === 'telegraph') {
+            stepRangedTelegraph(
+              e,
+              p,
+              angleToPlayer,
+              scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 58),
+              28,
+              (aim) => {
+                if (state.enemies.length < 26 && state.tick % 2 === 0) {
+                  const node = getOverworldNode(state.currentNodeId);
+                  const pool = node.enemyPool.filter((id) => id !== e.defId && id !== 'training_dummy');
+                  const summonId = pool.length > 0 ? pick(state, pool) : 'draug';
+                  const child = createEnemyState(
+                    state,
+                    summonId,
+                    e.x + Math.cos(aim) * 18,
+                    e.y + Math.sin(aim) * 18,
+                  );
+                  child.aiState = 'chase';
+                  state.enemies.push(child);
+                } else {
+                  for (let s = -1; s <= 1; s++) {
+                    fireEnemyShot(state, e, aim + s * 0.25, def.projectileSpeed || 3.6, projDmg, '#c77dff', elemOpts);
+                  }
+                }
+              },
+            );
+          } else {
+            if (dist < 135) {
+              desiredVx = -(dx / dist) * moveSpeed * 0.8;
+              desiredVy = -(dy / dist) * moveSpeed * 0.8;
+            } else if (dist > 220) {
+              desiredVx = (dx / dist) * moveSpeed * 0.8;
+              desiredVy = (dy / dist) * moveSpeed * 0.8;
             }
-            e.attackCooldown = def.fireCooldownTicks;
+            if (e.attackCooldown <= 0 && !isRecovering && dist < 265) {
+              enterRangedTelegraph(e, angleToPlayer, getRangedTelegraphTicks(def));
+            }
           }
           break;
         }
 
         case 'giant': {
-          // Heavy juggernaut: lumbers forward, crushes crates, fires wide spreads
-          desiredVx = (dx / dist) * moveSpeed;
-          desiredVy = (dy / dist) * moveSpeed;
-          damageTilesInRadius(state, e.x + desiredVx * 2, e.y + desiredVy * 2, e.radius + 3, 20);
-          if (e.attackCooldown <= 0 && dist < 230 && hasLineOfSight(state.map, e.x, e.y, p.x, p.y)) {
-            for (let s = -2; s <= 2; s++) {
-              fireEnemyShot(state, e, angleToPlayer + s * 0.18, def.projectileSpeed || 4.6, projDmg, e.tintColor, {
-                ...elemOpts,
-                radius: 5,
-              });
+          if (e.aiState === 'telegraph') {
+            stepRangedTelegraph(
+              e,
+              p,
+              angleToPlayer,
+              scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 54),
+              28,
+              (aim) => {
+                for (let s = -2; s <= 2; s++) {
+                  fireEnemyShot(state, e, aim + s * 0.19, def.projectileSpeed || 3.6, projDmg, e.tintColor, {
+                    ...elemOpts,
+                    radius: 5,
+                  });
+                }
+              },
+            );
+          } else {
+            desiredVx = (dx / dist) * moveSpeed;
+            desiredVy = (dy / dist) * moveSpeed;
+            damageTilesInRadius(state, e.x + desiredVx * 2, e.y + desiredVy * 2, e.radius + 3, 20);
+            if (e.attackCooldown <= 0 && !isRecovering && dist < 225 && hasLineOfSight(state.map, e.x, e.y, p.x, p.y)) {
+              enterRangedTelegraph(e, angleToPlayer, getRangedTelegraphTicks(def));
             }
-            e.attackCooldown = def.fireCooldownTicks;
           }
           break;
         }
 
         case 'flier': {
-          // Glides over pits/lava in agile sweeping sine arcs
-          const perpX = -dy / dist;
-          const perpY = dx / dist;
-          const sway = Math.sin((state.tick + e.id * 23) * 0.09);
-          desiredVx = (dx / dist) * moveSpeed * 0.72 + perpX * moveSpeed * 0.65 * sway;
-          desiredVy = (dy / dist) * moveSpeed * 0.72 + perpY * moveSpeed * 0.65 * sway;
+          if (e.aiState === 'telegraph') {
+            stepRangedTelegraph(
+              e,
+              p,
+              angleToPlayer,
+              scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 42),
+              20,
+              (aim) => {
+                fireEnemyShot(state, e, aim, def.projectileSpeed || 3.6, projDmg, e.tintColor, elemOpts);
+              },
+            );
+          } else {
+            const perpX = -dy / dist;
+            const perpY = dx / dist;
+            const sway = Math.sin((state.tick + e.id * 23) * 0.075);
+            desiredVx = (dx / dist) * moveSpeed * 0.7 + perpX * moveSpeed * 0.58 * sway;
+            desiredVy = (dy / dist) * moveSpeed * 0.7 + perpY * moveSpeed * 0.58 * sway;
 
-          if (def.projectileDamage > 0 && e.attackCooldown <= 0 && dist < 240) {
-            fireEnemyShot(state, e, angleToPlayer, def.projectileSpeed || 5.2, projDmg, e.tintColor, elemOpts);
-            e.attackCooldown = def.fireCooldownTicks;
+            if (def.projectileDamage > 0 && e.attackCooldown <= 0 && !isRecovering && dist < 225) {
+              enterRangedTelegraph(e, angleToPlayer, getRangedTelegraphTicks(def));
+            }
           }
           break;
         }
       }
     }
 
-    // Soft enemy-vs-enemy separation so packs fan out instead of stacking
+    // Brief hit-stagger halts self-propulsion so knockback punches light mobs cleanly back
+    if (isStaggered && e.aiState !== 'charge') {
+      desiredVx = 0;
+      desiredVy = 0;
+    }
+
+    // Soft enemy-vs-enemy separation / flocking so packs fan out instead of stacking into a meatball
     let sepX = 0;
     let sepY = 0;
     for (let j = 0; j < state.enemies.length; j++) {
@@ -473,42 +715,82 @@ export function stepEnemies(state: SimState): void {
       if (other.hp <= 0) continue;
       const sdx = e.x - other.x;
       const sdy = e.y - other.y;
-      const minDist = e.radius + other.radius + 2;
+      const minDist = e.radius + other.radius + 5;
       const dSq = sdx * sdx + sdy * sdy;
       if (dSq > 0.01 && dSq < minDist * minDist) {
         const d = Math.sqrt(dSq);
-        const push = ((minDist - d) / minDist) * 0.55;
+        const push = ((minDist - d) / minDist) * 1.45;
         sepX += (sdx / d) * push;
         sepY += (sdy / d) * push;
       }
     }
+    const sepMag = Math.hypot(sepX, sepY);
+    if (sepMag > 1.65) {
+      const s = 1.65 / sepMag;
+      sepX *= s;
+      sepY *= s;
+    }
+    if (def.speed <= 0.05) {
+      sepX = 0;
+      sepY = 0;
+    }
 
     if (e.aiState === 'charge') {
-      // Preserve charge momentum
+      // Preserve explicit telegraphed lunge burst momentum
       const res = resolveCircleVsTilemap(state.map, e.x, e.y, e.vx, e.vy, e.radius, isFlier);
       e.x = res.x;
       e.y = res.y;
       if (res.hitX || res.hitY) {
+        e.vx *= 0.15;
+        e.vy *= 0.15;
         e.aiState = 'chase';
-        e.attackCooldown = def.fireCooldownTicks;
+        e.recoveryTicks = 44; // Extra stun punish window when baited into a wall
+        e.attackCooldown = scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 62);
       }
-    } else {
-      e.vx = e.vx * 0.72 + (desiredVx + sepX) * 0.28;
-      e.vy = e.vy * 0.72 + (desiredVy + sepY) * 0.28;
+    } else if (e.aiState === 'telegraph') {
+      // Plant feet visibly during pre-fire windup while still resisting exact overlap
+      const plantDrag = isFlier ? 0.78 : 0.62;
+      e.vx = e.vx * plantDrag + sepX * 0.2;
+      e.vy = e.vy * plantDrag + sepY * 0.2;
       const res = resolveCircleVsTilemap(state.map, e.x, e.y, e.vx, e.vy, e.radius, isFlier);
       e.x = res.x;
       e.y = res.y;
       e.vx = res.vx;
       e.vy = res.vy;
+    } else if (isStaggered) {
+      e.vx *= 0.78;
+      e.vy *= 0.78;
+      const res = resolveCircleVsTilemap(state.map, e.x, e.y, e.vx, e.vy, e.radius, isFlier);
+      e.x = res.x;
+      e.y = res.y;
+      e.vx = res.vx;
+      e.vy = res.vy;
+    } else {
+      e.vx = e.vx * 0.7 + (desiredVx + sepX) * 0.3;
+      e.vy = e.vy * 0.7 + (desiredVy + sepY) * 0.3;
+      const res = resolveCircleVsTilemap(state.map, e.x, e.y, e.vx, e.vy, e.radius, isFlier);
+      e.x = res.x;
+      e.y = res.y;
+      e.vx = res.vx;
+      e.vy = res.vy;
+      if (e.aiState === 'idle' && (res.hitX || res.hitY)) {
+        e.stateTimer = 0;
+        e.recoveryTicks = nextInt(state, 28, 56);
+      }
     }
 
-    // Contact damage against player
+    // Contact damage against player with clean opposing separation pushback
     if (!p.isInvisible && contactDmg > 0 && Math.hypot(p.x - e.x, p.y - e.y) <= p.radius + e.radius) {
-      applyDamageToPlayer(state, contactDmg, e.x, e.y, 'none', {
+      const dealt = applyDamageToPlayer(state, contactDmg, e.x, e.y, 'none', {
         defId: e.defId,
         bossId: e.bossId,
         name: def.name,
       });
+      if (dealt && def.speed > 0.05) {
+        e.vx -= (dx / dist) * 3.2;
+        e.vy -= (dy / dist) * 3.2;
+        e.recoveryTicks = Math.max(e.recoveryTicks ?? 0, 22);
+      }
     }
   }
 

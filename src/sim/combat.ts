@@ -59,6 +59,7 @@ export const MOD_DETACH_HOLD_TICKS = 27; // 0.45s at 60 Hz
 // Pure per-instance tracking (GC'd automatically, deterministic per run)
 const projectileHitSets = new WeakMap<ProjectileState, Set<number>>();
 const secondChanceUsed = new WeakSet<SimState>();
+const lastKillHitstopTick = new WeakMap<SimState, number>();
 
 function getHitSet(p: ProjectileState): Set<number> {
   let set = projectileHitSets.get(p);
@@ -171,10 +172,14 @@ export function createEnemyState(
     armor: def.archetype === 'giant' ? 2 : def.isBoss ? 1 : 0,
     aimAngle: 0,
     facing: 1,
-    aiState: def.archetype === 'mimic' ? 'idle' : 'chase',
-    stateTimer: nextInt(state, 15, 45),
-    attackCooldown: Math.max(20, Math.round(def.fireCooldownTicks * nextRange(state, 0.5, 1.0))),
+    aiState: def.isBoss ? 'chase' : 'idle',
+    stateTimer: nextInt(state, 18, 48),
+    attackCooldown: Math.max(22, Math.round(def.fireCooldownTicks * nextRange(state, 0.45, 0.95))),
     hitFlashTicks: 0,
+    staggerTicks: 0,
+    recoveryTicks: 0,
+    telegraphTotal: 0,
+    wanderAngle: nextRange(state, 0, Math.PI * 2),
     status: createEmptyStatus(),
     isBoss: Boolean(def.isBoss),
     bossId: def.bossId,
@@ -395,12 +400,24 @@ export function applyDamageToEnemy(
   }
 
   const finalDamage = Math.max(1, Math.round(dmg - effectiveArmor));
+  const prevHitFlash = enemy.hitFlashTicks;
   enemy.hp -= finalDamage;
   enemy.hitFlashTicks = 4;
 
-  // Mimics wake up immediately when damaged
+  // Wake idle targets (including mimics) immediately when damaged, plus very close squadmates
   if (enemy.aiState === 'idle') {
     enemy.aiState = 'chase';
+    enemy.recoveryTicks = 0;
+    for (let i = 0; i < state.enemies.length; i++) {
+      const ally = state.enemies[i];
+      if (ally.id === enemy.id || ally.hp <= 0 || ally.aiState !== 'idle') continue;
+      if (getEnemyDef(ally.defId).archetype === 'mimic') continue;
+      if (Math.hypot(ally.x - enemy.x, ally.y - enemy.y) <= 78) {
+        ally.aiState = 'chase';
+        ally.recoveryTicks = 0;
+        ally.attackCooldown = Math.max(ally.attackCooldown, 20);
+      }
+    }
   }
 
   p.damageDealt += finalDamage;
@@ -433,14 +450,33 @@ export function applyDamageToEnemy(
     }
   }
 
-  // Apply knockback impulse
+  // Apply punchy knockback impulse + brief 1-2 tick hit-stagger on light enemies
   const dirX = opts.dirX ?? 0;
   const dirY = opts.dirY ?? 0;
   const kbForce = opts.knockback ?? 0;
   if (kbForce > 0 && (dirX !== 0 || dirY !== 0)) {
-    const kbResist = enemy.isBoss ? 0.08 : def.archetype === 'giant' || def.archetype === 'turret' ? 0.25 : 1.0;
+    const kbResist = enemy.isBoss ? 0.08 : def.archetype === 'giant' || def.archetype === 'turret' ? 0.22 : 1.0;
     enemy.vx += dirX * kbForce * kbResist;
     enemy.vy += dirY * kbForce * kbResist;
+    const maxKbVel = enemy.isBoss ? 3.5 : 6.5;
+    const velMag = Math.hypot(enemy.vx, enemy.vy);
+    if (velMag > maxKbVel && enemy.aiState !== 'charge') {
+      const s = maxKbVel / velMag;
+      enemy.vx *= s;
+      enemy.vy *= s;
+    }
+  }
+  const isLightEnemy =
+    !enemy.isBoss &&
+    def.archetype !== 'giant' &&
+    def.archetype !== 'turret' &&
+    def.archetype !== 'spawner' &&
+    enemy.aiState !== 'charge';
+  if (isLightEnemy && (opts.fromProjectile || opts.isMelee)) {
+    const stagger = opts.isMelee ? 3 : finalDamage >= 6 ? 2 : prevHitFlash <= 1 ? 1 : 0;
+    if (stagger > 0) {
+      enemy.staggerTicks = Math.max(enemy.staggerTicks ?? 0, stagger);
+    }
   }
 
   // Apply elemental status effects
@@ -487,8 +523,10 @@ export function applyDamageToEnemy(
     scale: isCrit ? 1.25 : 0.9,
   });
 
-  // Heavy crit micro-hitstop
-  if (isCrit && (finalDamage >= 45 || opts.isMelee)) {
+  // Heavy crit & melee crit micro-hitstop
+  if (isCrit && opts.isMelee) {
+    triggerHitstop(state, 3);
+  } else if (isCrit && finalDamage >= 45) {
     triggerHitstop(state, 2);
   }
 
@@ -512,7 +550,17 @@ export function applyDamageToEnemy(
     if (enemy.isBoss && enemy.bossPhase === 1 && enemy.bossId) {
       transitionBossToPhase2(state, enemy);
     } else {
-      handleEnemyDeath(state, enemy, finalDamage, dirX, dirY, element, Boolean(opts.goldDropBonus));
+      const isDirectPlayerKill = Boolean(opts.weaponUniqueId !== undefined || opts.isMelee);
+      handleEnemyDeath(
+        state,
+        enemy,
+        finalDamage,
+        dirX,
+        dirY,
+        element,
+        Boolean(opts.goldDropBonus),
+        isDirectPlayerKill,
+      );
     }
   }
 
@@ -553,6 +601,7 @@ function handleEnemyDeath(
   dirY: number,
   element: ElementType,
   goldDropBonus: boolean,
+  isDirectPlayerKill: boolean,
 ): void {
   const p = state.player;
   const def = getEnemyDef(enemy.defId);
@@ -600,14 +649,27 @@ function handleEnemyDeath(
     isBoss: enemy.isBoss,
   });
 
+  const activeDef = activeWeapon ? getWeaponDef(activeWeapon.uniqueId) : null;
+  const isRapidFire = Boolean(activeDef && activeDef.class === 0 && activeDef.cooldown <= 8);
+  const ticksSinceKillStop = state.tick - (lastKillHitstopTick.get(state) ?? -999);
+
   if (overkill) {
-    triggerHitstop(state, 2);
+    if (!isRapidFire || ticksSinceKillStop >= 18) {
+      triggerHitstop(state, 2);
+      lastKillHitstopTick.set(state, state.tick);
+    }
     addCameraTrauma(state, 0.16, dirX, dirY);
     if (chance(state, 0.2)) {
       emitLokiComment(state, 'overkill');
     }
   } else if (element === 'explosive') {
+    if (!isRapidFire || ticksSinceKillStop >= 18) {
+      triggerHitstop(state, 2);
+      lastKillHitstopTick.set(state, state.tick);
+    }
+  } else if (isDirectPlayerKill && !isRapidFire && ticksSinceKillStop >= 14) {
     triggerHitstop(state, 2);
+    lastKillHitstopTick.set(state, state.tick);
   }
 
   // Handle split-on-death enemies (e.g., Draug -> Draug Limbs, Roach Eggs -> Roaches)
@@ -621,6 +683,7 @@ function handleEnemyDeath(
         enemy.x + Math.cos(a) * 14,
         enemy.y + Math.sin(a) * 14,
       );
+      child.aiState = 'chase';
       state.enemies.push(child);
     }
   }
@@ -631,7 +694,6 @@ function handleEnemyDeath(
   spawnPickup(state, 'gold', enemy.x, enemy.y, { value: goldAmount });
   spawnPickup(state, 'xp', enemy.x, enemy.y, { value: def.xpValue });
 
-  const activeDef = activeWeapon ? getWeaponDef(activeWeapon.uniqueId) : null;
   const secondaryWeapon = p.weapons[p.activeSlot === 0 ? 1 : 0];
   const secondaryDef = secondaryWeapon ? getWeaponDef(secondaryWeapon.uniqueId) : null;
   const targetRangedDef =
@@ -645,31 +707,32 @@ function handleEnemyDeath(
   const isLowAmmo =
     activeAmmoType !== null &&
     (p.ammo[activeAmmoType] < minActiveAmmoCost ||
-      p.ammo[activeAmmoType] < p.maxAmmo[activeAmmoType] * 0.2);
+      p.ammo[activeAmmoType] < p.maxAmmo[activeAmmoType] * 0.4);
   const isDryAmmo = activeAmmoType !== null && p.ammo[activeAmmoType] < minActiveAmmoCost;
 
   const ammoDropMult = getSkillEffectValue(state.skillRanks, 'ammo_drop_mult', 1);
-  const emergencyAmmoBonus = isLowAmmo ? 0.25 : 0;
-  if (isDryAmmo || chance(state, Math.min(0.92, 0.32 * ammoDropMult + emergencyAmmoBonus))) {
+  const emergencyAmmoBonus = isLowAmmo ? 0.3 : 0;
+  if (isDryAmmo || chance(state, Math.min(0.92, 0.34 * ammoDropMult + emergencyAmmoBonus))) {
     const ammoType: AmmoType = activeAmmoType ?? (nextInt(state, 1, 5) as AmmoType);
     const ammoValue = isLowAmmo
-      ? Math.max(22, minActiveAmmoCost * 2, Math.round(p.maxAmmo[ammoType] * 0.25))
-      : Math.max(18, Math.round(p.maxAmmo[ammoType] * 0.16));
+      ? Math.max(24, minActiveAmmoCost * 2, Math.round(p.maxAmmo[ammoType] * 0.28))
+      : Math.max(18, Math.round(p.maxAmmo[ammoType] * 0.18));
     spawnPickup(state, 'ammo', enemy.x, enemy.y, { value: ammoValue, ammoType });
   }
 
-  if (chance(state, p.hp < p.maxHp * 0.45 ? 0.36 : 0.16)) {
-    spawnPickup(state, 'hp', enemy.x, enemy.y, { value: 18 });
+  if (chance(state, p.hp < p.maxHp * 0.4 ? 0.44 : 0.14)) {
+    spawnPickup(state, 'hp', enemy.x, enemy.y, { value: 20 });
   }
 
   const wepDropMult = getSkillEffectValue(state.skillRanks, 'weapon_drop_mult', 1);
-  if (def.archetype === 'mimic' || chance(state, Math.min(0.45, 0.08 * wepDropMult))) {
+  if (def.archetype === 'mimic' || chance(state, Math.min(0.5, 0.15 * wepDropMult))) {
     spawnPickup(state, 'weapon', enemy.x, enemy.y, {
       weaponUniqueId: pickRandomWeaponForNode(state),
+      mods: chance(state, 0.35) ? [pickRandomModForNode(state)] : undefined,
     });
   }
 
-  if (def.archetype === 'mimic' || chance(state, 0.09)) {
+  if (def.archetype === 'mimic' || chance(state, 0.16)) {
     spawnPickup(state, 'mod', enemy.x, enemy.y, {
       modId: pickRandomModForNode(state),
     });
@@ -746,8 +809,8 @@ export function applyDamageToPlayer(
   const dx = p.x - sourceX;
   const dy = p.y - sourceY;
   const len = Math.hypot(dx, dy) || 1;
-  p.vx += (dx / len) * 2.4;
-  p.vy += (dy / len) * 2.4;
+  p.vx += (dx / len) * 3.2;
+  p.vy += (dy / len) * 3.2;
 
   // Stellan Counterattack skill reduces active weapon cooldown when hit
   if (p.outcastId === 'stellan' && activeWeapon) {
@@ -1063,6 +1126,17 @@ export function stepProjectiles(state: SimState): void {
         if (e.hp <= 0 || hitSet.has(e.id)) continue;
         const hit = sweepSegmentVsCircle(p.x, p.y, nx, ny, e.x, e.y, p.radius + e.radius);
         if (hit && hit.t <= maxEntityT + 1e-6) {
+          if (p.isMelee) {
+            const distFromPlayer = Math.hypot(e.x - player.x, e.y - player.y);
+            if (distFromPlayer > player.radius + e.radius + 6) {
+              const slashAngle = p.meleeAngle ?? Math.atan2(p.vy, p.vx);
+              const halfArc = (p.meleeArc ?? 1.7) * 0.5 + 0.35;
+              const angFromPlayer = Math.atan2(e.y - player.y, e.x - player.x);
+              if (Math.abs(normalizeAngleDiff(angFromPlayer, slashAngle)) > halfArc) {
+                continue;
+              }
+            }
+          }
           hits.push({ enemy: e, t: hit.t, hx: hit.x, hy: hit.y });
         }
       }
@@ -1089,10 +1163,11 @@ export function stepProjectiles(state: SimState): void {
           isWall: false,
         });
 
+        const rangedKb = Math.max(1.5, Math.min(4.4, 1.35 + p.damage * 0.1));
         applyDamageToEnemy(state, h.enemy, p.damage, {
           dirX,
           dirY,
-          knockback: p.isMelee ? 3.0 : 1.4,
+          knockback: (p.isMelee ? 4.4 : rangedKb) * (p.knockbackMult ?? 1),
           isMelee: p.isMelee,
           fromProjectile: true,
           lifestealChance: p.lifestealChance,

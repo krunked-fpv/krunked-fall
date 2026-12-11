@@ -96,6 +96,46 @@ function clampToArenaInterior(
   };
 }
 
+/**
+ * Resolves a boss teleport/blink destination inside the arena while strictly
+ * avoiding landing directly on top of the player's hitbox.
+ */
+function pickSafeBossBlinkPos(
+  state: SimState,
+  boss: EnemyState,
+  candX: number,
+  candY: number,
+  padTiles = 3.8,
+): { x: number; y: number } {
+  const p = state.player;
+  const minDist = boss.radius + p.radius + 76;
+  const firstClamped = clampToArenaInterior(state, candX, candY, padTiles);
+  let best = findNearestWalkablePos(state.map, firstClamped.x, firstClamped.y);
+  let bestDist = Math.hypot(best.x - p.x, best.y - p.y);
+  if (bestDist >= minDist) return best;
+
+  const baseAngle = Math.atan2(best.y - p.y, best.x - p.x);
+  const ringDist = minDist + 28;
+  for (let i = 0; i < 8; i++) {
+    const ang = baseAngle + (Math.PI * 2 * i) / 8;
+    const clamped = clampToArenaInterior(state, p.x + Math.cos(ang) * ringDist, p.y + Math.sin(ang) * ringDist, padTiles);
+    const spot = findNearestWalkablePos(state.map, clamped.x, clamped.y);
+    const d = Math.hypot(spot.x - p.x, spot.y - p.y);
+    if (d > bestDist) {
+      best = spot;
+      bestDist = d;
+    }
+    if (bestDist >= minDist) return best;
+  }
+  return best;
+}
+
+function getBossProjectileBaseSpeed(act: number, phase2: boolean): number {
+  if (act <= 1) return phase2 ? 4.4 : 3.7;
+  if (act === 2) return phase2 ? 4.8 : 4.1;
+  return phase2 ? 5.2 : 4.5;
+}
+
 function spawnKrunkedFlameLane(
   state: SimState,
   x0: number,
@@ -261,13 +301,13 @@ function executeKrunkedPattern(
     const arenaMidY = state.map.height * state.map.tileSize * 0.44;
     if (p2) {
       const blinkAngle = aimAngle + (boss.bossPatternIndex % 2 === 0 ? 1.35 : -1.35);
-      const cand = clampToArenaInterior(
+      const dest = pickSafeBossBlinkPos(
         state,
+        boss,
         arenaMidX + Math.cos(blinkAngle) * 140,
         arenaMidY + Math.sin(blinkAngle) * 78,
         4.2,
       );
-      const dest = findNearestWalkablePos(state.map, cand.x, cand.y);
       boss.x = dest.x;
       boss.y = dest.y;
       boss.prevX = dest.x;
@@ -310,13 +350,13 @@ function executeKrunkedPattern(
       const prevX = boss.x;
       const prevY = boss.y;
       const side = (state.tick % 2 === 0 ? 1 : -1) * 96;
-      const cand = clampToArenaInterior(
+      const dest = pickSafeBossBlinkPos(
         state,
+        boss,
         state.map.width * state.map.tileSize * 0.5 + side,
         state.map.height * state.map.tileSize * 0.32,
         4.0,
       );
-      const dest = findNearestWalkablePos(state.map, cand.x, cand.y);
       boss.x = dest.x;
       boss.y = dest.y;
       boss.prevX = dest.x;
@@ -548,8 +588,8 @@ export function spawnBossById(state: SimState, bossId: BossId): EnemyState {
   boss.bossPatternIndex = 0;
   boss.bossTelegraph = null;
   boss.aiState = 'chase';
-  boss.stateTimer = 45;
-  boss.attackCooldown = 50;
+  boss.stateTimer = 36;
+  boss.attackCooldown = bossId === 'krunked' ? 46 : 52;
   boss.tintColor = bossDef.accentColor;
 
   state.enemies.push(boss);
@@ -881,8 +921,8 @@ function executeBossPattern(
   const p = state.player;
   const p2 = boss.bossPhase === 2;
   const baseDmg = p2 ? 22 + (state.act * 3) : 16 + (state.act * 2);
-  const baseSpd = p2 ? 5.6 : 4.6;
-  const aimAngle = Math.atan2(p.y - boss.y, p.x - boss.x);
+  const baseSpd = getBossProjectileBaseSpeed(state.act, p2);
+  let aimAngle = Math.atan2(p.y - boss.y, p.x - boss.x);
   if (boss.bossId === 'krunked') {
     executeKrunkedPattern(state, boss, aimAngle, baseDmg, baseSpd, color);
     return;
@@ -900,18 +940,21 @@ function executeBossPattern(
 
   switch (kind) {
     case 'charge': {
-      // High-velocity wall-crushing boss charge
-      const chargeSpeed = p2 ? 7.4 : 5.8;
-      boss.vx = Math.cos(aimAngle) * chargeSpeed;
-      boss.vy = Math.sin(aimAngle) * chargeSpeed;
+      // Honor locked telegraph aim angle so dodging past windup cleanly evades the charge
+      const chargeAngle = boss.bossTelegraph
+        ? Math.atan2(boss.bossTelegraph.targetY - boss.y, boss.bossTelegraph.targetX - boss.x)
+        : aimAngle;
+      const chargeSpeed = p2 ? 6.6 : 5.2;
+      boss.vx = Math.cos(chargeAngle) * chargeSpeed;
+      boss.vy = Math.sin(chargeAngle) * chargeSpeed;
       boss.aiState = 'charge';
-      boss.stateTimer = p2 ? 32 : 26;
+      boss.stateTimer = p2 ? 30 : 26;
       boss.bossTelegraph = null;
-      addCameraTrauma(state, 0.25, Math.cos(aimAngle), Math.sin(aimAngle));
+      addCameraTrauma(state, 0.25, Math.cos(chargeAngle), Math.sin(chargeAngle));
       // Also fire flanking projectiles in Phase 2
       if (p2) {
         for (let k = -2; k <= 2; k++) {
-          fireBossProjectile(state, boss, aimAngle + k * 0.28, baseSpd, baseDmg * 0.85, color, elemOpts);
+          fireBossProjectile(state, boss, chargeAngle + k * 0.28, baseSpd, baseDmg * 0.85, color, elemOpts);
         }
       }
       return;
@@ -985,16 +1028,21 @@ function executeBossPattern(
     }
 
     case 'beam': {
-      // Optional Bifrost blink reposition for Loki's Body / Krunked
+      // Optional Bifrost blink reposition for Loki's Body / Krunked (enforces safe distance from player)
       if (pattern.includes('blink') || pattern.includes('bifrost')) {
         const angle = nextRange(state, 0, Math.PI * 2);
-        const dest = findNearestWalkablePos(
-          state.map,
-          p.x + Math.cos(angle) * 140,
-          p.y + Math.sin(angle) * 140,
+        const dest = pickSafeBossBlinkPos(
+          state,
+          boss,
+          p.x + Math.cos(angle) * 145,
+          p.y + Math.sin(angle) * 145,
+          3.4,
         );
         boss.x = dest.x;
         boss.y = dest.y;
+        boss.prevX = dest.x;
+        boss.prevY = dest.y;
+        aimAngle = Math.atan2(p.y - boss.y, p.x - boss.x);
       }
       const arms = p2 ? 4 : 2;
       for (let arm = 0; arm < arms; arm++) {
@@ -1039,6 +1087,7 @@ function executeBossPattern(
             boss.x + Math.cos(a) * (boss.radius + 26),
             boss.y + Math.sin(a) * (boss.radius + 26),
           );
+          m.aiState = 'chase';
           state.enemies.push(m);
         }
       }
@@ -1181,7 +1230,7 @@ export function stepBossAI(state: SimState, boss: EnemyState): void {
   // Telegraph windup state: clear visual warning before unleashing pattern
   if (boss.aiState === 'telegraph') {
     const isKrunked = boss.bossId === 'krunked';
-    const windupTotal = isKrunked ? (p2 ? 20 : 28) : (p2 ? 28 : 38);
+    const windupTotal = isKrunked ? (p2 ? 22 : 30) : (p2 ? 30 : 40);
     boss.stateTimer -= 1;
     if (boss.bossTelegraph) {
       boss.bossTelegraph.x = boss.x;
@@ -1195,16 +1244,24 @@ export function stepBossAI(state: SimState, boss: EnemyState): void {
     }
 
     if (boss.stateTimer <= 0) {
+      const patternKind = getPatternKind(pattern);
       executeBossPattern(state, boss, pattern, color);
       boss.bossPatternIndex = (boss.bossPatternIndex + 1) % patterns.length;
-      boss.attackCooldown = isKrunked ? (p2 ? 26 : 38) : (p2 ? 42 : 58);
+      if (patternKind !== 'charge' || isKrunked) {
+        boss.attackCooldown = isKrunked ? (p2 ? 28 : 40) : (p2 ? 46 : 62);
+      }
     }
     return;
   }
 
-  // Default chase / reposition state
+  // Default chase / reposition state (honors boss.stateTimer as a brief post-attack punish window)
+  const inRecovery = boss.stateTimer > 0;
+  if (inRecovery) {
+    boss.stateTimer -= 1;
+  }
   boss.attackCooldown -= 1;
-  const baseMoveSpeed = (p2 ? 2.05 : 1.55) * speedScale;
+  const recoveryScale = inRecovery ? 0.22 : 1;
+  const baseMoveSpeed = (p2 ? 1.8 : 1.4) * speedScale * recoveryScale;
   const desiredDist = boss.bossId === 'fenrir' || boss.bossId === 'surtur' ? 95 : 145;
 
   let moveX = 0;
@@ -1245,7 +1302,7 @@ export function stepBossAI(state: SimState, boss: EnemyState): void {
   if (boss.attackCooldown <= 0 && !p.isInvisible) {
     const isKrunked = boss.bossId === 'krunked';
     const kind = getPatternKind(pattern);
-    const windupTotal = isKrunked ? (p2 ? 20 : 28) : (p2 ? 28 : 38);
+    const windupTotal = isKrunked ? (p2 ? 22 : 30) : (p2 ? 30 : 40);
     const kSlot = boss.bossPatternIndex % 3;
     const telegraphKind: 'line' | 'circle' | 'cone' | 'ring' = isKrunked
       ? kSlot === 1

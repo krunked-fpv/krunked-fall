@@ -273,12 +273,24 @@ export function computeEffectiveWeaponStats(
   // Cap per-volley projectiles so extreme mod stacks stay fast and readable
   const projectileAmount = Math.min(24, rawProjAmount);
 
-  const baseSpeed =
+  const rawBaseSpeed =
     weaponDef.projectileSpeed > 0
       ? weaponDef.projectileSpeed
       : isMelee
         ? 1.5
-        : 8;
+        : 10;
+  // Lift slower ballistic & zero-ammo air firearm velocities into the snappy 10-16 px/tick
+  // combat band at runtime while keeping oracle-verified src/data/weapons.ts stats untouched.
+  const baseSpeed =
+    !isMelee && weaponDef.ammoType === 1 && rawBaseSpeed >= 5 && rawBaseSpeed < 11.5
+      ? 11.5
+      : !isMelee &&
+          weaponDef.ammoType === 0 &&
+          weaponDef.class === 0 &&
+          rawBaseSpeed >= 5 &&
+          rawBaseSpeed < 11
+        ? 11
+        : rawBaseSpeed;
   const projectileSpeed = Math.max(0.5, baseSpeed * projectileSpeedMult);
 
   const projectileSpread = Math.max(

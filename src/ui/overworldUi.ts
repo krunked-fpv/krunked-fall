@@ -161,7 +161,7 @@ export function getOverworldEdgeStyle(state: OverworldEdgeVisualState): Overworl
         innerStroke: null,
         width: 3,
         dashArray: '4 8',
-        opacity: 0.78,
+        opacity: 0.55,
         visible: true,
       };
   }
@@ -414,7 +414,7 @@ export function findDirectionalOverworldNeighbor(
  * Generates crisp, single-file 3px pixel-stepped dashed trails with a fused 1px
  * black drop outline for every intra-Act connection on the active Act island.
  */
-function buildSteppedPixelRoutesMarkup(
+export function buildSteppedPixelRoutesMarkup(
   mapAct: OverworldMapAct,
   clearedSet: ReadonlySet<string>,
   unlockedSet: ReadonlySet<string>,
@@ -472,7 +472,7 @@ function buildSteppedPixelRoutesMarkup(
             ? '#f8d878'
             : '#94a3bc';
       const groupOpacity =
-        edgeState === 'locked' ? ' opacity="0.78"' : edgeState === 'completed' ? ' opacity="0.96"' : '';
+        edgeState === 'locked' ? ' opacity="0.55"' : edgeState === 'completed' ? ' opacity="0.96"' : '';
 
       const casings: string[] = [];
       const fills: string[] = [];

@@ -90,7 +90,7 @@ describe('Wave 2B — Illustrated Norse Overworld, Krunked Finale, CRT Summary &
     expect(lockedStyle.visible).toBe(true);
     expect(lockedStyle.stroke.toLowerCase()).not.toBe('#26364c');
     expect(lockedStyle.dashArray).toBeTruthy();
-    expect(lockedStyle.opacity).toBeGreaterThanOrEqual(0.7);
+    expect(lockedStyle.opacity).toBeGreaterThanOrEqual(0.5);
     expect(unlockedStyle.dashArray).toBeTruthy();
     expect(unlockedStyle.innerStroke).toBeTruthy();
     expect(completedStyle.dashArray).toBeNull();

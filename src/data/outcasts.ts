@@ -13,12 +13,12 @@ export const OUTCASTS: readonly OutcastDef[] = [
     title: 'THE CYBERSERKER',
     spriteKey: 'outcast_britta',
     maxHp: 110,
-    moveSpeed: 2.35,
+    moveSpeed: 2.65,
     startingWeaponUniqueId: 1015, // PISTOL
     secondaryWeaponUniqueId: 1001, // AXE
     abilityName: 'PNEUMATIC DASH',
     abilityDesc: 'Dash out of danger or into the fray, dealing crushing cybernetic impact damage.',
-    abilityCooldownTicks: 75,
+    abilityCooldownTicks: 58,
     abilityMaxCharges: 2,
     powerName: 'METAL BERSERK',
     powerDesc: 'Go on an extended rampage with your metal arm, slashing fire cooldown and boosting melee cleave.',
@@ -34,12 +34,12 @@ export const OUTCASTS: readonly OutcastDef[] = [
     title: 'THE MOOSE',
     spriteKey: 'outcast_leifi',
     maxHp: 145,
-    moveSpeed: 2.15,
+    moveSpeed: 2.45,
     startingWeaponUniqueId: 1047, // SHOTGUN
     secondaryWeaponUniqueId: 1001, // AXE
     abilityName: 'HORN SHIELD',
     abilityDesc: 'Become invulnerable behind interlocking horns at reduced movement speed.',
-    abilityCooldownTicks: 150,
+    abilityCooldownTicks: 125,
     abilityMaxCharges: 1,
     powerName: 'TRAMPLE CHARGE',
     powerDesc: 'Unleash an unstoppable wall-crushing horn stampede that obliterates everything in your path.',
@@ -55,12 +55,12 @@ export const OUTCASTS: readonly OutcastDef[] = [
     title: 'THE GHOST',
     spriteKey: 'outcast_gustaf',
     maxHp: 90,
-    moveSpeed: 2.6,
+    moveSpeed: 2.88,
     startingWeaponUniqueId: 1114, // CROSSBOW
     secondaryWeaponUniqueId: 1000, // DAGGER
     abilityName: 'GHOST WALK',
     abilityDesc: 'Phase unseen through enemies and hazards while repositioning for a kill.',
-    abilityCooldownTicks: 120,
+    abilityCooldownTicks: 98,
     abilityMaxCharges: 1,
     powerName: 'SHADOW EXECUTION',
     powerDesc: 'Cloak in spectral stealth and deliver a devastating empowered critical strike.',
@@ -76,12 +76,12 @@ export const OUTCASTS: readonly OutcastDef[] = [
     title: 'THE MINER',
     spriteKey: 'outcast_einar',
     maxHp: 120,
-    moveSpeed: 2.2,
+    moveSpeed: 2.5,
     startingWeaponUniqueId: 1019, // REVOLVER
     secondaryWeaponUniqueId: 1004, // WRENCH
     abilityName: 'TURRETMOUTH',
     abilityDesc: 'Deploy an autonomous tracking Turretmouth that guns down nearby hostiles.',
-    abilityCooldownTicks: 180,
+    abilityCooldownTicks: 145,
     abilityMaxCharges: 2,
     powerName: 'DRILLNOSE',
     powerDesc: 'Dispatch a relentless wall-carving Drillnose bot that shreds enemies and vacuums pickups.',
@@ -97,12 +97,12 @@ export const OUTCASTS: readonly OutcastDef[] = [
     title: 'THE GUNRUNNER',
     spriteKey: 'outcast_gunilla',
     maxHp: 95,
-    moveSpeed: 2.5,
+    moveSpeed: 2.78,
     startingWeaponUniqueId: 1028, // SUBMACHINE GUN
     secondaryWeaponUniqueId: 1015, // PISTOL
     abilityName: 'DUAL WIELD',
     abilityDesc: 'Fire your offhand weapon in synchronized salvos for double bullet storm output.',
-    abilityCooldownTicks: 105,
+    abilityCooldownTicks: 90,
     abilityMaxCharges: 1,
     powerName: 'MAGIC LEAF',
     powerDesc: 'Restore vital HP and enter a rapid-movement ammo-generation frenzy.',
@@ -118,12 +118,12 @@ export const OUTCASTS: readonly OutcastDef[] = [
     title: 'THE TRAPPER',
     spriteKey: 'outcast_trulls',
     maxHp: 130,
-    moveSpeed: 2.2,
+    moveSpeed: 2.5,
     startingWeaponUniqueId: 1165, // SPEAR
     secondaryWeaponUniqueId: 1021, // LEVER ACTION
     abilityName: 'WHIRLPOOL',
     abilityDesc: 'Conjure a raging vortex pulling nearby enemies inward and crushing them.',
-    abilityCooldownTicks: 150,
+    abilityCooldownTicks: 125,
     abilityMaxCharges: 1,
     powerName: 'SNARE OVERLOAD',
     powerDesc: 'Trigger a shattering electro-trap shockwave that stuns and detonates trapped foes.',
@@ -139,12 +139,12 @@ export const OUTCASTS: readonly OutcastDef[] = [
     title: 'THE SCREWBALL',
     spriteKey: 'outcast_stellan',
     maxHp: 95,
-    moveSpeed: 2.55,
+    moveSpeed: 2.82,
     startingWeaponUniqueId: 1060, // POP GUN
     secondaryWeaponUniqueId: 1125, // NAILGUN
     abilityName: 'BALL OF DOOM',
     abilityDesc: 'Spin a spiked wrecking ball that pulverizes enemies, walls, and incoming projectiles.',
-    abilityCooldownTicks: 135,
+    abilityCooldownTicks: 110,
     abilityMaxCharges: 1,
     powerName: 'WRECKING FRENZY',
     powerDesc: 'Unleash oversized hyper-speed wrecking balls orbiting at devastating velocity.',
@@ -160,12 +160,12 @@ export const OUTCASTS: readonly OutcastDef[] = [
     title: 'THE DRUID',
     spriteKey: 'outcast_hilda',
     maxHp: 105,
-    moveSpeed: 2.4,
+    moveSpeed: 2.68,
     startingWeaponUniqueId: 1126, // HOMING BOLTER
     secondaryWeaponUniqueId: 1000, // DAGGER
     abilityName: 'SUMMON SEEDLING',
     abilityDesc: 'Summon an obedient seedling companion that follows you and assaults enemies.',
-    abilityCooldownTicks: 140,
+    abilityCooldownTicks: 115,
     abilityMaxCharges: 2,
     powerName: 'OVERGROWTH',
     powerDesc: 'Burst-heal yourself while unleashing an enraged swarm of thorn-firing seedlings.',

@@ -177,6 +177,9 @@ export function hashSimState(state: SimState): string {
     h = mixString(h, e.aiState);
     h = mixU32(h, e.stateTimer);
     h = mixU32(h, e.attackCooldown);
+    h = mixU32(h, e.staggerTicks ?? 0);
+    h = mixU32(h, e.recoveryTicks ?? 0);
+    h = mixU32(h, e.telegraphTotal ?? 0);
     h = mixByte(h, e.isBoss ? 1 : 0);
     h = mixByte(h, e.bossPhase);
     h = mixU32(h, e.bossPatternIndex);

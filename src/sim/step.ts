@@ -27,6 +27,7 @@ import {
   getWeaponDef,
 } from '../data/index.js';
 import {
+  INPUT_BUFFER_TICKS,
   stepOutcastAbilities,
   updateCompanions,
   updateInputBuffers,
@@ -46,6 +47,7 @@ import {
   emitLokiComment,
   markNodeCleared,
   pickRandomModForNode,
+  pickRandomWeaponForNode,
   spawnPickup,
   stepPickups,
   stepProjectiles,
@@ -1320,7 +1322,13 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
   }
 
   // Micro-hitstop freeze frames for heavy crits, explosive kills, & boss phase shifts
+  // Buffer any edge-triggered inputs pressed during hitstop so actions are never dropped.
   if (state.hitstopTicks > 0) {
+    const buf = state.player.bufferedInput;
+    if (input.firePrimaryPressed) buf.fire = INPUT_BUFFER_TICKS;
+    if (input.abilityPressed) buf.ability = INPUT_BUFFER_TICKS;
+    if (input.powerPressed) buf.power = INPUT_BUFFER_TICKS;
+    if (input.swapWeaponPressed) buf.swap = INPUT_BUFFER_TICKS;
     state.hitstopTicks -= 1;
     state.camera.shakeTrauma = Math.max(0, state.camera.shakeTrauma - 0.02);
     return state;
@@ -1387,7 +1395,7 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
   let moveSpeed = outcast.moveSpeed * skillSpeedMult * activeStats.speedMult;
 
   if (p.outcastId === 'leifi' && p.abilityActiveTicks > 0 && p.powerActiveTicks <= 0) {
-    moveSpeed *= 0.55; // Horn Shield moves slower while invulnerable
+    moveSpeed *= 0.65; // Horn Shield moves steadier while invulnerable
   } else if (p.outcastId === 'leifi' && p.powerActiveTicks > 0) {
     moveSpeed *= 1.65; // Trample Charge high-speed stampede
   } else if (p.speedBonusTicks > 0) {
@@ -1403,8 +1411,9 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
     const res = resolveCircleVsTilemap(state.map, p.x, p.y, p.dashVx, p.dashVy, p.radius, false);
     p.x = res.x;
     p.y = res.y;
-    p.vx = res.vx;
-    p.vy = res.vy;
+    const exitScale = p.dashTicks === 0 ? 0.35 : 1;
+    p.vx = res.vx * exitScale;
+    p.vy = res.vy * exitScale;
   } else {
     let mx = input.moveX;
     let my = input.moveY;
@@ -1416,11 +1425,20 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
 
     const desiredVx = mx * moveSpeed;
     const desiredVy = my * moveSpeed;
-    p.vx = p.vx * 0.55 + desiredVx * 0.45;
-    p.vy = p.vy * 0.55 + desiredVy * 0.45;
-
-    if (Math.abs(p.vx) < 0.02) p.vx = 0;
-    if (Math.abs(p.vy) < 0.02) p.vy = 0;
+    if (mLen > 0.05) {
+      // Razor-crisp twin-stick acceleration while letting brief knockback decay smoothly
+      const curSpd = Math.hypot(p.vx, p.vy);
+      const accel = curSpd > moveSpeed * 1.12 && p.hitFlashTicks >= 5 ? 0.45 : 0.72;
+      p.vx = p.vx * (1 - accel) + desiredVx * accel;
+      p.vy = p.vy * (1 - accel) + desiredVy * accel;
+    } else {
+      // Planted 2-3 tick stop halt on key release (zero ice-skating); preserve brief damage kick
+      const stopDrag = p.hitFlashTicks >= 5 ? 0.62 : 0.22;
+      p.vx *= stopDrag;
+      p.vy *= stopDrag;
+      if (Math.abs(p.vx) < 0.06) p.vx = 0;
+      if (Math.abs(p.vy) < 0.06) p.vy = 0;
+    }
 
     const res = resolveCircleVsTilemap(state.map, p.x, p.y, p.vx, p.vy, p.radius, false);
     p.x = res.x;
@@ -1536,6 +1554,18 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
           p.maxHp += hpGain;
           p.hp = Math.min(p.maxHp, p.hp + hpGain);
         }
+      }
+
+      // Guarantee every cleared combat/arena node offers at least 1 loose weapon/mod for swapping
+      const clearedNode = getOverworldNode(state.currentNodeId);
+      if (
+        (clearedNode.nodeType === 'combat' || clearedNode.nodeType === 'arena') &&
+        !state.pickups.some((pk) => pk.kind === 'weapon' || pk.kind === 'mod')
+      ) {
+        spawnPickup(state, 'weapon', state.map.exitX - 18, state.map.exitY, {
+          weaponUniqueId: pickRandomWeaponForNode(state),
+          mods: [pickRandomModForNode(state)],
+        });
       }
 
       state.events.push({ type: 'portal_open', x: state.map.exitX, y: state.map.exitY });

@@ -362,7 +362,7 @@ export function resolveCircleVsTilemap(
   let hitTileY = -1;
 
   for (let s = 0; s < steps; s++) {
-    // Move and resolve X
+    // Move and resolve X (with crisp doorframe/crate corner-slide bevel assist on cardinal steps)
     if (stepVx !== 0) {
       const targetX = curX + stepVx;
       const resX = depenetrateCircleFromTiles(map, targetX, curY, radius, isFlier);
@@ -371,12 +371,22 @@ export function resolveCircleVsTilemap(
         hitTileX = resX.tileX;
         hitTileY = resX.tileY;
         outVx = 0;
+        if (Math.abs(stepVy) < 1e-3 && resX.tileX >= 0 && resX.tileY >= 0) {
+          const tileTop = resX.tileY * ts;
+          const tileBot = tileTop + ts;
+          const nudge = Math.abs(stepVx) * 0.72;
+          if (curY < tileTop + 1 && !isBlockingForMover(getTileAt(map, resX.tileX, resX.tileY - 1), isFlier)) {
+            resX.y -= nudge;
+          } else if (curY > tileBot - 1 && !isBlockingForMover(getTileAt(map, resX.tileX, resX.tileY + 1), isFlier)) {
+            resX.y += nudge;
+          }
+        }
       }
       curX = resX.x;
       curY = resX.y;
     }
 
-    // Move and resolve Y
+    // Move and resolve Y (with crisp doorframe/crate corner-slide bevel assist on cardinal steps)
     if (stepVy !== 0) {
       const targetY = curY + stepVy;
       const resY = depenetrateCircleFromTiles(map, curX, targetY, radius, isFlier);
@@ -387,6 +397,16 @@ export function resolveCircleVsTilemap(
           hitTileY = resY.tileY;
         }
         outVy = 0;
+        if (Math.abs(stepVx) < 1e-3 && resY.tileX >= 0 && resY.tileY >= 0) {
+          const tileLeft = resY.tileX * ts;
+          const tileRight = tileLeft + ts;
+          const nudge = Math.abs(stepVy) * 0.72;
+          if (curX < tileLeft + 1 && !isBlockingForMover(getTileAt(map, resY.tileX - 1, resY.tileY), isFlier)) {
+            resY.x -= nudge;
+          } else if (curX > tileRight - 1 && !isBlockingForMover(getTileAt(map, resY.tileX + 1, resY.tileY), isFlier)) {
+            resY.x += nudge;
+          }
+        }
       }
       curX = resY.x;
       curY = resY.y;

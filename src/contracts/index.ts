@@ -622,6 +622,10 @@ export interface EnemyState {
   stateTimer: number;
   attackCooldown: number;
   hitFlashTicks: number;
+  staggerTicks?: number;
+  recoveryTicks?: number;
+  telegraphTotal?: number;
+  wanderAngle?: number;
   status: StatusEffects;
   isBoss: boolean;
   bossId?: BossId;
@@ -664,6 +668,7 @@ export interface ProjectileState {
   radioactiveTier: number;
   lightningTier: number;
   lifestealChance: number;
+  knockbackMult?: number;
   chainJump: boolean;
   ethereal: boolean;
   teleportOwner: boolean;

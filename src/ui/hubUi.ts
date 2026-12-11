@@ -86,6 +86,21 @@ function formatRankValue(effectKey: string, val: number): string {
   return Number.isInteger(val) ? `+${val}` : `+${val.toFixed(2)}`;
 }
 
+/**
+ * Evaluates the Hub Weapondex ammo dropdown filter, keeping zero-ammo ranged
+ * air firearms (`ammoType === 0 && class === 0`, e.g. AIR PISTOL / RIFLE /
+ * CANNON / MINIGUN / TRIDENT) cleanly separated from zero-ammo `MELEE`.
+ */
+export function matchesWeapondexAmmoFilter(
+  weapon: Pick<WeaponDef, 'class' | 'ammoType'>,
+  filter: string,
+): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'air') return weapon.ammoType === 0 && weapon.class === 0;
+  if (filter === '0') return weapon.ammoType === 0 && weapon.class === 1;
+  return String(weapon.ammoType) === filter;
+}
+
 export interface HubUiCallbacks {
   onOpenPanel(panel: HubPanel): void;
   onLaunchOverworld(): void;
@@ -1429,7 +1444,9 @@ export class HubUi {
     ammoSel.className = 'kf-select';
     ammoSel.innerHTML =
       '<option value="all">ALL AMMO</option>' +
-      AMMO_NAMES.map((n, i) => `<option value="${i}">${n}</option>`).join('');
+      `<option value="0">${AMMO_NAMES[0]}</option>` +
+      '<option value="air">AIR</option>' +
+      AMMO_NAMES.slice(1).map((n, i) => `<option value="${i + 1}">${n}</option>`).join('');
     ammoSel.value = this.weaponAmmoFilter;
     ammoSel.addEventListener('change', () => {
       this.weaponAmmoFilter = ammoSel.value;
@@ -1472,7 +1489,7 @@ export class HubUi {
       if (this.weaponTierFilter !== 'all' && String(w.weaponTier) !== this.weaponTierFilter) {
         return false;
       }
-      if (this.weaponAmmoFilter !== 'all' && String(w.ammoType) !== this.weaponAmmoFilter) {
+      if (!matchesWeapondexAmmoFilter(w, this.weaponAmmoFilter)) {
         return false;
       }
       if (q && !w.name.toLowerCase().includes(q) && !String(w.uniqueId).includes(q)) {

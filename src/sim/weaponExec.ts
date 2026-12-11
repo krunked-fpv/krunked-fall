@@ -145,8 +145,10 @@ function executeMeleeSlash(
   color: string,
   canReflect: boolean,
 ): void {
-  const slashRadius = Math.max(16, Math.min(68, 28 * scale));
-  const slashArc = Math.min(Math.PI * 1.3, 1.35 + scale * 0.2);
+  // Normalize melee swing dimensions for compact retail projectileScale values (0.35-0.90)
+  // so starter Dagger/Axe/Spear/Wrench cleaves feel generous with zero close-range blind spot.
+  const slashRadius = Math.max(22, Math.min(68, 18 + scale * 32));
+  const slashArc = Math.min(Math.PI * 1.35, 1.55 + scale * 0.45);
 
   state.events.push({
     type: 'melee_slash',
@@ -169,12 +171,12 @@ function executeMeleeSlash(
     prevY: originY,
     vx: Math.cos(aimAngle) * 2.2,
     vy: Math.sin(aimAngle) * 2.2,
-    radius: Math.max(10, slashRadius * 0.58),
+    radius: Math.max(15, slashRadius * 0.66),
     damage,
     damageType: 3,
     speed: 2.2,
-    lifeTicks: canReflect ? 6 : 4,
-    maxLifeTicks: canReflect ? 6 : 4,
+    lifeTicks: canReflect ? 7 : 5,
+    maxLifeTicks: canReflect ? 7 : 5,
     scale,
     bouncesLeft: 0,
     pierceLeft: Math.max(6, stats.pierce),
@@ -190,6 +192,7 @@ function executeMeleeSlash(
     radioactiveTier: stats.radioactiveTier,
     lightningTier: stats.lightningTier,
     lifestealChance: stats.lifestealChance,
+    knockbackMult: stats.knockbackMult,
     chainJump: stats.chainJump,
     ethereal: true,
     teleportOwner: false,
@@ -241,7 +244,9 @@ function fireSingleVolley(
     def.class === 1 ||
     def.damageType === 3 ||
     (def.ammoType === 0 && def.projectileSpeed <= 3);
-  const rawOffset = Math.max(8, Math.min(isMelee ? 44 : 26, def.projectileOffset || 14));
+  const rawOffset = isMelee
+    ? Math.max(12, Math.min(26, (def.projectileOffset || 24) * 0.52))
+    : Math.max(8, Math.min(26, def.projectileOffset || 14));
   let muzzleX = p.x + cosA * rawOffset + (isOffhand ? -sinA * 6 : 0);
   let muzzleY = p.y + sinA * rawOffset + (isOffhand ? cosA * 6 : 0);
 
@@ -382,6 +387,7 @@ function fireSingleVolley(
         radioactiveTier: stats.radioactiveTier,
         lightningTier: stats.lightningTier,
         lifestealChance: stats.lifestealChance,
+        knockbackMult: stats.knockbackMult,
         chainJump: stats.chainJump,
         ethereal: stats.etherealShot,
         teleportOwner: stats.teleportShot,
