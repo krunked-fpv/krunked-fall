@@ -84,6 +84,7 @@ interface FboTarget {
   tex: WebGLTexture;
   width: number;
   height: number;
+  isHdr?: boolean;
 }
 
 interface Particle {
@@ -679,7 +680,50 @@ function createFbo(gl: WebGL2RenderingContext, width: number, height: number): F
   }
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   gl.bindTexture(gl.TEXTURE_2D, null);
-  return { fbo, tex, width, height };
+  return { fbo, tex, width, height, isHdr: false };
+}
+
+/**
+ * Allocates an `RGBA16F` half-float lightmap FBO when the WebGL2 context supports
+ * float/half-float color render targets so additive lights accumulate true HDR
+ * radiance above `LIGHTMAP_RANGE`, falling back seamlessly to `RGBA8` otherwise.
+ */
+function createLightFbo(gl: WebGL2RenderingContext, width: number, height: number): FboTarget {
+  const canRenderHalfFloat = Boolean(
+    gl.getExtension('EXT_color_buffer_half_float') || gl.getExtension('EXT_color_buffer_float'),
+  );
+  if (canRenderHalfFloat) {
+    // Drain any unrelated prior error so the probe verdict reflects only RGBA16F attachment setup
+    while (gl.getError() !== gl.NO_ERROR) {
+      // clear queue
+    }
+    const tex = gl.createTexture();
+    const fbo = gl.createFramebuffer();
+    if (tex && fbo) {
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, width, height, 0, gl.RGBA, gl.HALF_FLOAT, null);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+      const err = gl.getError();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      if (status === gl.FRAMEBUFFER_COMPLETE && err === gl.NO_ERROR) {
+        return { fbo, tex, width, height, isHdr: true };
+      }
+    }
+    if (fbo) gl.deleteFramebuffer(fbo);
+    if (tex) gl.deleteTexture(tex);
+    while (gl.getError() !== gl.NO_ERROR) {
+      // discard fallback probe error before allocating RGBA8 lightFbo
+    }
+  }
+  return createFbo(gl, width, height);
 }
 
 export function computeRenderCamera(
@@ -817,9 +861,12 @@ export class WebGL2Renderer {
   private cachedFloorProps: BiomeFloorProp[] = [];
   private decalWorldW = 1024;
   private decalWorldH = 1024;
-  private frameCounter = 0;
+  private decalFadeAccum = 0;
   private lastTimeSec = 0;
   private damageFlash = 0;
+  private healFlash = 0;
+  private frostPulse = 0;
+  private prevPlayerHp = -1;
   private afterimageCooldown = 0;
   private visualRng = 0x5f3759df;
 
@@ -940,7 +987,7 @@ export class WebGL2Renderer {
     this.decalFboA = createFbo(gl, DECAL_FBO_SIZE, DECAL_FBO_SIZE);
     this.decalFboB = createFbo(gl, DECAL_FBO_SIZE, DECAL_FBO_SIZE);
     this.shadowFbo = createFbo(gl, LOGICAL_WIDTH, LOGICAL_HEIGHT);
-    this.lightFbo = createFbo(gl, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    this.lightFbo = createLightFbo(gl, LOGICAL_WIDTH, LOGICAL_HEIGHT);
     this.litFbo = createFbo(gl, LOGICAL_WIDTH, LOGICAL_HEIGHT);
 
     this.packManager.attachGL(gl);
@@ -1070,6 +1117,7 @@ export class WebGL2Renderer {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
     this.decalActiveIndex = 0;
+    this.decalFadeAccum = 0;
   }
 
   setBloodEnabled(enabled: boolean): void {
@@ -1120,13 +1168,20 @@ export class WebGL2Renderer {
         case 'weapon_fire': {
           const muzzleX = ev.x + Math.cos(ev.angle) * 16;
           const muzzleY = ev.y - 10 + Math.sin(ev.angle) * 16;
-          const col =
-            ev.ammoType === 4
-              ? ([0.3, 0.94, 1.0] as const)
-              : ev.ammoType === 5
-                ? ([1.0, 0.56, 0.18] as const)
-                : ([1.0, 0.86, 0.42] as const);
-          this.spawnFlashLight(muzzleX, muzzleY, 74, col[0], col[1], col[2], 1.52, 0.10);
+          const wDef = this.resolvers.getWeaponDef?.(ev.weaponUniqueId);
+          const col: readonly [number, number, number] =
+            wDef && (wDef.acidTier > 0 || wDef.radioactiveTier > 0)
+              ? [0.46, 1.0, 0.24]
+              : wDef && wDef.freezeTier > 0
+                ? [0.34, 0.94, 1.0]
+                : wDef && wDef.burnTier > 0
+                  ? [1.0, 0.48, 0.14]
+                  : ev.ammoType === 4
+                    ? [0.3, 0.94, 1.0]
+                    : ev.ammoType === 5
+                      ? [1.0, 0.54, 0.16]
+                      : [1.0, 0.84, 0.38];
+          this.spawnFlashLight(muzzleX, muzzleY, 86, col[0], col[1], col[2], 1.72, 0.11);
           // Crisp incandescent white-hot tracer streak radiating along shot trajectory (heavy-metal punch!)
           const tracerLen = ev.ammoType === 2 ? 78 : ev.ammoType === 4 ? 115 : 96;
           const spreadAng = ev.angle + (this.nextRand() - 0.5) * 0.08;
@@ -1141,6 +1196,22 @@ export class WebGL2Renderer {
             col[2] * 0.35 + 0.65,
             0.075,
           );
+          // Fast directional muzzle pixel sparks spraying tightly ahead of the barrel
+          const sparkCount = ev.ammoType === 2 ? 6 : 4;
+          for (let sp = 0; sp < sparkCount; sp++) {
+            const spread = ev.angle + (this.nextRand() - 0.5) * 0.52;
+            const spd = 110 + this.nextRand() * 115;
+            const hot = sp === 0 ? 0.65 : 0.2;
+            this.spawnParticle(
+              muzzleX, muzzleY, 5,
+              Math.cos(spread) * spd, Math.sin(spread) * spd, 12 + this.nextRand() * 20,
+              1.6, 0.10 + this.nextRand() * 0.08,
+              col[0] + (1 - col[0]) * hot,
+              col[1] + (1 - col[1]) * hot,
+              col[2] + (1 - col[2]) * hot,
+              1.0, 'spark', false,
+            );
+          }
           for (let s = 0; s < 4; s++) {
             const spread = ev.angle + (this.nextRand() - 0.5) * 0.85;
             const spd = 28 + this.nextRand() * 55;
@@ -1207,14 +1278,20 @@ export class WebGL2Renderer {
         }
         case 'projectile_hit': {
           const rgb = parseHexRgb(ev.color, [1.0, 0.85, 0.4]);
-          for (let p = 0; p < 5; p++) {
-            const a = Math.atan2(ev.normalY, ev.normalX) + (this.nextRand() - 0.5) * 1.4;
-            const spd = 40 + this.nextRand() * 90;
+          this.spawnFlashLight(ev.x, ev.y, 34, rgb[0], rgb[1], rgb[2], 0.78, 0.07);
+          const baseAng = Math.atan2(ev.normalY, ev.normalX);
+          for (let p = 0; p < 7; p++) {
+            const a = baseAng + (this.nextRand() - 0.5) * (ev.isWall ? 1.55 : 1.3);
+            const spd = 56 + this.nextRand() * 115;
+            const hot = p < 2 ? 0.72 : 0.15;
             this.spawnParticle(
               ev.x, ev.y, 4,
-              Math.cos(a) * spd, Math.sin(a) * spd, 25 + this.nextRand() * 30,
-              2, 0.22 + this.nextRand() * 0.15,
-              rgb[0], rgb[1], rgb[2], 1.0, 'spark', false
+              Math.cos(a) * spd, Math.sin(a) * spd, 22 + this.nextRand() * 34,
+              p < 2 ? 1.8 : 2.1, 0.16 + this.nextRand() * 0.15,
+              rgb[0] + (1 - rgb[0]) * hot,
+              rgb[1] + (1 - rgb[1]) * hot,
+              rgb[2] + (1 - rgb[2]) * hot,
+              1.0, 'spark', false
             );
           }
           if (ev.isWall) {
@@ -1309,7 +1386,7 @@ export class WebGL2Renderer {
               col[0], col[1], col[2], 1.0, 'debris', false
             );
           }
-          this.spawnShockwave(ev.x, ev.y, 0.14, 0.55, 0.28);
+          this.spawnShockwave(ev.x, ev.y, 0.16, 0.72, 0.28);
           break;
         }
         case 'explosion': {
@@ -1318,22 +1395,26 @@ export class WebGL2Renderer {
           this.spawnShockwave(
             ev.x,
             ev.y,
-            Math.min(0.45, 0.16 + ev.radius * 0.0022),
-            Math.min(1.3, 0.65 + ev.intensity * 0.5),
-            0.42
+            Math.min(0.48, 0.18 + ev.radius * 0.0024),
+            Math.min(1.55, 0.85 + ev.intensity * 0.55),
+            0.34
           );
-          this.spawnFlashLight(ev.x, ev.y, Math.max(108, ev.radius * 3.0), elem[0], elem[1], elem[2], 1.95, 0.30);
-          this.queueDecal(ev.x, ev.y, Math.max(0.9, ev.radius / 18), this.nextRand() * 6.28, 1, 1, 1, 0.85, 'scorch', 0);
+          this.spawnFlashLight(ev.x, ev.y, Math.max(122, ev.radius * 3.3), elem[0], elem[1], elem[2], 2.15, 0.32);
+          this.queueDecal(ev.x, ev.y, Math.max(0.9, ev.radius / 18), this.nextRand() * 6.28, 1, 1, 1, 0.88, 'scorch', 0);
           if (ev.element === 'acid' || ev.element === 'radioactive') {
-            this.queueDecal(ev.x, ev.y, Math.max(1.1, ev.radius / 16), this.nextRand() * 6.28, elem[0], elem[1], elem[2], 0.72, 'hazard_pool', 2);
+            this.queueDecal(ev.x, ev.y, Math.max(1.1, ev.radius / 16), this.nextRand() * 6.28, elem[0], elem[1], elem[2], 0.76, 'hazard_pool', 2);
           }
-          for (let p = 0; p < 14; p++) {
+          for (let p = 0; p < 16; p++) {
             const a = this.nextRand() * Math.PI * 2;
-            const spd = 50 + this.nextRand() * 130;
+            const spd = 65 + this.nextRand() * 145;
+            const hot = p < 5 ? 0.62 : 0.12;
             this.spawnParticle(
               ev.x, ev.y, 6, Math.cos(a) * spd, Math.sin(a) * spd, 45 + this.nextRand() * 60,
-              2.5, 0.35 + this.nextRand() * 0.3,
-              elem[0], elem[1], elem[2], 1.0, 'spark', false
+              2.4, 0.28 + this.nextRand() * 0.28,
+              elem[0] + (1 - elem[0]) * hot,
+              elem[1] + (1 - elem[1]) * hot,
+              elem[2] + (1 - elem[2]) * hot,
+              1.0, 'spark', false
             );
           }
           break;
@@ -1381,9 +1462,12 @@ export class WebGL2Renderer {
           break;
         }
         case 'pickup_collect': {
+          if (ev.kind === 'hp') {
+            this.healFlash = 1.0;
+          }
           const col =
             ev.kind === 'hp'
-              ? ([1.0, 0.32, 0.42] as const)
+              ? ([0.20, 0.98, 0.58] as const)
               : ev.kind === 'gold'
                 ? ([1.0, 0.86, 0.25] as const)
                 : ev.kind === 'xp'
@@ -1392,7 +1476,7 @@ export class WebGL2Renderer {
           if (ev.label) {
             this.spawnFloatingText(ev.x, ev.y - 10, ev.label, col[0], col[1], col[2], 0.95, 0.72);
           }
-          this.spawnFlashLight(ev.x, ev.y, 38, col[0], col[1], col[2], 0.75, 0.14);
+          this.spawnFlashLight(ev.x, ev.y, ev.kind === 'hp' ? 54 : 38, col[0], col[1], col[2], ev.kind === 'hp' ? 0.98 : 0.75, 0.16);
           break;
         }
         case 'level_up': {
@@ -1409,16 +1493,16 @@ export class WebGL2Renderer {
           break;
         }
         case 'boss_spawn': {
-          this.spawnShockwave(ev.x, ev.y, 0.42, 1.15, 0.55);
-          this.spawnFlashLight(ev.x, ev.y, 160, 1.0, 0.32, 0.42, 1.6, 0.55);
+          this.spawnShockwave(ev.x, ev.y, 0.44, 1.32, 0.48);
+          this.spawnFlashLight(ev.x, ev.y, 172, 1.0, 0.32, 0.42, 1.75, 0.55);
           this.spawnFloatingText(ev.x, ev.y - 36, ev.name, 1.0, 0.42, 0.42, 1.35, 1.6);
           break;
         }
         case 'boss_phase2': {
-          this.spawnShockwave(ev.x, ev.y, 0.54, 1.45, 0.65);
+          this.spawnShockwave(ev.x, ev.y, 0.56, 1.62, 0.56);
           this.spawnPulseRing(ev.x, ev.y, 12, 128, 4.0, 1.0, 0.22, 0.56, 0.42);
           this.spawnExplosion(ev.x, ev.y, 64, 1.0, 0.25, 0.68);
-          this.spawnFlashLight(ev.x, ev.y, 200, 1.0, 0.22, 0.65, 2.0, 0.65);
+          this.spawnFlashLight(ev.x, ev.y, 212, 1.0, 0.22, 0.65, 2.2, 0.65);
           if (ev.bossId === 'krunked') {
             for (let s = 0; s < 18; s++) {
               const a = (s / 18) * Math.PI * 2 + this.nextRand() * 0.2;
@@ -1438,7 +1522,10 @@ export class WebGL2Renderer {
           const rgb = parseHexRgb(ev.color, [1.0, 0.45, 0.16]);
           const mx = (ev.x0 + ev.x1) * 0.5;
           const my = (ev.y0 + ev.y1) * 0.5;
-          this.spawnFlashLight(mx, my, 96, rgb[0], rgb[1], rgb[2], 1.15, 0.28);
+          this.spawnFlashLight(mx, my, 106, rgb[0], rgb[1], rgb[2], 1.25, 0.28);
+          if (ev.phase === 2) {
+            this.spawnShockwave(mx, my, 0.18, 0.62, 0.22);
+          }
           break;
         }
         case 'boss_artillery_mark': {
@@ -1447,8 +1534,8 @@ export class WebGL2Renderer {
         }
         case 'boss_beam_sweep': {
           const rgb = parseHexRgb(ev.color, ev.phase === 2 ? [1.0, 0.16, 0.42] : [1.0, 0.85, 0.2]);
-          this.spawnShockwave(ev.x, ev.y, 0.34, 0.85, 0.35);
-          this.spawnFlashLight(ev.x, ev.y, 145, rgb[0], rgb[1], rgb[2], 1.75, 0.36);
+          this.spawnShockwave(ev.x, ev.y, 0.36, 1.08, 0.34);
+          this.spawnFlashLight(ev.x, ev.y, 158, rgb[0], rgb[1], rgb[2], 1.9, 0.36);
           break;
         }
         case 'boss_defeated': {
@@ -1468,6 +1555,7 @@ export class WebGL2Renderer {
           break;
         }
         case 'freeze_warning': {
+          this.frostPulse = 0.78;
           this.spawnFloatingText(
             _state.player.x,
             _state.player.y - 26,
@@ -1717,11 +1805,16 @@ export class WebGL2Renderer {
   // PER-FRAME TRANSIENT FX STEP (SMOOTH AT 30 / 60 / 120 FPS)
   // ==========================================================================
 
-  private stepVisualEffects(dt: number, weatherKind: BiomePalette['weather']): void {
-    const safeDt = Math.max(0.001, Math.min(0.05, dt));
-    this.damageFlash = Math.max(0, this.damageFlash - safeDt * 3.8);
+  private stepVisualEffects(safeDt: number, weatherKind: BiomePalette['weather']): void {
+    const dt60 = safeDt * 60;
+    const smokeDrag = Math.pow(0.94, dt60);
+    const slideFriction = Math.pow(0.8, dt60);
+    const textDamp = Math.pow(0.92, dt60);
+    this.damageFlash = Math.max(0, this.damageFlash - safeDt * 3.4);
+    this.healFlash = Math.max(0, this.healFlash - safeDt * 3.2);
+    this.frostPulse = Math.max(0, this.frostPulse - safeDt * 1.9);
 
-    // Particles (with gravity + ground bounce + decal stamp on landing)
+    // Particles (with gravity + ground bounce + dt60-normalized drag/friction + decal stamp on landing)
     for (let i = 0; i < this.particles.length; i++) {
       const p = this.particles[i];
       if (!p.active) continue;
@@ -1739,29 +1832,29 @@ export class WebGL2Renderer {
       p.rotation += p.vRot * safeDt;
 
       if (p.kind === 'smoke') {
-        p.vx *= 0.94;
-        p.vy *= 0.94;
+        p.vx *= smokeDrag;
+        p.vy *= smokeDrag;
         p.z += 12 * safeDt;
       } else {
         p.vz -= 260 * safeDt;
         p.z += p.vz * safeDt;
         if (p.z <= 0) {
           p.z = 0;
-          if (Math.abs(p.vz) > 25) {
+          if (p.vz < -25) {
             p.vz = -p.vz * 0.42;
             p.vx *= 0.62;
             p.vy *= 0.62;
           } else {
             p.vz = 0;
-            p.vx *= 0.8;
-            p.vy *= 0.8;
+            p.vx *= slideFriction;
+            p.vy *= slideFriction;
             if (p.stampDecalOnLand) {
               p.stampDecalOnLand = false;
               if (p.kind === 'casing') {
-                this.queueDecal(p.x, p.y, 1.0, p.rotation, 1, 1, 1, 0.95, 'casing', 0);
+                this.queueDecal(p.x, p.y, 1.0, p.rotation, 1, 1, 1, 0.96, 'casing', 0);
                 p.active = false;
               } else if ((p.kind === 'blood' || p.kind === 'gib') && this.bloodEnabled) {
-                this.queueDecal(p.x, p.y, p.kind === 'gib' ? 0.65 : 0.42, p.rotation, p.r, p.g, p.b, 0.82, 'splat', p.variant);
+                this.queueDecal(p.x, p.y, p.kind === 'gib' ? 0.65 : 0.42, p.rotation, p.r, p.g, p.b, 0.86, 'splat', p.variant);
               }
             }
           }
@@ -1815,7 +1908,7 @@ export class WebGL2Renderer {
         ft.active = false;
       } else {
         ft.y += ft.vy * safeDt;
-        ft.vy *= 0.92;
+        ft.vy *= textDamp;
       }
     }
 
@@ -1902,16 +1995,22 @@ export class WebGL2Renderer {
     }
 
     const dt = this.lastTimeSec > 0 ? timeSec - this.lastTimeSec : 1 / 60;
+    const safeDt = Math.max(0.001, Math.min(0.05, dt));
     this.lastTimeSec = timeSec;
-    this.frameCounter++;
 
     // Detect room change and reset persistent floor decals cleanly
     const roomKey = `${state.screenMode}:${state.currentNodeId}:${state.map.width}x${state.map.height}:${state.map.spawnX},${state.map.spawnY}`;
     if (roomKey !== this.lastRoomKey) {
       this.lastRoomKey = roomKey;
+      this.prevPlayerHp = state.player.hp;
       this.decalWorldW = Math.max(LOGICAL_WIDTH, state.map.width * state.map.tileSize);
       this.decalWorldH = Math.max(LOGICAL_HEIGHT, state.map.height * state.map.tileSize);
       this.clearRoomDecals();
+    } else if (this.prevPlayerHp > 0 && state.player.hp > this.prevPlayerHp) {
+      this.healFlash = Math.max(this.healFlash, 0.92);
+      this.prevPlayerHp = state.player.hp;
+    } else {
+      this.prevPlayerHp = state.player.hp;
     }
 
     // ------------------------------------------------------------------------
@@ -1957,7 +2056,7 @@ export class WebGL2Renderer {
       this.resolvers.getBiomePalette?.(state.map.biomeId) ??
       resolveFallbackBiome(state.map.biomeId);
 
-    this.stepVisualEffects(dt, biome.weather);
+    this.stepVisualEffects(safeDt, biome.weather);
 
     // Spawn sleek ghost afterimages during fast dash, invisibility, or Overdrive!
     const pSpd = Math.hypot(state.player.vx, state.player.vy);
@@ -2085,7 +2184,7 @@ export class WebGL2Renderer {
     // ------------------------------------------------------------------------
     // PASS 2: PERSISTENT FLOOR DECAL FBO UPDATE (Stamp + Gentle Trail Fade)
     // ------------------------------------------------------------------------
-    this.renderPass2Decals(settings, timeSec);
+    this.renderPass2Decals(settings, timeSec, safeDt);
 
     // ------------------------------------------------------------------------
     // PASS 1: SCENE WORLD FBO (Floors, Decals, 3D Walls+Cracks, Portals, Hub)
@@ -2110,7 +2209,7 @@ export class WebGL2Renderer {
     // ------------------------------------------------------------------------
     // PASS 6: POST FX (Shockwaves, Frost, Snow Gusts, Vignette) & CRISP UPSCALE
     // ------------------------------------------------------------------------
-    const frostIntensity = Math.max(0, Math.min(1, state.freezeStorm.intensity));
+    const frostIntensity = Math.max(0, Math.min(1, state.freezeStorm.intensity + this.frostPulse * 0.28));
     const snowIntensity = Math.max(
       frostIntensity,
       biome.weather === 'snow' ? 0.28 : 0
@@ -2142,13 +2241,18 @@ export class WebGL2Renderer {
   // PASS 2 IMPLEMENTATION
   // --------------------------------------------------------------------------
 
-  private renderPass2Decals(settings: RenderSettings, timeSec: number): void {
+  private renderPass2Decals(settings: RenderSettings, timeSec: number, safeDt: number): void {
     const gl = this.gl!;
     const shaders = this.shaders!;
     const batch = this.batch!;
 
-    // Gentle periodic fade every 24 frames (sh_trails_fade parity)
-    if (this.frameCounter % 24 === 0) {
+    // Frame-rate-independent gentle decal decay (every 36 60-Hz equivalents at 30/60/90/120 FPS)
+    const DECAL_FADE_INTERVAL_60 = 36;
+    this.decalFadeAccum += safeDt * 60;
+    let fadeSteps = 0;
+    while (this.decalFadeAccum >= DECAL_FADE_INTERVAL_60 && fadeSteps < 2) {
+      this.decalFadeAccum -= DECAL_FADE_INTERVAL_60;
+      fadeSteps++;
       const src = this.decalActiveIndex === 0 ? this.decalFboA! : this.decalFboB!;
       const dst = this.decalActiveIndex === 0 ? this.decalFboB! : this.decalFboA!;
       gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
@@ -2158,7 +2262,7 @@ export class WebGL2Renderer {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, src.tex);
       gl.uniform1i(shaders.decalFade.uniforms.uTex, 0);
-      gl.uniform1f(shaders.decalFade.uniforms.uDecay, 0.992);
+      gl.uniform1f(shaders.decalFade.uniforms.uDecay, 0.995);
       gl.bindVertexArray(this.emptyVao);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       this.decalActiveIndex = this.decalActiveIndex === 0 ? 1 : 0;
@@ -2169,7 +2273,7 @@ export class WebGL2Renderer {
     const target = this.decalActiveIndex === 0 ? this.decalFboA! : this.decalFboB!;
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
     gl.viewport(0, 0, DECAL_FBO_SIZE, DECAL_FBO_SIZE);
-    batch.begin(shaders.sprite, this.decalProj, timeSec, 'normal');
+    batch.begin(shaders.sprite, this.decalProj, timeSec, 'decal');
 
     for (let i = 0; i < this.pendingDecals.length; i++) {
       const d = this.pendingDecals[i];
@@ -2420,8 +2524,9 @@ export class WebGL2Renderer {
       );
     }
 
-    // 1B. Composite Persistent Floor Decals (Blood, Blast Craters, Shell Casings) OVER floors!
+    // 1B. Composite premultiplied Persistent Floor Decals (Blood, Acid, Scorch Craters, Shell Casings) OVER floors!
     const decalFbo = this.decalActiveIndex === 0 ? this.decalFboA! : this.decalFboB!;
+    batch.setBlend('premultiplied');
     batch.drawQuad(
       decalFbo.tex,
       0,
@@ -2437,6 +2542,7 @@ export class WebGL2Renderer {
       1,
       1,
     );
+    batch.setBlend('normal');
 
     // 1C. 3D-Extruded Exposed South Wall Cliff Faces (12px tall).
     // Raised 12px wall-cap roofs, crack overlays & 2.5D CoverCrates Y-sort cleanly in Pass 4
@@ -3346,6 +3452,19 @@ export class WebGL2Renderer {
 
       const spKey = pr.spriteKey || (pr.owner === 'enemy' ? 'proj_enemy' : pr.owner === 'frost' ? 'proj_frost' : 'proj_bullet');
       const sp = this.packManager.resolveSprite(spKey, 0);
+      if (pr.owner === 'enemy' || pr.owner === 'frost') {
+        // High-contrast 1px dark rim backing behind hostile projectiles so bullet-hell waves snap at 90/120 FPS
+        const rimR = Math.max(4, Math.round(pr.radius * pr.scale + 1.5));
+        const rCol = pr.owner === 'frost' ? ([0.02, 0.06, 0.16] as const) : ([0.08, 0.01, 0.04] as const);
+        batch.drawArcRibbon(
+          white.pageTexture, wu, wv,
+          px, py,
+          Math.max(1.5, rimR - 1.8),
+          rimR + 0.8,
+          0, Math.PI * 2, 12,
+          rCol[0], rCol[1], rCol[2], 0.90,
+        );
+      }
       batch.drawSprite(
         sp.pageTexture,
         px, py, sp.width, sp.height,
@@ -3357,20 +3476,22 @@ export class WebGL2Renderer {
         pr.ethereal ? 0.68 : 1.0
       );
       if (pr.owner === 'enemy' || pr.owner === 'frost') {
+        const coreSize = pr.radius * pr.scale >= 5.2 ? 3 : 2;
+        const halfCore = coreSize >> 1;
         batch.drawQuad(
           white.pageTexture,
-          Math.round(px) - 1,
-          Math.round(py) - 1,
-          2,
-          2,
+          Math.round(px) - halfCore,
+          Math.round(py) - halfCore,
+          coreSize,
+          coreSize,
           white.u0,
           white.v0,
           white.u1,
           white.v1,
           1,
+          0.99,
+          0.97,
           0.98,
-          0.95,
-          0.95,
         );
       }
     }
@@ -3475,11 +3596,46 @@ export class WebGL2Renderer {
         );
       } else if (p.kind === 'casing') {
         const cas = this.packManager.resolveSprite('fx_casing', 0);
+        const glint = Math.abs(Math.sin(p.rotation * 2.2)) > 0.72;
         batch.drawSprite(
           cas.pageTexture, p.x, drawY, cas.width, cas.height,
           cas.originX, cas.originY, 1, 1, p.rotation,
-          cas.u0, cas.v0, cas.u1, cas.v1, 1, 1, 1, 1
+          cas.u0, cas.v0, cas.u1, cas.v1, 1, 1, 1, 1, glint ? 0.48 : 0
         );
+        if (glint) {
+          batch.drawQuad(
+            white.pageTexture, Math.round(p.x), Math.round(drawY) - 1, 1, 1,
+            white.u0, white.v0, white.u1, white.v1,
+            1.0, 0.99, 0.82, 0.95
+          );
+        }
+      } else if (p.kind === 'spark') {
+        const spd = Math.hypot(p.vx, p.vy);
+        const sparkAlpha = p.a * Math.min(1, t * 1.8);
+        if (spd > 32) {
+          const streakLen = Math.min(7.5, Math.max(2.5, spd * 0.044 * (0.45 + 0.55 * t)));
+          const invSpd = 1 / spd;
+          const tailX = p.x - p.vx * invSpd * streakLen;
+          const tailY = drawY - p.vy * invSpd * streakLen;
+          batch.drawLine(
+            white.pageTexture, wu, wv,
+            tailX, tailY, p.x, drawY,
+            Math.max(1.0, p.size * 0.62),
+            p.r, p.g, p.b, sparkAlpha
+          );
+          batch.drawQuad(
+            white.pageTexture, Math.round(p.x), Math.round(drawY), 1, 1,
+            white.u0, white.v0, white.u1, white.v1,
+            1.0, 0.99, 0.92, sparkAlpha
+          );
+        } else {
+          const s = Math.max(1, p.size * Math.min(1, t * 1.6));
+          batch.drawQuad(
+            white.pageTexture, p.x - s * 0.5, drawY - s * 0.5, s, s,
+            white.u0, white.v0, white.u1, white.v1,
+            p.r, p.g, p.b, sparkAlpha
+          );
+        }
       } else {
         const s = p.size * (p.kind === 'smoke' ? 1.8 - t : Math.min(1, t * 1.6));
         batch.drawQuad(
@@ -4884,18 +5040,40 @@ export class WebGL2Renderer {
       batch.drawLight(px, py - 10, 132, 1.0, 0.82, 0.28, 0.82, 1.55, 2.2);
     }
 
-    // Active projectiles vivid colored additive glow pools on floors & nearby walls (sub-tick interpolated)
+    // Active projectiles vivid multi-radius colored glow pools on floors & nearby walls (sub-tick interpolated)
     for (let i = 0; i < state.projectiles.length; i++) {
       const pr = state.projectiles[i];
       const prx = this.interpCoord(pr.prevX, pr.x, alpha, settings.pixelSnap60);
       const pry = this.interpCoord(pr.prevY, pr.y, alpha, settings.pixelSnap60);
-      const col = parseHexRgb(pr.color, pr.owner === 'enemy' ? [1.0, 0.34, 0.26] : [1.0, 0.84, 0.36]);
-      const rad = pr.owner === 'enemy' ? 44 : pr.explosiveTier > 0 ? 68 : 48;
-      const intensity = pr.owner === 'enemy' ? 0.78 : 0.72;
-      batch.drawLight(prx, pry, rad, col[0], col[1], col[2], intensity, 1.72, pr.id * 0.37);
+      const col = parseHexRgb(pr.color, pr.owner === 'enemy' ? [1.0, 0.24, 0.30] : [1.0, 0.84, 0.36]);
+      const isHotPlayer =
+        pr.explosiveTier > 0 ||
+        pr.burnTier > 0 ||
+        pr.acidTier > 0 ||
+        pr.freezeTier > 0 ||
+        pr.radioactiveTier > 0 ||
+        pr.lightningTier > 0 ||
+        pr.damageType === 2;
+      const rad = pr.owner === 'enemy' ? 50 : pr.explosiveTier > 0 ? 78 : isHotPlayer ? 58 : 48;
+      const intensity = pr.owner === 'enemy' ? 0.82 : isHotPlayer ? 0.88 : 0.72;
+      batch.drawLight(prx, pry, rad, col[0], col[1], col[2], intensity, 1.65, pr.id * 0.37);
+      if (pr.owner === 'enemy' || pr.owner === 'frost' || isHotPlayer) {
+        batch.drawLight(
+          prx,
+          pry,
+          rad * 0.36,
+          col[0] * 0.55 + 0.45,
+          col[1] * 0.55 + 0.45,
+          col[2] * 0.55 + 0.45,
+          0.62,
+          2.25,
+          0,
+        );
+      }
     }
 
-    // Glowing Enemy accents & Boss core reactors (sub-tick interpolated)
+    // Glowing Enemy accents & multi-radius Boss core reactors (sub-tick interpolated)
+    let fenrirP2Active = false;
     for (let i = 0; i < state.enemies.length; i++) {
       const e = state.enemies[i];
       const ex = this.interpCoord(e.prevX, e.x, alpha, settings.pixelSnap60);
@@ -4904,40 +5082,47 @@ export class WebGL2Renderer {
         hasBoss = true;
         const isP2 = e.bossPhase === 2;
         if (e.bossId === 'fenrir' && isP2) {
-          batch.drawLight(ex, ey - 12, 196, 1.0, 0.44, 0.08, 1.18, 1.42, e.id + 0.3);
-          batch.drawLight(ex, ey - 20, 86, 1.0, 0.84, 0.28, 0.82, 1.75, e.id + 1.1);
+          fenrirP2Active = true;
+          batch.drawLight(ex, ey - 10, 242, 1.0, 0.36, 0.06, 1.12, 1.35, e.id + 0.3);
+          batch.drawLight(ex, ey - 14, 132, 1.0, 0.58, 0.12, 0.96, 1.65, e.id + 0.7);
+          batch.drawLight(ex, ey - 20, 64, 1.0, 0.90, 0.40, 1.08, 2.2, e.id + 1.1);
+        } else if (e.bossId === 'krunked' && isP2) {
+          batch.drawLight(ex, ey - 12, 218, 1.0, 0.16, 0.38, 0.96, 1.4, e.id + 0.2);
+          batch.drawLight(ex, ey - 20, 78, 1.0, 0.58, 0.26, 0.92, 2.1, e.id + 0.9);
         } else {
           const bDef = e.bossId ? this.resolvers.getBossDef?.(e.bossId) : undefined;
           const bc = parseHexRgb(
             isP2 ? bDef?.phase2Color : bDef?.accentColor,
             isP2 ? [1.0, 0.40, 0.18] : [0.36, 0.94, 0.82],
           );
-          batch.drawLight(ex, ey - 14, isP2 ? 156 : 124, bc[0], bc[1], bc[2], isP2 ? 0.86 : 0.64, 1.6, e.id);
-          batch.drawLight(ex, ey - 24, 48, 1.0, Math.min(1, bc[1] + 0.35), Math.min(1, bc[2] + 0.3), 0.48, 1.9, e.id + 1);
+          batch.drawLight(ex, ey - 14, isP2 ? 176 : 138, bc[0], bc[1], bc[2], isP2 ? 0.92 : 0.68, 1.52, e.id);
+          batch.drawLight(ex, ey - 22, isP2 ? 62 : 48, 1.0, Math.min(1, bc[1] + 0.38), Math.min(1, bc[2] + 0.32), isP2 ? 0.76 : 0.54, 2.05, e.id + 1);
         }
       } else {
         if (e.defId !== 'training_dummy') {
           batch.drawLight(ex, ey - 10, 26, 1.0, 0.42, 0.28, 0.28, 2.2, e.id * 0.5);
         }
-        if (e.status.burnTicks > 0) batch.drawLight(ex, ey - 6, 46, 1.0, 0.48, 0.14, 0.68, 1.8, e.id);
-        if (e.status.freezeTicks > 0) batch.drawLight(ex, ey - 6, 42, 0.36, 0.92, 1.0, 0.62, 1.8, 0);
+        if (e.status.burnTicks > 0) batch.drawLight(ex, ey - 6, 48, 1.0, 0.48, 0.14, 0.74, 1.75, e.id);
+        if (e.status.freezeTicks > 0) batch.drawLight(ex, ey - 6, 44, 0.36, 0.92, 1.0, 0.68, 1.75, 0);
         if (e.status.acidTicks > 0 || e.status.radTicks > 0) {
-          batch.drawLight(ex, ey - 6, 42, 0.56, 1.0, 0.24, 0.60, 1.8, 0);
+          batch.drawLight(ex, ey - 6, 44, 0.56, 1.0, 0.24, 0.66, 1.75, 0);
         }
       }
     }
 
-    // Warm flame-lit Boss Arena corner braziers (matches animated fire bowls!)
+    // Warm dual-radius flame-lit Boss Arena corner braziers (matches animated fire bowls!)
     if (hasBoss && state.screenMode === 'combat') {
       const ts = state.map.tileSize || TILE_SIZE;
       const acc = biome.accentGlow;
-      const brR = 1.0 * 0.78 + acc[0] * 0.22;
-      const brG = 0.54 * 0.78 + acc[1] * 0.22;
-      const brB = 0.16 * 0.78 + acc[2] * 0.22;
+      const warmMix = fenrirP2Active ? 0.92 : 0.84;
+      const brR = 1.0 * warmMix + acc[0] * (1 - warmMix);
+      const brG = 0.50 * warmMix + acc[1] * (1 - warmMix);
+      const brB = 0.12 * warmMix + acc[2] * (1 - warmMix);
       const braziers = getBossArenaBrazierCoords(state.map.width, state.map.height, ts);
       for (let b = 0; b < braziers.length; b++) {
         const [bx, by] = braziers[b];
-        batch.drawLight(bx, by - 10, 148, brR, brG, brB, 0.94, 1.48, b * 1.3 + 0.7);
+        batch.drawLight(bx, by - 8, 178, brR, brG, brB, fenrirP2Active ? 1.08 : 0.92, 1.42, b * 1.3 + 0.7);
+        batch.drawLight(bx, by - 14, 52, 1.0, 0.72, 0.22, 0.68, 2.2, b * 1.9 + 0.4);
       }
     }
 
@@ -4964,89 +5149,86 @@ export class WebGL2Renderer {
       batch.drawLight(cr.x, cr.y - 8, 70, 0.36, 0.94, 1.0, 0.78, 1.7, cr.id);
     }
 
-    // Dynamic lights along Krunked's active flame lanes, artillery marks & sweeping beams
+    // Multi-radius HDR dynamic lights along Krunked's active flame lanes, artillery marks & wall-clipped sweeping beams
     if (state.bossHazards) {
       const { flameLanes, strikes, beams } = state.bossHazards;
       for (let i = 0; i < flameLanes.length; i++) {
         const fl = flameLanes[i];
         const fade = Math.min(1, fl.lifeTicks / 24);
-        const c = parseHexRgb(fl.color, [1.0, 0.44, 0.14]);
-        for (let s = 0; s <= 2; s++) {
-          const frac = s * 0.5;
-          batch.drawLight(
-            fl.x0 + (fl.x1 - fl.x0) * frac,
-            fl.y0 + (fl.y1 - fl.y0) * frac,
-            78,
-            c[0], c[1], c[2],
-            0.78 * fade,
-            1.7,
-            fl.id + s,
-          );
+        const c = parseHexRgb(fl.color, [1.0, 0.42, 0.12]);
+        for (let s = 0; s <= 3; s++) {
+          const frac = s / 3;
+          const lx = fl.x0 + (fl.x1 - fl.x0) * frac;
+          const ly = fl.y0 + (fl.y1 - fl.y0) * frac;
+          batch.drawLight(lx, ly, 84, c[0], c[1] * 0.92, c[2] * 0.75, 0.66 * fade, 1.62, fl.id + s);
+          batch.drawLight(lx, ly, 30, 1.0, 0.72, 0.24, 0.54 * fade, 2.2, fl.id + s + 3);
         }
       }
       for (let i = 0; i < strikes.length; i++) {
         const st = strikes[i];
-        batch.drawLight(st.x, st.y, st.radius * 1.75, 1.0, 0.16, 0.24, 0.72, 1.8, st.id);
+        batch.drawLight(st.x, st.y, st.radius * 1.65, 1.0, 0.14, 0.24, 0.58, 1.85, st.id);
       }
       for (let i = 0; i < beams.length; i++) {
         const bm = beams[i];
-        const c = bm.phase2 ? ([1.0, 0.16, 0.42] as const) : ([1.0, 0.86, 0.22] as const);
-        for (let d = 0; d <= 260; d += 86) {
-          batch.drawLight(
-            bm.originX + Math.cos(bm.angle) * d,
-            bm.originY + Math.sin(bm.angle) * d,
-            106,
-            c[0], c[1], c[2],
-            1.02,
-            1.5,
-            bm.id + d * 0.01,
-          );
+        const c = bm.phase2 ? ([1.0, 0.14, 0.38] as const) : ([1.0, 0.86, 0.22] as const);
+        const end = this.raycastLaser(state, bm.originX, bm.originY, bm.angle, bm.length);
+        const beamLen = Math.max(16, Math.hypot(end.x - bm.originX, end.y - bm.originY));
+        const ux = (end.x - bm.originX) / beamLen;
+        const uy = (end.y - bm.originY) / beamLen;
+        for (let d = 0; d <= beamLen; d += 68) {
+          const bx = bm.originX + ux * d;
+          const by = bm.originY + uy * d;
+          batch.drawLight(bx, by, 108, c[0], c[1], c[2], 0.88, 1.55, bm.id + d * 0.01);
+          batch.drawLight(bx, by, 34, 1.0, Math.min(1, c[1] + 0.42), Math.min(1, c[2] + 0.36), 0.72, 2.25, 0);
         }
+        batch.drawLight(end.x, end.y, 76, c[0], c[1], c[2], 0.96, 1.7, bm.id + 9);
       }
     }
 
     // Glowing Emerald Exit / END RUN Floor Hatch aura
     if (state.map.exitUnlocked && state.screenMode === 'combat') {
-      batch.drawLight(state.map.exitX, state.map.exitY, 134, 0.18, 0.98, 0.62, 0.94, 1.55, 1.0);
+      batch.drawLight(state.map.exitX, state.map.exitY, 148, 0.16, 0.96, 0.58, 0.88, 1.48, 1.0);
+      batch.drawLight(state.map.exitX, state.map.exitY, 52, 0.62, 1.0, 0.84, 0.78, 2.15, 0.4);
     }
 
-    // Hub Landmarks cohesive pools + 4 warm amber-orange courtyard fire braziers
+    // Hub Landmarks cohesive dual-radius pools + 4 warm amber-orange courtyard fire braziers
     if (state.screenMode === 'hub') {
       const ts = state.map.tileSize || TILE_SIZE;
       for (let b = 0; b < HUB_BRAZIER_TILES.length; b++) {
         const [bx, by] = HUB_BRAZIER_TILES[b];
-        batch.drawLight(bx * ts, by * ts - 8, 132, 1.0, 0.56, 0.14, 1.02, 1.45, b + 0.5);
+        batch.drawLight(bx * ts, by * ts - 6, 162, 1.0, 0.48, 0.12, 0.84, 1.42, b + 0.5);
+        batch.drawLight(bx * ts, by * ts - 12, 48, 1.0, 0.72, 0.22, 0.62, 2.2, b + 1.7);
       }
 
       for (let i = 0; i < state.hubInteractables.length; i++) {
         const it = state.hubInteractables[i];
-        const hc =
-          it.id === 'loki'
-            ? ([0.18, 0.96, 0.54] as const)
-            : it.id === 'jotunn_matic'
-              ? ([0.24, 0.88, 1.0] as const)
-              : it.id === 'skill_tree'
-                ? ([0.30, 0.98, 0.46] as const)
-                : it.id === 'modifiers'
-                  ? ([0.78, 0.34, 1.0] as const)
-                  : it.id === 'weapondex'
-                    ? ([1.0, 0.74, 0.30] as const)
-                    : it.id === 'enemydex'
-                      ? ([1.0, 0.24, 0.34] as const)
-                      : it.id === 'bifrost'
-                        ? ([0.16, 0.88, 1.0] as const)
-                        : ([0.96, 0.78, 0.44] as const);
-        const rad = it.id === 'bifrost' ? 132 : it.id === 'training_dummy' ? 56 : 86;
-        const intensity =
-          it.id === 'bifrost'
-            ? 0.80
-            : it.id === 'training_dummy'
-              ? 0.26
-              : it.id === 'weapondex'
-                ? 0.42
-                : 0.56;
         const ly = it.id === 'bifrost' ? it.y + 10 : it.y - 12;
-        batch.drawLight(it.x, ly, rad, hc[0], hc[1], hc[2], intensity, 1.65, i + 1);
+        if (it.id === 'bifrost') {
+          batch.drawLight(it.x, ly, 166, 0.12, 0.84, 1.0, 0.78, 1.48, i + 1);
+          batch.drawLight(it.x, ly, 66, 0.36, 0.94, 1.0, 0.46, 2.1, i + 4);
+        } else if (it.id === 'loki') {
+          batch.drawLight(it.x, ly, 114, 0.14, 0.94, 0.46, 0.62, 1.54, i + 1);
+          batch.drawLight(it.x, ly - 4, 40, 0.34, 1.0, 0.62, 0.42, 2.25, i + 5);
+        } else if (it.id === 'skill_tree') {
+          batch.drawLight(it.x, ly - 8, 140, 0.22, 0.94, 0.44, 0.64, 1.46, i + 1);
+          batch.drawLight(it.x, ly - 16, 50, 0.38, 1.0, 0.54, 0.36, 2.15, i + 6);
+        } else if (it.id === 'training_dummy') {
+          // Warm ambient torch/lantern bounce balancing the dim bottom-right Training Dummy corner
+          batch.drawLight(it.x + 18, it.y + 18, 174, 1.0, 0.62, 0.24, 0.58, 1.38, 3.2);
+          batch.drawLight(it.x, ly + 2, 82, 1.0, 0.74, 0.36, 0.36, 1.75, 4.1);
+        } else {
+          const hc =
+            it.id === 'jotunn_matic'
+              ? ([0.22, 0.88, 1.0] as const)
+              : it.id === 'modifiers'
+                ? ([0.78, 0.34, 1.0] as const)
+                : it.id === 'weapondex'
+                  ? ([1.0, 0.74, 0.30] as const)
+                  : ([1.0, 0.24, 0.34] as const);
+          const intensity = it.id === 'weapondex' ? 0.48 : 0.58;
+          batch.drawLight(it.x, ly, 100, hc[0], hc[1], hc[2], intensity, 1.58, i + 1);
+          batch.drawLight(it.x, ly - 4, 36, hc[0] * 0.75 + 0.25, hc[1] * 0.75 + 0.25, hc[2] * 0.75 + 0.25, intensity * 0.46, 2.25, i + 7);
+        }
       }
     }
 
@@ -5063,25 +5245,78 @@ export class WebGL2Renderer {
         for (let tx = minTx; tx <= maxTx; tx += 2) {
           const tk = map.tiles[ty * map.width + tx] as TileKind;
           if (tk === TileKind.Lava) {
-            batch.drawLight(tx * ts + 8, ty * ts + 8, 52, 1.0, 0.42, 0.12, 0.65, 1.95, tx + ty);
+            batch.drawLight(tx * ts + 8, ty * ts + 8, 66, 1.0, 0.40, 0.10, 0.72, 1.8, tx + ty);
+            batch.drawLight(tx * ts + 8, ty * ts + 8, 24, 1.0, 0.78, 0.26, 0.52, 2.25, tx - ty);
           } else if (tk === TileKind.PitOrWater && (artFam === 'sewer' || artFam === 'forest' || artFam === 'darkcity')) {
-            batch.drawLight(tx * ts + 8, ty * ts + 8, 44, 0.42, 0.98, 0.26, 0.52, 2.0, tx + ty);
+            batch.drawLight(tx * ts + 8, ty * ts + 8, 52, 0.38, 0.98, 0.26, 0.58, 1.9, tx + ty);
           }
         }
       }
     }
 
-    // Transient Muzzle Flashes, Explosions, Level-Ups, Boss Phase Shifts
+    // Transient Muzzle Flashes, Explosions, Level-Ups, Boss Phase Shifts (wide bounce + hot HDR bloom core)
     for (let i = 0; i < this.flashLights.length; i++) {
       const fl = this.flashLights[i];
       if (!fl.active) continue;
       const t = fl.life / fl.maxLife;
-      batch.drawLight(fl.x, fl.y, fl.radius * (0.7 + 0.3 * t), fl.r, fl.g, fl.b, fl.intensity * t, 1.6, 0);
+      const rad = fl.radius * (0.7 + 0.3 * t);
+      batch.drawLight(fl.x, fl.y, rad, fl.r, fl.g, fl.b, fl.intensity * t, 1.55, 0);
+      batch.drawLight(
+        fl.x,
+        fl.y,
+        rad * 0.40,
+        fl.r * 0.72 + 0.28,
+        fl.g * 0.72 + 0.28,
+        fl.b * 0.72 + 0.28,
+        fl.intensity * t * 0.50,
+        2.25,
+        0,
+      );
     }
 
     batch.flush();
 
-    // 5B. Composite sceneFbo * lightFbo + emissive overbright -> litFbo
+    // Signature biome atmospheric grading & subtle world-space canyon floor tonal cohesion
+    let gradeR = 1.0;
+    let gradeG = 1.0;
+    let gradeB = 1.0;
+    let rimR = 0.0;
+    let rimG = 0.0;
+    let rimB = 0.0;
+    let rimA = 0.0;
+    let floorBreakup = 0.022;
+    if (state.screenMode === 'hub') {
+      gradeR = 0.99; gradeG = 1.00; gradeB = 1.03;
+      rimR = 0.09; rimG = 0.21; rimB = 0.35; rimA = 0.13;
+      floorBreakup = 0.018;
+    } else if (fenrirP2Active) {
+      gradeR = 1.03; gradeG = 0.99; gradeB = 0.94;
+      rimR = 0.52; rimG = 0.19; rimB = 0.07; rimA = 0.15;
+      floorBreakup = 0.024;
+    } else if (artFam === 'jotunheim') {
+      gradeR = 0.97; gradeG = 1.01; gradeB = 1.05;
+      rimR = 0.14; rimG = 0.36; rimB = 0.60; rimA = 0.13;
+      floorBreakup = 0.024;
+    } else if (artFam === 'helheim') {
+      gradeR = 1.00; gradeG = 0.97; gradeB = 1.04;
+      rimR = 0.28; rimG = 0.11; rimB = 0.44; rimA = 0.15;
+      floorBreakup = 0.024;
+    } else if (state.act === 3 || artFam === 'muspelheim') {
+      gradeR = 1.04; gradeG = 0.97; gradeB = 0.95;
+      rimR = 0.52; rimG = 0.13; rimB = 0.11; rimA = 0.16;
+      floorBreakup = 0.024;
+    } else if (state.act === 2 || artFam === 'sewer' || artFam === 'forest' || artFam === 'darkcity') {
+      gradeR = 0.96; gradeG = 1.03; gradeB = 0.97;
+      rimR = 0.10; rimG = 0.42; rimB = 0.22; rimA = 0.14;
+      floorBreakup = 0.028;
+    } else {
+      // Act 1 Canyon / Desert / Dunes: warm dusty amber-dusk rim & gentle macro tonal breakup
+      gradeR = 1.04; gradeG = 1.00; gradeB = 0.94;
+      rimR = 0.58; rimG = 0.29; rimB = 0.11; rimA = 0.14;
+      floorBreakup = 0.056;
+    }
+
+    // 5B. Composite sceneFbo * lightFbo + pixel-stepped HDR bloom + biome mood grade -> litFbo
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.litFbo!.fbo);
     gl.viewport(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
     gl.disable(gl.BLEND);
@@ -5092,6 +5327,11 @@ export class WebGL2Renderer {
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.lightFbo!.tex);
     gl.uniform1i(shaders.lightingComposite.uniforms.uLightTex, 1);
+    gl.uniform2f(shaders.lightingComposite.uniforms.uWorldOrigin, viewLeft, viewTop);
+    gl.uniform2f(shaders.lightingComposite.uniforms.uWorldSize, viewW, viewH);
+    gl.uniform3f(shaders.lightingComposite.uniforms.uGradeTint, gradeR, gradeG, gradeB);
+    gl.uniform4f(shaders.lightingComposite.uniforms.uRimGrade, rimR, rimG, rimB, rimA);
+    gl.uniform1f(shaders.lightingComposite.uniforms.uFloorBreakup, floorBreakup);
     gl.bindVertexArray(this.emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
@@ -5140,11 +5380,13 @@ export class WebGL2Renderer {
     gl.uniform2f(shaders.postFx.uniforms.uShakeOffset, shakeX, shakeY);
     gl.uniform1f(shaders.postFx.uniforms.uPixelSnap, settings.pixelSnap60 ? 1.0 : 0.0);
     gl.uniform2f(shaders.postFx.uniforms.uSubpixelOffset, subpixelOffsetX, subpixelOffsetY);
-    gl.uniform1f(shaders.postFx.uniforms.uFrostIntensity, frostIntensity);
-    gl.uniform1f(shaders.postFx.uniforms.uSnowIntensity, snowIntensity);
-    gl.uniform1f(shaders.postFx.uniforms.uDamageFlash, this.damageFlash);
-    gl.uniform1f(shaders.postFx.uniforms.uLowHpPulse, lowHpPulse);
-    gl.uniform1f(shaders.postFx.uniforms.uPowerGlow, powerGlow);
+    const isTitle = _state.screenMode === 'title';
+    gl.uniform1f(shaders.postFx.uniforms.uFrostIntensity, isTitle ? 0 : frostIntensity);
+    gl.uniform1f(shaders.postFx.uniforms.uSnowIntensity, isTitle ? 0 : snowIntensity);
+    gl.uniform1f(shaders.postFx.uniforms.uDamageFlash, isTitle ? 0 : this.damageFlash);
+    gl.uniform1f(shaders.postFx.uniforms.uHealFlash, isTitle ? 0 : this.healFlash);
+    gl.uniform1f(shaders.postFx.uniforms.uLowHpPulse, isTitle ? 0 : lowHpPulse);
+    gl.uniform1f(shaders.postFx.uniforms.uPowerGlow, isTitle ? 0 : powerGlow);
 
     // Pack active radial shockwaves converted to FBO UV space (Y inverted for GL UV)
     let swCount = 0;

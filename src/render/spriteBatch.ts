@@ -6,7 +6,7 @@
 
 import { FX_MODE_NORMAL, type CompiledProgram } from './shaders';
 
-export type BlendMode = 'normal' | 'additive' | 'additive_one' | 'premultiplied';
+export type BlendMode = 'normal' | 'decal' | 'additive' | 'additive_one' | 'premultiplied';
 
 // Vertex layout: x, y, u, v, r, g, b, a, extraX, extraY (10 floats = 40 bytes)
 const FLOATS_PER_VERTEX = 10;
@@ -122,6 +122,9 @@ export class SpriteBatch {
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
     } else if (blend === 'premultiplied') {
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    } else if (blend === 'decal') {
+      // Porter-Duff source-over alpha accumulation for offscreen decalFbo so translucent footsteps never erode pools underneath
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     } else {
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     }

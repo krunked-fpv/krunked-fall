@@ -21,9 +21,9 @@ export const FX_MODE_SHADOW = 6;
 export const FX_MODE_GIB_GLOW = 7;
 
 /**
- * Half-range lightmap scaling factor so the RGBA8 `lightFbo` preserves linear
- * radiance headroom in `[0.0, 2.0]` under true additive `gl.blendFunc(ONE, ONE)`
- * accumulation (full HDR `RGBA16F` bloom remains scoped to Wave 3).
+ * Half-range lightmap scaling factor so the RGBA8 fallback `lightFbo` preserves
+ * linear radiance headroom in `[0.0, 2.0]` under true additive `gl.blendFunc(ONE, ONE)`.
+ * When `RGBA16F` is active, the same 0.5x encoding runs unclamped for full HDR headroom.
  */
 export const LIGHTMAP_RANGE = 2.0;
 
@@ -36,47 +36,67 @@ export interface PointLightSample {
   flicker?: number;
 }
 
+export interface DynamicLightCompositeOptions {
+  /** Pass `true` to simulate unclamped `RGBA16F` HDR accumulation (default `false` mirrors `RGBA8`). */
+  hdr?: boolean;
+}
+
+function smoothstep01(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
 /**
  * Exact CPU mirror of `LIGHT_FS` + `gl.blendFunc(ONE, ONE)` + `LIGHTING_COMPOSITE_FS`
- * (without neighbor bloom tap) used to verify additive lighting headroom in Node tests.
+ * (without neighbor pixel-bloom taps or world-space biome grading) used to verify
+ * additive lighting headroom in Node tests.
  */
 export function evaluateDynamicLightComposite(
   sceneRgb: readonly [number, number, number],
   ambientRgb: readonly [number, number, number],
   lights: readonly PointLightSample[],
+  options?: DynamicLightCompositeOptions,
 ): [number, number, number] {
+  const hdr = options?.hdr ?? false;
   const invRange = 1 / LIGHTMAP_RANGE;
-  let accR = Math.max(0, Math.min(1, ambientRgb[0] * invRange));
-  let accG = Math.max(0, Math.min(1, ambientRgb[1] * invRange));
-  let accB = Math.max(0, Math.min(1, ambientRgb[2] * invRange));
+  const clampAcc = (v: number) => (hdr ? Math.max(0, v) : Math.max(0, Math.min(1, v)));
+  let accR = clampAcc(ambientRgb[0] * invRange);
+  let accG = clampAcc(ambientRgb[1] * invRange);
+  let accB = clampAcc(ambientRgb[2] * invRange);
 
   for (const l of lights) {
     const strength = Math.max(0, l.falloff) * Math.max(0, l.intensity) * (l.flicker ?? 1);
-    accR = Math.min(1, accR + l.r * strength * invRange);
-    accG = Math.min(1, accG + l.g * strength * invRange);
-    accB = Math.min(1, accB + l.b * strength * invRange);
+    accR = clampAcc(accR + l.r * strength * invRange);
+    accG = clampAcc(accG + l.g * strength * invRange);
+    accB = clampAcc(accB + l.b * strength * invRange);
   }
 
   const lightR = accR * LIGHTMAP_RANGE;
   const lightG = accG * LIGHTMAP_RANGE;
   const lightB = accB * LIGHTMAP_RANGE;
 
-  const baseR = Math.max(0.42, Math.min(1.58, lightR));
-  const baseG = Math.max(0.42, Math.min(1.58, lightG));
-  const baseB = Math.max(0.42, Math.min(1.58, lightB));
+  const baseR = Math.max(0.42, Math.min(1.56, lightR));
+  const baseG = Math.max(0.42, Math.min(1.56, lightG));
+  const baseB = Math.max(0.42, Math.min(1.56, lightB));
 
-  const overR = Math.max(0, lightR - 1.06);
-  const overG = Math.max(0, lightG - 1.06);
-  const overB = Math.max(0, lightB - 1.06);
+  const overRawR = Math.max(0, lightR - 1.06);
+  const overRawG = Math.max(0, lightG - 1.06);
+  const overRawB = Math.max(0, lightB - 1.06);
+  const overR = overRawR / (1 + overRawR * 0.72);
+  const overG = overRawG / (1 + overRawG * 0.72);
+  const overB = overRawB / (1 + overRawB * 0.72);
 
-  let r = sceneRgb[0] * baseR + overR * (0.10 + 0.28 * sceneRgb[0]);
-  let g = sceneRgb[1] * baseG + overG * (0.10 + 0.28 * sceneRgb[1]);
-  let b = sceneRgb[2] * baseB + overB * (0.10 + 0.28 * sceneRgb[2]);
+  const sceneLum = 0.299 * sceneRgb[0] + 0.587 * sceneRgb[1] + 0.114 * sceneRgb[2];
+  const inkFactor = 0.14 + 0.86 * smoothstep01(0.03, 0.15, sceneLum);
+
+  let r = sceneRgb[0] * baseR + overR * (0.12 + 0.28 * sceneRgb[0]) * inkFactor;
+  let g = sceneRgb[1] * baseG + overG * (0.12 + 0.28 * sceneRgb[1]) * inkFactor;
+  let b = sceneRgb[2] * baseB + overB * (0.12 + 0.28 * sceneRgb[2]) * inkFactor;
 
   const luma = 0.299 * r + 0.587 * g + 0.114 * b;
-  r = Math.max(0, Math.min(1, luma + (r - luma) * 1.08));
-  g = Math.max(0, Math.min(1, luma + (g - luma) * 1.08));
-  b = Math.max(0, Math.min(1, luma + (b - luma) * 1.08));
+  r = Math.max(0, Math.min(1, luma + (r - luma) * 1.1));
+  g = Math.max(0, Math.min(1, luma + (g - luma) * 1.1));
+  b = Math.max(0, Math.min(1, luma + (b - luma) * 1.1));
   return [r, g, b];
 }
 
@@ -238,11 +258,17 @@ out vec4 outColor;
 
 void main() {
   vec4 c = texture(uTex, vUV);
-  float nextA = max(0.0, c.a * uDecay - 0.002);
-  if (nextA < 0.01) {
+  if (c.a <= 0.004) {
+    outColor = vec4(0.0);
+    return;
+  }
+  float nextA = max(0.0, c.a * uDecay - 0.0012);
+  if (nextA < 0.008) {
     outColor = vec4(0.0);
   } else {
-    outColor = vec4(c.rgb, nextA);
+    // Keep premultiplied decal RGB strictly proportional as alpha fades
+    float scale = nextA / c.a;
+    outColor = vec4(c.rgb * scale, nextA);
   }
 }
 `;
@@ -309,29 +335,81 @@ precision highp float;
 in vec2 vUV;
 uniform sampler2D uSceneTex;
 uniform sampler2D uLightTex;
+uniform vec2 uWorldOrigin;
+uniform vec2 uWorldSize;
+uniform vec3 uGradeTint;
+uniform vec4 uRimGrade;
+uniform float uFloorBreakup;
 
 out vec4 outColor;
 
+vec3 hdrBloomTap(vec2 uv, float threshold) {
+  vec3 raw = max(texture(uLightTex, clamp(uv, vec2(0.001), vec2(0.999))).rgb * 2.0 - vec3(threshold), vec3(0.0));
+  return raw / (vec3(1.0) + raw * 0.78);
+}
+
 void main() {
+  vec2 res = vec2(640.0, 360.0);
+  vec2 texel = vec2(1.0) / res;
+  vec2 px = floor(vUV * res);
+  vec2 snappedUV = (px + 0.5) * texel;
+
   vec4 scene = texture(uSceneTex, vUV);
-  vec3 lightRgb = texture(uLightTex, vUV).rgb * 2.0;
+  vec3 lightRgb = max(texture(uLightTex, vUV).rgb, vec3(0.0)) * 2.0;
 
-  // Gentle selective pixel-emissive halo from bright pooled light sources (full HDR bloom in Wave 3)
-  vec2 texel = vec2(1.0 / 640.0, 1.0 / 360.0);
-  vec3 bloom = max(texture(uLightTex, vUV + vec2(texel.x * 2.0, 0.0)).rgb * 2.0 - vec3(1.22), vec3(0.0))
-             + max(texture(uLightTex, vUV - vec2(texel.x * 2.0, 0.0)).rgb * 2.0 - vec3(1.22), vec3(0.0))
-             + max(texture(uLightTex, vUV + vec2(0.0, texel.y * 2.0)).rgb * 2.0 - vec3(1.22), vec3(0.0))
-             + max(texture(uLightTex, vUV - vec2(0.0, texel.y * 2.0)).rgb * 2.0 - vec3(1.22), vec3(0.0));
-  bloom *= 0.07;
+  // Protect pitch-black 1px sprite ink outlines from emissive halo washout
+  float sceneLum = dot(scene.rgb, vec3(0.299, 0.587, 0.114));
+  float inkFactor = 0.14 + 0.86 * smoothstep(0.03, 0.15, sceneLum);
 
-  // Brighten lit focal pools warmly without lifting pitch-dark 1px pixel-art ink outlines
-  vec3 baseLight = clamp(lightRgb, vec3(0.42), vec3(1.58));
-  vec3 overbright = max(lightRgb - vec3(1.06), vec3(0.0));
-  vec3 lit = scene.rgb * baseLight + overbright * (0.10 + 0.28 * scene.rgb) + bloom;
+  // Subtle world-space low-frequency macro tonal shading (breaks faint 16x16 floor patch rhythm with zero blur)
+  vec3 baseScene = scene.rgb;
+  if (uFloorBreakup > 0.001) {
+    vec2 worldPos = uWorldOrigin + vec2(snappedUV.x, 1.0 - snappedUV.y) * uWorldSize;
+    float w1 = sin(worldPos.x * 0.017 + worldPos.y * 0.011);
+    float w2 = cos(worldPos.x * 0.009 - worldPos.y * 0.023 + 1.4);
+    float w3 = sin((worldPos.x - worldPos.y) * 0.029 - 0.7);
+    float macroShade = w1 * 0.46 + w2 * 0.36 + w3 * 0.18;
+    macroShade = floor(macroShade * 5.0 + 0.5) / 5.0;
+    float brightAtten = 1.0 - smoothstep(0.68, 0.94, sceneLum);
+    vec3 tintDir = mix(vec3(0.76, 0.82, 1.0), vec3(1.0, 0.86, 0.62), macroShade * 0.5 + 0.5);
+    baseScene *= vec3(1.0) + tintDir * (macroShade * uFloorBreakup * inkFactor * brightAtten * 1.15);
+  }
 
-  // Subtle vibrant saturation lift
+  // Pixel-coherent dual-ring HDR emissive bloom sampled strictly from lightFbo on the 640x360 grid
+  vec3 innerBloom = hdrBloomTap(snappedUV + vec2(texel.x * 2.0, 0.0), 1.04)
+                  + hdrBloomTap(snappedUV - vec2(texel.x * 2.0, 0.0), 1.04)
+                  + hdrBloomTap(snappedUV + vec2(0.0, texel.y * 2.0), 1.04)
+                  + hdrBloomTap(snappedUV - vec2(0.0, texel.y * 2.0), 1.04);
+  vec3 midBloom = hdrBloomTap(snappedUV + vec2(texel.x * 3.0, texel.y * 3.0), 1.12)
+                + hdrBloomTap(snappedUV + vec2(-texel.x * 3.0, texel.y * 3.0), 1.12)
+                + hdrBloomTap(snappedUV + vec2(texel.x * 3.0, -texel.y * 3.0), 1.12)
+                + hdrBloomTap(snappedUV + vec2(-texel.x * 3.0, -texel.y * 3.0), 1.12);
+  vec3 outerBloom = hdrBloomTap(snappedUV + vec2(texel.x * 6.0, 0.0), 1.22)
+                  + hdrBloomTap(snappedUV - vec2(texel.x * 6.0, 0.0), 1.22)
+                  + hdrBloomTap(snappedUV + vec2(0.0, texel.y * 6.0), 1.22)
+                  + hdrBloomTap(snappedUV - vec2(0.0, texel.y * 6.0), 1.22);
+  vec3 bloom = innerBloom * 0.040 + midBloom * 0.026 + outerBloom * 0.018;
+  bloom = floor(bloom * 36.0 + 0.5) / 36.0;
+
+  // Soft-knee HDR overbright rolloff preserves vibrant hues even under stacked boss beams & blasts
+  vec3 baseLight = clamp(lightRgb, vec3(0.42), vec3(1.56));
+  vec3 overRaw = max(lightRgb - vec3(1.06), vec3(0.0));
+  vec3 overbright = overRaw / (vec3(1.0) + overRaw * 0.72);
+  vec3 lit = baseScene * baseLight + (overbright * (0.12 + 0.28 * baseScene) + bloom) * inkFactor;
+
+  // Subtle vibrant saturation lift (kept synchronized with evaluateDynamicLightComposite)
   vec3 luma = vec3(dot(lit, vec3(0.299, 0.587, 0.114)));
-  lit = mix(luma, lit, 1.08);
+  lit = mix(luma, lit, 1.10);
+
+  // Subtle biome signature atmosphere tint and peripheral rim haze
+  lit *= mix(vec3(1.0), uGradeTint, 0.78 * inkFactor);
+  if (uRimGrade.a > 0.001) {
+    vec2 rimUv = (snappedUV - 0.5) * vec2(1.16, 1.24);
+    float rimMask = smoothstep(0.46, 1.24, length(rimUv));
+    float rimAmt = rimMask * uRimGrade.a * (0.24 + 0.76 * inkFactor);
+    lit = mix(lit, lit * (0.76 + 0.48 * uRimGrade.rgb) + uRimGrade.rgb * 0.24, rimAmt);
+  }
+
   lit = clamp(lit, vec3(0.0), vec3(1.0));
   outColor = vec4(lit, 1.0);
 }
@@ -474,6 +552,7 @@ uniform vec4 uShockwaves[8]; // xy = uv center, z = radius (uv), w = strength
 uniform float uFrostIntensity; // 0..1 Fimbulwinter frost border
 uniform float uSnowIntensity;  // 0..1 snowstorm diagonal gusts
 uniform float uDamageFlash;    // 0..1 hit crimson pulse
+uniform float uHealFlash;      // 0..1 heal emerald edge pulse
 uniform float uLowHpPulse;     // 0..1 critical HP heartbeat
 uniform float uPowerGlow;      // 0..1 Outcast Power overdrive aura
 
@@ -494,23 +573,28 @@ void main() {
   vec2 sampleUV = baseUV + (subOff + uShakeOffset) / uResolution;
 
   float shockRim = 0.0;
+  vec2 shockDirAcc = vec2(0.0);
   float aspect = uResolution.x / uResolution.y;
 
-  // Radial Shockwave Distortion rings (sh_shockwave parity)
+  // Radial Shockwave Distortion rings (sh_shockwave parity — chunky pixel-stepped pressure wavefront)
   for (int i = 0; i < 8; i++) {
     if (i >= uShockwaveCount) break;
     vec4 sw = uShockwaves[i];
     vec2 delta = sampleUV - sw.xy;
     vec2 scaled = vec2(delta.x * aspect, delta.y);
     float dist = length(scaled);
-    float ringDist = abs(dist - sw.z);
-    float bandWidth = 0.045;
+    float signedDist = dist - sw.z;
+    float ringDist = abs(signedDist);
+    float bandWidth = 0.058;
     if (ringDist < bandWidth && dist > 0.001) {
       float falloff = 1.0 - (ringDist / bandWidth);
-      float push = sin(falloff * 3.14159) * sw.w * 0.018;
+      float ripple = sin(falloff * 3.14159) * (0.78 + 0.22 * cos((signedDist / bandWidth) * 6.28318));
       vec2 dir = normalize(scaled);
-      sampleUV -= vec2(dir.x / aspect, dir.y) * push;
-      shockRim += falloff * sw.w * 0.35;
+      vec2 pushUv = vec2(dir.x / aspect, dir.y) * (ripple * sw.w * 0.028);
+      sampleUV -= floor(pushUv * uResolution + 0.5) / uResolution;
+      float crest = pow(falloff, 2.0) * sw.w;
+      shockRim += crest * 0.44;
+      shockDirAcc += dir * crest;
     }
   }
 
@@ -520,8 +604,16 @@ void main() {
   }
   vec3 col = texture(uTex, sampleUV).rgb;
 
-  // Crisp bright rim glint along shockwave wavefront
-  col += vec3(0.85, 0.92, 1.0) * shockRim;
+  // Crisp bright wavefront rim glint + whisper-thin 1px displacement fringe on heavy impacts
+  if (shockRim > 0.02) {
+    vec2 chromaOff = clamp(shockDirAcc, vec2(-1.0), vec2(1.0)) / uResolution;
+    float rShift = texture(uTex, clamp(sampleUV + chromaOff, vec2(0.0005), vec2(0.9995))).r;
+    float bShift = texture(uTex, clamp(sampleUV - chromaOff, vec2(0.0005), vec2(0.9995))).b;
+    float chromaMix = clamp(shockRim * 0.40, 0.0, 0.32);
+    col.r = mix(col.r, rShift, chromaMix);
+    col.b = mix(col.b, bShift, chromaMix);
+    col += vec3(0.94, 0.96, 1.0) * clamp(shockRim, 0.0, 0.50);
+  }
 
   // Crisp 640x360-Quantized Diagonal Pixel Snow Gusts & Twinkling Flakes (sh_snow_gusts parity)
   if (uSnowIntensity > 0.01) {
@@ -572,17 +664,23 @@ void main() {
 
   // Progressive Crisp Pixel-Art Fimbulwinter Frost Border (sh_frost parity)
   if (uFrostIntensity > 0.01) {
-    vec2 edge = abs(baseUV - 0.5) * 2.0; // 0 at center, 1 at border
+    vec2 fUv = (floor(vUV * uResolution) + 0.5) / uResolution;
+    vec2 edge = abs(fUv - 0.5) * 2.0; // 0 at center, 1 at border
     float edgeDist = max(edge.x, edge.y);
-    float crystalNoise = hash2(floor(vUV * uResolution * 0.25)) * 0.14
-                       + sin(baseUV.x * 42.0) * cos(baseUV.y * 28.0) * 0.06;
-    float rawFrost = smoothstep(1.08 - uFrostIntensity * 0.52, 1.02, edgeDist + crystalNoise * uFrostIntensity);
-    float frostMask = floor(rawFrost * 5.0 + 0.5) / 5.0;
-    vec3 iceTint = mix(vec3(0.42, 0.84, 1.0), vec3(0.92, 0.98, 1.0), smoothstep(0.4, 0.95, frostMask));
+    float cornerBoost = max(0.0, length(edge) - 1.0) * 0.22;
+    float crystalNoise = hash2(floor(vUV * uResolution * 0.25)) * 0.15
+                       + sin(fUv.x * 46.0) * cos(fUv.y * 30.0) * 0.07;
+    float rawFrost = smoothstep(1.06 - uFrostIntensity * 0.54, 1.01, edgeDist + cornerBoost + crystalNoise * (0.35 + 0.65 * uFrostIntensity));
+    float frostMask = floor(rawFrost * 6.0 + 0.5) / 6.0;
+    vec3 iceTint = mix(vec3(0.36, 0.84, 1.0), vec3(0.94, 0.99, 1.0), smoothstep(0.38, 0.92, frostMask));
     // Cold desaturation as Fimbulwinter escalates
     float gray = dot(col, vec3(0.299, 0.587, 0.114));
-    col = mix(col, vec3(gray * 0.85, gray * 0.95, gray * 1.12), uFrostIntensity * 0.22);
-    col = mix(col, iceTint, clamp(frostMask * (0.55 + 0.4 * uFrostIntensity), 0.0, 0.88));
+    col = mix(col, vec3(gray * 0.84, gray * 0.95, gray * 1.14), uFrostIntensity * 0.24);
+    col = mix(col, iceTint, clamp(frostMask * (0.58 + 0.38 * uFrostIntensity), 0.0, 0.88));
+    // Crisp crystalline cyan glint along the inner freezing rim seam
+    float rimSparkle = 0.78 + 0.22 * sin(uTime * 6.5 + fUv.x * 28.0 - fUv.y * 22.0);
+    float innerRim = smoothstep(0.12, 0.34, frostMask) * (1.0 - smoothstep(0.34, 0.62, frostMask));
+    col += vec3(0.46, 0.95, 1.0) * innerRim * uFrostIntensity * 0.44 * rimSparkle;
   }
 
   // Outcast Power Overdrive golden-cyan edge aura
@@ -593,12 +691,27 @@ void main() {
     col += vec3(0.28, 0.78, 1.0) * rim * uPowerGlow * 0.32 * pulse;
   }
 
-  // Hit damage flash & Low-HP heartbeat border
-  float redVignette = max(uDamageFlash * 0.55, uLowHpPulse * (0.28 + 0.16 * sin(uTime * 7.5)));
+  // Crisp brief emerald edge vignette pulse on player healing
+  if (uHealFlash > 0.01) {
+    vec2 hUv = (floor(vUV * uResolution) + 0.5) / uResolution;
+    vec2 dv = (hUv - 0.5) * 2.0;
+    float radial = length(dv);
+    float rawRim = smoothstep(0.60, 1.18, radial);
+    float steppedRim = floor(rawRim * 6.0 + 0.5) / 6.0;
+    col = mix(col, vec3(0.14, 0.98, 0.56), clamp(steppedRim * uHealFlash * 0.52, 0.0, 0.56));
+    col += vec3(0.42, 1.0, 0.76) * smoothstep(0.86, 1.18, radial) * uHealFlash * 0.24;
+  }
+
+  // Crisp hit damage crimson edge wash & Low-HP heartbeat border
+  float redVignette = max(uDamageFlash * 0.62, uLowHpPulse * (0.28 + 0.16 * sin(uTime * 7.5)));
   if (redVignette > 0.01) {
-    vec2 dv = (baseUV - 0.5) * 2.0;
-    float rim = smoothstep(0.55, 1.2, length(dv));
-    col = mix(col, vec3(0.95, 0.12, 0.18), clamp(rim * redVignette, 0.0, 0.65));
+    vec2 rUv = (floor(vUV * uResolution) + 0.5) / uResolution;
+    vec2 dv = (rUv - 0.5) * 2.0;
+    float radial = length(dv);
+    float rawRim = smoothstep(0.56, 1.18, radial);
+    float steppedRim = floor(rawRim * 6.0 + 0.5) / 6.0;
+    col = mix(col, vec3(0.96, 0.11, 0.19), clamp(steppedRim * redVignette, 0.0, 0.68));
+    col += vec3(1.0, 0.28, 0.32) * smoothstep(0.88, 1.20, radial) * uDamageFlash * 0.22;
   }
 
   // Subtle atmospheric corner vignette (keeps pixel art razor-sharp & center bright)
@@ -687,7 +800,7 @@ export function createShaderSuite(gl: WebGL2RenderingContext): ShaderSuite {
     FULLSCREEN_VS,
     LIGHTING_COMPOSITE_FS,
     'lightingComposite',
-    ['uSceneTex', 'uLightTex']
+    ['uSceneTex', 'uLightTex', 'uWorldOrigin', 'uWorldSize', 'uGradeTint', 'uRimGrade', 'uFloorBreakup']
   );
   const aurora = linkProgram(gl, FULLSCREEN_VS, AURORA_FS, 'aurora', ['uTime', 'uResolution']);
   const postFx = linkProgram(gl, FULLSCREEN_VS, POST_FX_FS, 'postFx', [
@@ -702,6 +815,7 @@ export function createShaderSuite(gl: WebGL2RenderingContext): ShaderSuite {
     'uFrostIntensity',
     'uSnowIntensity',
     'uDamageFlash',
+    'uHealFlash',
     'uLowHpPulse',
     'uPowerGlow',
   ]);
