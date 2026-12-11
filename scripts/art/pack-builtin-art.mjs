@@ -889,6 +889,18 @@ function resolveVistaPath(inputDir) {
   throw new Error(`Missing kf1x-title-vista.{png,jpeg,jpg} in ${inputDir}`);
 }
 
+function resolveOverworldMapPath(inputDir) {
+  for (const candidate of [
+    'kf1x-overworld-map.png',
+    'kf1x-overworld-map.jpeg',
+    'kf1x-overworld-map.jpg',
+  ]) {
+    const full = path.join(inputDir, candidate);
+    if (fs.existsSync(full)) return full;
+  }
+  throw new Error(`Missing kf1x-overworld-map.{png,jpeg,jpg} in ${inputDir}`);
+}
+
 function loadLogicalGrid(inputDir, fileName, gridW, gridH) {
   const fullPath = path.join(inputDir, fileName);
   if (!fs.existsSync(fullPath)) {
@@ -910,6 +922,15 @@ function main() {
   const vista320 = snapToLogicalGrid(vistaRaw, 320, 180, true);
   const vista640 = scaleInteger(vista320, 2);
   console.log(`  vista: ${vistaRaw.width}x${vistaRaw.height} -> 320x180 snapped -> ${vista640.width}x${vista640.height}`);
+
+  // 1b. Overworld Map: snap exact 180x320 logical 9:16 pixel grid (eliminates JPEG ringing),
+  //     upscale exact 3x nearest-neighbor -> 540x960 standalone pixel-art map
+  const overworldRaw = decodeImageAuto(resolveOverworldMapPath(inputDir));
+  const overworld180 = snapToLogicalGrid(overworldRaw, 180, 320, true);
+  const overworld540 = scaleInteger(overworld180, 3);
+  console.log(
+    `  overworld: ${overworldRaw.width}x${overworldRaw.height} -> 180x320 snapped -> ${overworld540.width}x${overworld540.height}`,
+  );
 
   // 2. Outcasts (128x72 logical grid, 4x2)
   const outcastsGrid = segmentGridByGutters(
@@ -1086,6 +1107,137 @@ function buildPixelBladeSurface(variant) {
   return { surf, ox: guardX - 1, oy: cy };
 }
 
+/**
+ * Synthesizes a chunky 1x pixel-art forged steel/iron Norse warhammer pointing
+ * right with pure #000000 outline, leather-wrapped haft, iron collars, heavy
+ * chamfered dual-crown striking head, and glowing runic core inlay.
+ */
+function buildPixelWarhammerSurface() {
+  const width = 29;
+  const height = 21;
+  const cy = Math.floor(height / 2); // 10
+  const surf = createSurface(width, height);
+  const put = (x, y, rgba) => {
+    if (x < 0 || y < 0 || x >= width || y >= height) return;
+    const idx = (y * width + x) * 4;
+    surf.data[idx] = rgba[0];
+    surf.data[idx + 1] = rgba[1];
+    surf.data[idx + 2] = rgba[2];
+    surf.data[idx + 3] = rgba[3];
+  };
+  const rect = (x, y, w, h, rgba) => {
+    for (let dy = 0; dy < h; dy++) {
+      for (let dx = 0; dx < w; dx++) put(x + dx, y + dy, rgba);
+    }
+  };
+
+  const WHITE = [245, 250, 255, 255];
+  const STEEL_EDGE = [218, 230, 242, 255];
+  const STEEL_HI = [166, 182, 198, 255];
+  const STEEL_MID = [110, 124, 140, 255];
+  const STEEL_LO = [64, 74, 88, 255];
+  const STEEL_DK = [40, 46, 56, 255];
+  const IRON_BAND = [86, 94, 108, 255];
+  const BRASS_HI = [248, 206, 104, 255];
+  const BRASS_MID = [196, 140, 42, 255];
+  const BRASS_LO = [118, 74, 20, 255];
+  const WOOD_HI = [148, 96, 56, 255];
+  const WOOD_MID = [104, 64, 36, 255];
+  const WOOD_LO = [64, 38, 22, 255];
+  const WRAP = [48, 30, 20, 255];
+  const RUNE_GLOW = [68, 224, 255, 255];
+  const RUNE_CORE = [214, 250, 255, 255];
+  const BLACK = [0, 0, 0, 255];
+
+  // Heavy flared iron/brass pommel
+  rect(1, cy - 2, 3, 5, IRON_BAND);
+  rect(1, cy - 2, 3, 1, STEEL_EDGE);
+  rect(1, cy + 2, 3, 1, STEEL_DK);
+  put(2, cy, BRASS_HI);
+
+  // Sturdy oak haft with cross-wrapped dark leather grip
+  rect(4, cy - 1, 12, 3, WOOD_MID);
+  rect(4, cy - 1, 12, 1, WOOD_HI);
+  rect(4, cy + 1, 12, 1, WOOD_LO);
+  for (let gx = 5; gx <= 11; gx += 2) {
+    put(gx, cy - 1, WRAP);
+    put(gx, cy, WOOD_LO);
+    put(gx + 1, cy + 1, WRAP);
+  }
+
+  // Brass neck bolster collar bracing the hammer head
+  rect(14, cy - 2, 2, 5, BRASS_MID);
+  put(14, cy - 2, BRASS_HI);
+  put(15, cy - 2, BRASS_HI);
+  put(14, cy + 2, BRASS_LO);
+  put(15, cy + 2, BRASS_LO);
+
+  // Massive rectangular-chamfered steel warhammer head (distinct block silhouette vs curved axe)
+  rect(17, 4, 8, 13, STEEL_MID);
+  rect(17, 4, 8, 2, STEEL_HI);
+  rect(17, 4, 2, 12, STEEL_HI);
+  rect(23, 5, 2, 12, STEEL_LO);
+  rect(17, 15, 8, 2, STEEL_LO);
+
+  // Flared flat-faced top & bottom striking crowns (hammer anvils)
+  rect(16, 2, 10, 2, IRON_BAND);
+  rect(16, 2, 10, 1, STEEL_EDGE);
+  put(17, 2, WHITE);
+  put(18, 2, WHITE);
+  put(25, 3, STEEL_DK);
+
+  rect(16, 17, 10, 2, STEEL_LO);
+  rect(16, 18, 10, 1, STEEL_DK);
+  put(16, 17, IRON_BAND);
+  put(17, 17, STEEL_MID);
+
+  // Rivet trim bands separating crowns from body
+  for (let rx = 17; rx <= 24; rx += 2) {
+    put(rx, 4, STEEL_DK);
+    put(rx, 16, STEEL_DK);
+  }
+  put(18, 4, BRASS_HI);
+  put(22, 4, BRASS_HI);
+  put(18, 16, BRASS_MID);
+  put(22, 16, BRASS_MID);
+
+  // Subtle top-face forged boss / haft cap protruding past head on the right
+  rect(25, cy - 2, 2, 5, BRASS_MID);
+  put(25, cy - 2, BRASS_HI);
+  put(26, cy - 1, WHITE);
+  put(26, cy, STEEL_HI);
+  put(25, cy + 2, BRASS_LO);
+  put(26, cy + 2, BRASS_LO);
+  put(27, cy, STEEL_EDGE);
+
+  // Recessed dark steel panel & etched glowing runic strike sigil
+  rect(19, cy - 3, 4, 7, STEEL_DK);
+  put(20, cy - 2, RUNE_GLOW);
+  put(21, cy - 2, RUNE_CORE);
+  put(20, cy - 1, RUNE_CORE);
+  put(21, cy, RUNE_GLOW);
+  put(20, cy, RUNE_CORE);
+  put(21, cy + 1, RUNE_CORE);
+  put(20, cy + 2, RUNE_GLOW);
+
+  // Crisp pure #000000 1px pixel-art outer contour (4-connected)
+  const copy = new Uint8Array(surf.data);
+  const isOpaque = (x, y) => {
+    if (x < 0 || y < 0 || x >= width || y >= height) return false;
+    return copy[(y * width + x) * 4 + 3] > 0;
+  };
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (isOpaque(x, y)) continue;
+      if (isOpaque(x - 1, y) || isOpaque(x + 1, y) || isOpaque(x, y - 1) || isOpaque(x, y + 1)) {
+        put(x, y, BLACK);
+      }
+    }
+  }
+
+  return { surf, ox: 7, oy: cy };
+}
+
   const baseWeapons = {
     pistol: { surf: wpGrid[0][0], ox: 6, oy: 11 },
     shotgun: { surf: wpGrid[0][1], ox: 11, oy: 7 },
@@ -1096,6 +1248,7 @@ function buildPixelBladeSurface(variant) {
     sword: buildPixelBladeSurface('sword'),
     greatsword: buildPixelBladeSurface('greatsword'),
     dagger: buildPixelBladeSurface('dagger'),
+    hammer: buildPixelWarhammerSurface(),
   };
   const rawProps = {
     chest: wpGrid[1][0],
@@ -1249,7 +1402,7 @@ function buildPixelBladeSurface(variant) {
     ['wep_dagger', 'dagger', null],
     ['wep_sword', 'sword', null],
     ['wep_greatsword', 'greatsword', null],
-    ['wep_hammer', 'battle_axe', { hueShift: 22, satMult: 1.12, lumMult: 1.05, tint: [232, 192, 92], tintMix: 0.28 }],
+    ['wep_hammer', 'hammer', null],
   ];
   for (const [name, baseKey, paletteOpts] of weaponSpecs) {
     const base = baseWeapons[baseKey];
@@ -1356,6 +1509,7 @@ function buildPixelBladeSurface(variant) {
 
   const atlasFile = 'builtin-raster-0.png';
   const vistaFile = 'builtin-raster-vista.png';
+  const overworldMapFile = 'builtin-overworld-map.png';
   const manifestFile = 'builtin-raster-manifest.json';
 
   const sprites = {};
@@ -1464,13 +1618,16 @@ function buildPixelBladeSurface(variant) {
 
   const atlasPng = encodePng(atlas);
   const vistaPng = encodePng(vista640);
+  const overworldMapPng = encodePng(overworld540);
   fs.writeFileSync(path.join(outDir, atlasFile), atlasPng);
   fs.writeFileSync(path.join(outDir, vistaFile), vistaPng);
+  fs.writeFileSync(path.join(outDir, overworldMapFile), overworldMapPng);
   fs.writeFileSync(path.join(outDir, manifestFile), manifestJson, 'utf8');
 
   console.log(
     `[pack-builtin-art] Wrote ${atlasFile} (${atlas.width}x${atlas.height}, ${(atlasPng.length / 1024).toFixed(1)} KB), ` +
       `${vistaFile} (${vista640.width}x${vista640.height}, ${(vistaPng.length / 1024).toFixed(1)} KB), ` +
+      `${overworldMapFile} (${overworld540.width}x${overworld540.height}, ${(overworldMapPng.length / 1024).toFixed(1)} KB), ` +
       `${manifestFile} (${Object.keys(sprites).length} sprites, ${frameEntries.length + 1} packed frames, ${PAD_PX}px pad)`,
   );
 }

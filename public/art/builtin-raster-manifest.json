@@ -1940,7 +1940,7 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 423,
+          "srcX": 411,
           "srcY": 382,
           "srcW": 26,
           "srcH": 21,
@@ -1953,7 +1953,7 @@
         },
         {
           "page": 0,
-          "srcX": 451,
+          "srcX": 439,
           "srcY": 382,
           "srcW": 26,
           "srcH": 21,
@@ -1966,7 +1966,7 @@
         },
         {
           "page": 0,
-          "srcX": 479,
+          "srcX": 467,
           "srcY": 382,
           "srcW": 26,
           "srcH": 21,
@@ -1979,7 +1979,7 @@
         },
         {
           "page": 0,
-          "srcX": 507,
+          "srcX": 495,
           "srcY": 382,
           "srcW": 26,
           "srcH": 21,
@@ -2008,7 +2008,7 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 535,
+          "srcX": 523,
           "srcY": 382,
           "srcW": 26,
           "srcH": 21,
@@ -2021,7 +2021,7 @@
         },
         {
           "page": 0,
-          "srcX": 563,
+          "srcX": 551,
           "srcY": 382,
           "srcW": 26,
           "srcH": 21,
@@ -2034,7 +2034,7 @@
         },
         {
           "page": 0,
-          "srcX": 591,
+          "srcX": 579,
           "srcY": 382,
           "srcW": 26,
           "srcH": 21,
@@ -2047,7 +2047,7 @@
         },
         {
           "page": 0,
-          "srcX": 619,
+          "srcX": 607,
           "srcY": 382,
           "srcW": 26,
           "srcH": 21,
@@ -2076,7 +2076,7 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 647,
+          "srcX": 635,
           "srcY": 382,
           "srcW": 26,
           "srcH": 21,
@@ -2089,7 +2089,7 @@
         },
         {
           "page": 0,
-          "srcX": 675,
+          "srcX": 663,
           "srcY": 382,
           "srcW": 26,
           "srcH": 21,
@@ -2102,7 +2102,7 @@
         },
         {
           "page": 0,
-          "srcX": 703,
+          "srcX": 691,
           "srcY": 382,
           "srcW": 26,
           "srcH": 21,
@@ -2115,7 +2115,7 @@
         },
         {
           "page": 0,
-          "srcX": 731,
+          "srcX": 719,
           "srcY": 382,
           "srcW": 26,
           "srcH": 21,
@@ -2144,7 +2144,7 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 759,
+          "srcX": 747,
           "srcY": 382,
           "srcW": 26,
           "srcH": 21,
@@ -2157,7 +2157,7 @@
         },
         {
           "page": 0,
-          "srcX": 787,
+          "srcX": 775,
           "srcY": 382,
           "srcW": 26,
           "srcH": 21,
@@ -2170,7 +2170,7 @@
         },
         {
           "page": 0,
-          "srcX": 815,
+          "srcX": 803,
           "srcY": 382,
           "srcW": 26,
           "srcH": 21,
@@ -2183,7 +2183,7 @@
         },
         {
           "page": 0,
-          "srcX": 843,
+          "srcX": 831,
           "srcY": 382,
           "srcW": 26,
           "srcH": 21,
@@ -2212,7 +2212,7 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 871,
+          "srcX": 859,
           "srcY": 382,
           "srcW": 26,
           "srcH": 21,
@@ -2225,7 +2225,7 @@
         },
         {
           "page": 0,
-          "srcX": 899,
+          "srcX": 887,
           "srcY": 382,
           "srcW": 26,
           "srcH": 21,
@@ -2238,7 +2238,7 @@
         },
         {
           "page": 0,
-          "srcX": 927,
+          "srcX": 915,
           "srcY": 382,
           "srcW": 26,
           "srcH": 21,
@@ -2251,7 +2251,7 @@
         },
         {
           "page": 0,
-          "srcX": 955,
+          "srcX": 943,
           "srcY": 382,
           "srcW": 26,
           "srcH": 21,
@@ -2280,7 +2280,7 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 983,
+          "srcX": 971,
           "srcY": 382,
           "srcW": 26,
           "srcH": 21,
@@ -4029,13 +4029,13 @@
     "wep_hammer": {
       "id": 84,
       "name": "wep_hammer",
-      "width": 35,
+      "width": 29,
       "height": 21,
-      "originX": 9,
-      "originY": 9,
+      "originX": 7,
+      "originY": 10,
       "bbox": [
         0,
-        35,
+        29,
         21,
         0
       ],
@@ -4044,13 +4044,13 @@
           "page": 0,
           "srcX": 349,
           "srcY": 382,
-          "srcW": 35,
+          "srcW": 29,
           "srcH": 21,
           "tgtX": 0,
           "tgtY": 0,
-          "tgtW": 35,
+          "tgtW": 29,
           "tgtH": 21,
-          "boundW": 35,
+          "boundW": 29,
           "boundH": 21
         }
       ]
@@ -4058,28 +4058,28 @@
     "wep_hammer_gold": {
       "id": 85,
       "name": "wep_hammer_gold",
-      "width": 35,
+      "width": 29,
       "height": 21,
-      "originX": 9,
-      "originY": 9,
+      "originX": 7,
+      "originY": 10,
       "bbox": [
         0,
-        35,
+        29,
         21,
         0
       ],
       "frames": [
         {
           "page": 0,
-          "srcX": 386,
+          "srcX": 380,
           "srcY": 382,
-          "srcW": 35,
+          "srcW": 29,
           "srcH": 21,
           "tgtX": 0,
           "tgtY": 0,
-          "tgtW": 35,
+          "tgtW": 29,
           "tgtH": 21,
-          "boundW": 35,
+          "boundW": 29,
           "boundH": 21
         }
       ]

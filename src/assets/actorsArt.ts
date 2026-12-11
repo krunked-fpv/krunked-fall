@@ -1252,10 +1252,12 @@ export function drawWeaponSpriteHQ(bp: WeaponArtBlueprint, golden: boolean): Pix
         break;
       }
       case 'wep_hammer': {
-        p.drawRampPlate(2, cy - 2, 20, 4, RAMPS.wood, false, false);
-        p.drawRampPlate(18, 2, 13, bp.h - 4, body, true, false);
-        p.drawRectOutline(18, 2, 13, bp.h - 4, trim[4]);
-        p.drawNorseRune(23, cy - 2, 0, accent);
+        p.drawRampPlate(2, cy - 2, 16, 4, RAMPS.wood, false, false);
+        p.drawRampPlate(14, cy - 3, 2, 6, RAMPS.gold, false, false);
+        p.drawRampPlate(17, 4, 11, bp.h - 8, body, true, false);
+        p.drawRampPlate(16, 2, 13, 3, trim, false, false);
+        p.drawRampPlate(16, bp.h - 5, 13, 3, RAMPS.iron, false, false);
+        p.drawNorseRune(21, cy - 2, 0, accent);
         break;
       }
       case 'wep_staff': {
@@ -1265,7 +1267,7 @@ export function drawWeaponSpriteHQ(bp: WeaponArtBlueprint, golden: boolean): Pix
         break;
       }
     }
-  }, bp.key === 'wep_sword' || bp.key === 'wep_greatsword' ? ([0, 0, 0, 255] as RGBA) : INK_OUTLINE);
+  }, bp.key === 'wep_sword' || bp.key === 'wep_greatsword' || bp.key === 'wep_hammer' ? ([0, 0, 0, 255] as RGBA) : INK_OUTLINE);
 
   return s;
 }
@@ -1277,19 +1279,39 @@ export function selectWeaponArchetypeKey(
   golden = false,
   weaponName?: string,
 ): string {
+  const resolvedName = (weaponName ?? WEAPON_BY_UNIQUE_ID.get(uniqueId)?.name ?? '').toUpperCase();
   let base: WeaponArchetypeKey;
-  if (weaponClass === 1 || ammoType === 0) {
-    const resolvedName = (weaponName ?? WEAPON_BY_UNIQUE_ID.get(uniqueId)?.name ?? '').toUpperCase();
+  if (weaponClass === 0 && ammoType === 0 && /(PISTOL|REVOLVER|RIFLE|MINIGUN|CANNON|SMG|SHOTGUN|SNIPER)/.test(resolvedName)) {
+    if (/REVOLVER/.test(resolvedName)) {
+      base = 'wep_revolver';
+    } else if (/PISTOL/.test(resolvedName)) {
+      base = 'wep_pistol';
+    } else if (/MINIGUN/.test(resolvedName)) {
+      base = 'wep_minigun';
+    } else if (/RIFLE/.test(resolvedName)) {
+      base = 'wep_rifle';
+    } else if (/SMG/.test(resolvedName)) {
+      base = 'wep_smg';
+    } else if (/SHOTGUN/.test(resolvedName)) {
+      base = 'wep_shotgun';
+    } else if (/SNIPER/.test(resolvedName)) {
+      base = 'wep_sniper';
+    } else {
+      base = 'wep_rocket';
+    }
+  } else if (weaponClass === 1 || ammoType === 0) {
     if (/(GREATSWORD|CLAYMORE|ZWEIHANDER|BROADSWORD)/.test(resolvedName)) {
       base = 'wep_greatsword';
     } else if (/(SWORD|BLADE|KATANA|SABER|SABRE|SCIMITAR|RAPIER|CUTLASS|EDGE)/.test(resolvedName)) {
       base = 'wep_sword';
     } else if (/(DAGGER|KNIFE|SHIV|DIRK|STILETTO|KUNAI|SWITCHBLADE)/.test(resolvedName)) {
       base = 'wep_dagger';
-    } else if (/(HAMMER|MACE|MAUL|CLUB|FLAIL|MJOLNIR|WRENCH|BAT|SLEDGE|CROWBAR)/.test(resolvedName)) {
+    } else if (/(HAMMER|MACE|MAUL|CLUB|FLAIL|MJOLNIR|WRENCH|BAT|SLEDGE|CROWBAR|MALLET)/.test(resolvedName)) {
       base = 'wep_hammer';
     } else if (/(AXE|HATCHET|CLEAVER|HALBERD|SCYTHE|TOMAHAWK)/.test(resolvedName)) {
       base = 'wep_axe';
+    } else if (/PISTOL/.test(resolvedName)) {
+      base = 'wep_pistol';
     } else {
       const meleeKeys: readonly WeaponArchetypeKey[] = [
         'wep_sword',

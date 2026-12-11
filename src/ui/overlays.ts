@@ -894,7 +894,7 @@ export class Overlays {
         item.className = 'kf-mod-socket';
         item.style.borderLeft = `3px solid ${catVis.color}`;
         if (isPrev) {
-          item.style.background = 'rgba(26, 38, 58, 0.94)';
+          item.style.background = '#242731';
           item.style.borderColor = catVis.color;
         }
         item.addEventListener('mouseenter', () => {
@@ -2578,7 +2578,7 @@ export class Overlays {
     const touchRef = document.createElement('div');
     touchRef.style.padding = '7px 10px';
     touchRef.style.borderRadius = '4px';
-    touchRef.style.background = 'rgba(10, 15, 24, 0.85)';
+    touchRef.style.background = '#121318';
     touchRef.style.borderLeft = '3px solid var(--kf-gold)';
     touchRef.style.fontSize = '11px';
     touchRef.style.color = 'var(--kf-text-dim)';

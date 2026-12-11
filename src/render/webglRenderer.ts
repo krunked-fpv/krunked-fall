@@ -3700,7 +3700,16 @@ export class WebGL2Renderer {
           a * 0.95,
         );
       }
-      this.drawPixelText(batch, ft.text, ft.x, ft.y, ft.scale, ft.r, ft.g, ft.b, a, true, outline);
+      let drawY = ft.y;
+      if (state.screenMode === 'combat' && state.activeBossId !== null) {
+        if (ft.text === 'ARMOR SHATTERED!') {
+          // Keep boss phase-change shatter callout cleanly below the top Boss HP bar
+          drawY = Math.max(drawY, viewTop + 56);
+        } else if (outline >= 2 && ft.text !== 'DEFLECT!' && ft.scale >= 1.35) {
+          drawY = Math.max(drawY, viewTop + 70);
+        }
+      }
+      this.drawPixelText(batch, ft.text, ft.x, drawY, ft.scale, ft.r, ft.g, ft.b, a, true, outline);
     }
 
     // 4I. Off-Screen Tactical Edge Indicators (Unlocked Bifrost Exit & Final <=3 Foes)

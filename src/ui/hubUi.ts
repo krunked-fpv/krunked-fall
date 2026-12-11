@@ -951,7 +951,7 @@ export class HubUi {
     const stage = document.createElement('div');
     stage.className = 'kf-outcast-preview-stage';
     stage.style.borderColor = borderCol;
-    stage.style.background = `radial-gradient(circle at 50% 56%, ${glowColor}2c 0%, #0d1320 62%, #070a11 100%)`;
+    stage.style.background = `radial-gradient(circle at 50% 56%, ${glowColor}24 0%, #14161d 64%, #0c0d11 100%)`;
 
     const previewCanvas = document.createElement('canvas');
     previewCanvas.width = 108;
