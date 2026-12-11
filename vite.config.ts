@@ -64,6 +64,17 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, '/');
+          if (normalized.includes('/src/data/')) {
+            return 'data';
+          }
+          return undefined;
+        },
+      },
+    },
   },
   server: {
     host: '127.0.0.1',

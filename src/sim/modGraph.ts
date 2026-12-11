@@ -264,11 +264,37 @@ export function computeEffectiveWeaponStats(
   }
 
   const baseDamageFactor = weaponDef.damageFactor > 0 ? weaponDef.damageFactor : 1;
-  const rawDamage = Math.max(1, weaponDef.baseDamage * baseDamageFactor * damageMult);
+  const baseProjAmount = Math.max(1, weaponDef.projectileAmount);
+  const baseBurstCount = Math.max(1, weaponDef.burstCount);
+  const isStarterBaseline = weaponDef.uniqueId === 1015 || weaponDef.uniqueId === 1206;
+  const applyEarlyTierTuning = weaponDef.weaponTier <= 2 && !isStarterBaseline;
+
+  let tunedBaseCooldown = Math.max(1, weaponDef.cooldown);
+  if (applyEarlyTierTuning) {
+    if (isMelee && tunedBaseCooldown > 48) {
+      tunedBaseCooldown = Math.round(48 + (tunedBaseCooldown - 48) * 0.65);
+    } else if (!isMelee && weaponDef.ammoType === 2 && tunedBaseCooldown >= 65) {
+      tunedBaseCooldown = Math.max(1, Math.round(tunedBaseCooldown * 0.85));
+    }
+  }
+
+  let tunedBaseDamage = Math.max(1, weaponDef.baseDamage * baseDamageFactor);
+  if (applyEarlyTierTuning) {
+    const tier1Floor =
+      isMelee ? 52 : weaponDef.ammoType === 4 ? 54 : weaponDef.ammoType === 2 ? 50 : 48;
+    const tier2Floor =
+      isMelee ? 68 : weaponDef.ammoType === 4 ? 64 : weaponDef.ammoType === 2 ? 62 : weaponDef.ammoType === 1 ? 58 : 60;
+    const minDps = weaponDef.weaponTier === 1 ? tier1Floor : tier2Floor;
+    const baseDps = (tunedBaseDamage * baseProjAmount * baseBurstCount * 60) / tunedBaseCooldown;
+    if (baseDps < minDps) {
+      tunedBaseDamage = (minDps * tunedBaseCooldown) / (baseProjAmount * baseBurstCount * 60);
+    }
+  }
+  const rawDamage = Math.max(1, tunedBaseDamage * damageMult);
 
   const rawProjAmount = Math.max(
     1,
-    Math.round((Math.max(1, weaponDef.projectileAmount) + projectileAmountAdd) * projectileAmountMult),
+    Math.round((baseProjAmount + projectileAmountAdd) * projectileAmountMult),
   );
   // Cap per-volley projectiles so extreme mod stacks stay fast and readable
   const projectileAmount = Math.min(24, rawProjAmount);
@@ -279,8 +305,8 @@ export function computeEffectiveWeaponStats(
       : isMelee
         ? 1.5
         : 10;
-  // Lift slower ballistic & zero-ammo air firearm velocities into the snappy 10-16 px/tick
-  // combat band at runtime while keeping oracle-verified src/data/weapons.ts stats untouched.
+  // Lift slower ballistic, air, bolt & rocket velocities into snappy combat bands
+  // at runtime while keeping oracle-verified src/data/weapons.ts stats untouched.
   const baseSpeed =
     !isMelee && weaponDef.ammoType === 1 && rawBaseSpeed >= 5 && rawBaseSpeed < 11.5
       ? 11.5
@@ -290,16 +316,28 @@ export function computeEffectiveWeaponStats(
           rawBaseSpeed >= 5 &&
           rawBaseSpeed < 11
         ? 11
-        : rawBaseSpeed;
+        : applyEarlyTierTuning && !isMelee && weaponDef.ammoType === 3 && rawBaseSpeed >= 3 && rawBaseSpeed < 8.5
+          ? 8.5
+          : applyEarlyTierTuning && !isMelee && weaponDef.ammoType === 4 && rawBaseSpeed >= 2.5 && rawBaseSpeed < 6.5
+            ? 6.5
+            : rawBaseSpeed;
   const projectileSpeed = Math.max(0.5, baseSpeed * projectileSpeedMult);
 
+  let tunedBaseSpread = weaponDef.projectileSpread;
+  if (applyEarlyTierTuning && !isMelee) {
+    if (weaponDef.ammoType === 1 && baseProjAmount === 1 && tunedBaseSpread > 26) {
+      tunedBaseSpread = 26 + (tunedBaseSpread - 26) * 0.55;
+    } else if (weaponDef.ammoType === 2 && baseProjAmount > 1 && tunedBaseSpread > 32) {
+      tunedBaseSpread = 32 + (tunedBaseSpread - 32) * 0.65;
+    }
+  }
   const projectileSpread = Math.max(
     0,
-    Math.min(180, (weaponDef.projectileSpread + projectileSpreadAdd) * projectileSpreadMult),
+    Math.min(180, (tunedBaseSpread + projectileSpreadAdd) * projectileSpreadMult),
   );
 
-  const cooldown = Math.max(1, weaponDef.cooldown * cooldownMult);
-  const burstCount = Math.max(1, Math.min(12, Math.max(1, weaponDef.burstCount) + burstCountAdd));
+  const cooldown = Math.max(1, tunedBaseCooldown * cooldownMult);
+  const burstCount = Math.max(1, Math.min(12, baseBurstCount + burstCountAdd));
   const burstCooldown = Math.max(1, Math.round((weaponDef.burstCooldown || 4) * Math.min(1, cooldownMult)));
 
   const baseOverheatPerShot =
@@ -308,7 +346,17 @@ export function computeEffectiveWeaponStats(
       : 0;
   const overheatPerShot = Math.max(0, baseOverheatPerShot * overheatMult);
 
-  const rawAmmoCost = weaponDef.ammoType === 0 ? 0 : Math.max(1, weaponDef.ammoCost) * ammoCostMult;
+  const rawDefAmmoCost = Math.max(1, weaponDef.ammoCost);
+  const tunedBaseAmmoCost =
+    applyEarlyTierTuning &&
+    weaponDef.weaponTier === 1 &&
+    !isMelee &&
+    baseProjAmount === 1 &&
+    baseBurstCount === 1 &&
+    (weaponDef.ammoType === 1 || weaponDef.ammoType === 5)
+      ? Math.min(2, rawDefAmmoCost)
+      : rawDefAmmoCost;
+  const rawAmmoCost = weaponDef.ammoType === 0 ? 0 : tunedBaseAmmoCost * ammoCostMult;
   const ammoCost = weaponDef.ammoType === 0 ? 0 : Math.max(1, Math.round(rawAmmoCost));
 
   const baseLifeTicks = isMelee

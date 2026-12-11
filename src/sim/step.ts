@@ -76,13 +76,13 @@ import {
   generateShopOffers,
 } from './worldgen.js';
 
-const BASE_MAX_AMMO: readonly [number, number, number, number, number, number] = [
+export const BASE_MAX_AMMO: readonly [number, number, number, number, number, number] = [
   0, // 0: Melee (infinite)
   240, // 1: Bullets
-  72, // 2: Shells
-  96, // 3: Bolts
-  180, // 4: Energy
-  36, // 5: Explosives
+  84, // 2: Shells
+  112, // 3: Bolts
+  180, // 4: Energy / Launchers
+  64, // 5: Explosives / Plasma Cells
 ];
 
 export const PORT_IN_DURATION_TICKS = 50; // ~0.83s Bifrost beam-down arrival beat at 60 Hz
@@ -90,8 +90,26 @@ export const PORT_IN_EARLY_RELEASE_TICK = 24; // 0.40s speedrunner early release
 export const PORT_OUT_DURATION_TICKS = 27; // 0.45s hatch dive-in / Bifrost beam-out wipe
 export const EXIT_DWELL_REQUIRED_TICKS = 33; // 0.55s deliberate charge dwell on open floor hatch
 export const EXIT_DWELL_RADIUS = 16;
-export const EXIT_INTERACT_RADIUS = 32;
+export const EXIT_INTERACT_RADIUS = 52;
+export const EXIT_PROMPT_RADIUS = 52;
 export const STAGE_BANNER_DURATION_TICKS = 126; // ~2.1s slide-in/hold/fade stage intro banner
+
+/**
+ * Returns the pill-backed world label rendered above an unlocked combat exit
+ * hatch: switches from `EXIT` to `[E] DESCEND` (or `[E] END RUN`) within 52px.
+ */
+export function getExitHatchPromptText(
+  state: Pick<SimState, 'screenMode' | 'map' | 'player'>,
+  interactGlyph = '[E]',
+): string | null {
+  if (state.screenMode !== 'combat' || !state.map.exitUnlocked) return null;
+  const dist = Math.hypot(state.player.x - state.map.exitX, state.player.y - state.map.exitY);
+  const isEndRun = state.map.exitKind === 'end_run';
+  if (dist <= EXIT_PROMPT_RADIUS) {
+    return `${interactGlyph} ${isEndRun ? 'END RUN' : 'DESCEND'}`;
+  }
+  return isEndRun ? 'END RUN' : 'EXIT';
+}
 
 export function formatActRoman(act: ActId): string {
   if (act === 1) return 'ACT I';

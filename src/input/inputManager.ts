@@ -888,8 +888,8 @@ export class InputManager {
       }
     }
 
-    // Direct slot selection (1 / 2)
-    if (this.requestedWeaponSlot !== null) {
+    // Direct slot selection (1 / 2) during combat (Hub reserves 1..7 for quick station jump)
+    if (this.requestedWeaponSlot !== null && state.screenMode === 'combat') {
       const want = this.requestedWeaponSlot;
       if (state.player.activeSlot !== want && state.player.weapons[want] !== null) {
         swapWeaponPressed = true;
@@ -1188,9 +1188,9 @@ export class InputManager {
     }
 
     if (state.screenMode === 'combat') {
-      // Unlocked Bifrost exit portal
+      // Unlocked Bifrost exit hatch (matches EXIT_INTERACT_RADIUS = 52 in src/sim/step.ts)
       if (state.map.exitUnlocked) {
-        if (Math.hypot(p.x - state.map.exitX, p.y - state.map.exitY) <= 36) {
+        if (Math.hypot(p.x - state.map.exitX, p.y - state.map.exitY) <= 52) {
           return true;
         }
       }
@@ -1329,12 +1329,24 @@ export class InputManager {
     }
 
     if (isEditableElement(e.target)) {
+      const el = e.target as HTMLElement;
+      const isRangeInput = el.tagName === 'INPUT' && (el as HTMLInputElement).type === 'range';
       if (e.code === 'Escape') {
-        const el = e.target as HTMLElement;
         const inDrawer = Boolean(el.closest?.('.kf-playtest-drawer'));
+        const isTextEntry =
+          (el.tagName === 'INPUT' && !isRangeInput && (el as HTMLInputElement).type !== 'checkbox') ||
+          el.tagName === 'TEXTAREA' ||
+          el.isContentEditable;
+        const hasText =
+          isTextEntry &&
+          typeof (el as HTMLInputElement).value === 'string' &&
+          (el as HTMLInputElement).value.length > 0;
         el.blur();
-        if (inDrawer) {
-          this.uiTogglePause = true;
+        if (inDrawer || !hasText) {
+          e.preventDefault();
+          if (!e.repeat) {
+            this.uiTogglePause = true;
+          }
         }
       }
       return;

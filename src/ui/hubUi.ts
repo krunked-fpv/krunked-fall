@@ -101,6 +101,22 @@ export function matchesWeapondexAmmoFilter(
   return String(weapon.ammoType) === filter;
 }
 
+export const HUB_STATION_TABS: ReadonlyArray<{
+  panel: Exclude<HubPanel, 'none'>;
+  key: string;
+  label: string;
+  icon: IconName;
+  accent: string;
+}> = [
+  { panel: 'loki', key: '1', label: 'LOKI', icon: 'loki', accent: '#3df299' },
+  { panel: 'jotunn_matic', key: '2', label: 'CLONES', icon: 'clone', accent: '#f0ad2e' },
+  { panel: 'skill_tree', key: '3', label: 'SKILLS', icon: 'tree', accent: '#3df299' },
+  { panel: 'modifiers', key: '4', label: 'MODIFIERS', icon: 'modifiers', accent: '#ff5d7a' },
+  { panel: 'weapondex', key: '5', label: 'ARSENAL', icon: 'weapondex', accent: '#44e0ff' },
+  { panel: 'enemydex', key: '6', label: 'BESTIARY', icon: 'enemydex', accent: '#ff5d7a' },
+  { panel: 'challenges', key: '7', label: 'TRIALS', icon: 'challenges', accent: '#f0ad2e' },
+];
+
 export interface HubUiCallbacks {
   onOpenPanel(panel: HubPanel): void;
   onLaunchOverworld(): void;
@@ -127,6 +143,39 @@ export class HubUi {
   private lastHudSig = '';
   private lastModalSig = '';
   private lastOpenPanel: HubPanel = 'none';
+  private lastState: SimState | null = null;
+  private insideBackdropDown = false;
+
+  private readonly handleKeyDown = (e: KeyboardEvent): void => {
+    if (!this.visible || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!this.lastState || this.lastState.screenMode !== 'hub' || this.lastState.paused) return;
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'SELECT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.isContentEditable ||
+        target.closest?.('[data-testid="playtest-drawer"]'))
+    ) {
+      return;
+    }
+    if (
+      typeof document !== 'undefined' &&
+      document.querySelector(
+        '[data-testid="options-modal"], [data-testid="keybinds-modal"], [data-testid="pause-modal"], [data-testid="workbench-modal"]',
+      )
+    ) {
+      return;
+    }
+    const idx = Number(e.key) - 1;
+    if (e.key.length === 1 && idx >= 0 && idx < HUB_STATION_TABS.length) {
+      const tab = HUB_STATION_TABS[idx];
+      e.preventDefault();
+      this.cb.onPlayUiClick();
+      this.cb.onOpenPanel(tab.panel);
+    }
+  };
 
   // Local modal UI states (preserved across re-renders)
   private selectedLokiTopic = HUB_LOKI_DIALOGUES[0]?.id ?? 'who_am_i';
@@ -169,8 +218,18 @@ export class HubUi {
     this.modalBackdrop.className = 'kf-modal-backdrop kf-interactive';
     this.modalBackdrop.style.display = 'none';
     this.modalBackdrop.dataset.uiInteractive = 'true';
+    this.modalBackdrop.dataset.testid = 'hub-modal-backdrop';
+    this.modalBackdrop.addEventListener('mousedown', (e) => {
+      this.insideBackdropDown = e.target !== this.modalBackdrop;
+      if (!this.insideBackdropDown) {
+        e.stopPropagation();
+      }
+    });
     this.modalBackdrop.addEventListener('click', (e) => {
-      if (e.target === this.modalBackdrop) {
+      const shouldDismiss = e.target === this.modalBackdrop && !this.insideBackdropDown;
+      this.insideBackdropDown = false;
+      if (shouldDismiss) {
+        e.stopPropagation();
         this.cb.onPlayUiClick();
         this.cb.onOpenPanel('none');
       }
@@ -189,10 +248,18 @@ export class HubUi {
     if (this.visible === visible) return;
     this.visible = visible;
     this.root.style.display = visible ? 'block' : 'none';
-    if (!visible) {
+    if (visible) {
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('keydown', this.handleKeyDown);
+      }
+    } else {
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('keydown', this.handleKeyDown);
+      }
       this.lastHudSig = '';
       this.lastModalSig = '';
       this.lastOpenPanel = 'none';
+      this.insideBackdropDown = false;
       this.jotunnPreviewCanvas = null;
       this.jotunnPreviewFrame = -1;
       this.lokiCanvas = null;
@@ -207,6 +274,7 @@ export class HubUi {
     prompts?: GamepadGlyphSet,
   ): void {
     if (!this.visible) return;
+    this.lastState = state;
 
     // 1. Check nearby Hub station for walk-up prompt
     const p = state.player;
@@ -265,10 +333,10 @@ export class HubUi {
     this.modalBackdrop.style.display = 'flex';
     const modalSig = `${this.computeModalSignature(state, save)}|${promptKey}`;
     if (modalSig !== this.lastModalSig) {
-      const isFreshPanel = state.hubPanel !== this.lastOpenPanel;
+      const isFreshOpen = this.lastOpenPanel === 'none';
       this.lastModalSig = modalSig;
       this.lastOpenPanel = state.hubPanel;
-      this.renderModal(state, save, isFreshPanel, controllerStatus, prompts);
+      this.renderModal(state, save, isFreshOpen, controllerStatus, prompts);
     } else if (state.hubPanel === 'jotunn_matic' && this.jotunnPreviewCanvas) {
       const animFrame = Math.floor(state.tick / 14) % 4;
       if (animFrame !== this.jotunnPreviewFrame) {
@@ -436,6 +504,7 @@ export class HubUi {
           isConfirm?: boolean;
         };
 
+    const showDigitHints = activeDevice === 'keyboard';
     const dockEntries: DockEntry[] = [
       {
         icon: 'bifrost',
@@ -449,6 +518,7 @@ export class HubUi {
       {
         icon: 'loki',
         label: 'LOKI',
+        keyHint: showDigitHints ? '1' : undefined,
         extraClass: state.hubPanel === 'loki' ? 'active' : '',
         testId: 'hub-dock-loki',
         action: () => this.cb.onOpenPanel('loki'),
@@ -456,6 +526,7 @@ export class HubUi {
       {
         icon: 'clone',
         label: 'CLONES',
+        keyHint: showDigitHints ? '2' : undefined,
         extraClass: state.hubPanel === 'jotunn_matic' ? 'active' : '',
         testId: 'hub-dock-jotunn',
         action: () => this.cb.onOpenPanel('jotunn_matic'),
@@ -463,6 +534,7 @@ export class HubUi {
       {
         icon: 'tree',
         label: 'YGGDRASIL',
+        keyHint: showDigitHints ? '3' : undefined,
         badge: p.skillPoints > 0 ? `${p.skillPoints}` : undefined,
         badgeClass: p.skillPoints > 0 ? 'sp' : '',
         extraClass:
@@ -477,6 +549,7 @@ export class HubUi {
       {
         icon: 'modifiers',
         label: 'MODIFIERS',
+        keyHint: showDigitHints ? '4' : undefined,
         badge: state.activeModifiers.length > 0 ? `${state.activeModifiers.length}` : undefined,
         badgeClass: 'gold',
         extraClass: state.hubPanel === 'modifiers' ? 'active' : '',
@@ -487,6 +560,7 @@ export class HubUi {
       {
         icon: 'weapondex',
         label: 'ARSENAL',
+        keyHint: showDigitHints ? '5' : undefined,
         badge: `${save.discoveredWeapons.length}/${WEAPONS.length}`,
         extraClass: state.hubPanel === 'weapondex' ? 'active' : '',
         testId: 'hub-dock-weapondex',
@@ -495,6 +569,7 @@ export class HubUi {
       {
         icon: 'enemydex',
         label: 'BESTIARY',
+        keyHint: showDigitHints ? '6' : undefined,
         badge: `${save.discoveredEnemies.length}/${ENEMIES.length}`,
         extraClass: state.hubPanel === 'enemydex' ? 'active' : '',
         testId: 'hub-dock-enemydex',
@@ -503,6 +578,7 @@ export class HubUi {
       {
         icon: 'challenges',
         label: 'TRIALS',
+        keyHint: showDigitHints ? '7' : undefined,
         badge: `${save.completedChallenges.length}/${CHALLENGES.length}`,
         extraClass: state.hubPanel === 'challenges' ? 'active' : '',
         testId: 'hub-dock-challenges',
@@ -531,13 +607,13 @@ export class HubUi {
       btn.className = `kf-dock-btn${entry.extraClass ? ` ${entry.extraClass}` : ''}`;
       btn.dataset.testid = entry.testId;
       btn.innerHTML =
-        svgIcon(entry.icon, 14) +
+        svgIcon(entry.icon, 13) +
         `<span>${entry.label}</span>` +
         (entry.badge
           ? `<span class="kf-dock-badge${entry.badgeClass ? ` ${entry.badgeClass}` : ''}">${entry.badge}</span>`
           : '') +
         (entry.keyHint
-          ? `<span class="kf-kbd" style="height:17px;font-size:9px;padding:0 4px;">${entry.keyHint}</span>`
+          ? `<span class="kf-kbd kf-dock-kbd">${entry.keyHint}</span>`
           : '');
       btn.addEventListener('click', () => {
         if (entry.isConfirm) this.playConfirm();
@@ -703,6 +779,51 @@ export class HubUi {
     closeBtn.dataset.testid = 'hub-modal-close';
     header.append(titleGroup, closeBtn);
 
+    // 1-click quick station switcher strip (flip between any Hub menu or Workbench directly)
+    const switcher = document.createElement('nav');
+    switcher.className = 'kf-hub-switcher';
+    switcher.dataset.testid = 'hub-modal-switcher';
+    switcher.setAttribute('aria-label', 'Hub stations');
+    const showSwitchKeys = activeDevice === 'keyboard';
+    const benchSwitchKey = activeDevice === 'touch' ? '' : stripBrackets(prompts?.workbench ?? 'TAB');
+
+    for (const tab of HUB_STATION_TABS) {
+      const isActive = tab.panel === panelKey;
+      const badge =
+        tab.panel === 'skill_tree' && state.player.skillPoints > 0
+          ? `<span class="kf-dock-badge sp">${state.player.skillPoints}</span>`
+          : tab.panel === 'modifiers' && state.activeModifiers.length > 0
+            ? `<span class="kf-dock-badge gold">${state.activeModifiers.length}</span>`
+            : '';
+      const tabBtn = this.makeHtmlBtn(
+        `${svgIcon(tab.icon, 12)}<span>${tab.label}</span>${badge}${showSwitchKeys ? `<span class="kf-kbd kf-switch-kbd">${tab.key}</span>` : ''}`,
+        `kf-hub-switch-btn${isActive ? ' active' : ''}`,
+        () => {
+          if (tab.panel === panelKey) return;
+          this.cb.onPlayUiClick();
+          this.cb.onOpenPanel(tab.panel);
+        },
+      );
+      tabBtn.style.setProperty('--switch-accent', tab.accent);
+      tabBtn.dataset.testid = `hub-switch-${tab.panel}`;
+      if (isActive) {
+        tabBtn.setAttribute('aria-current', 'page');
+      }
+      switcher.appendChild(tabBtn);
+    }
+
+    const benchTabBtn = this.makeHtmlBtn(
+      `${svgIcon('workbench', 12)}<span>BENCH</span>${benchSwitchKey ? `<span class="kf-kbd kf-switch-kbd">${benchSwitchKey}</span>` : ''}`,
+      'kf-hub-switch-btn bench',
+      () => {
+        this.cb.onPlayUiClick();
+        this.cb.onOpenWorkbench();
+      },
+    );
+    benchTabBtn.style.setProperty('--switch-accent', '#44e0ff');
+    benchTabBtn.dataset.testid = 'hub-switch-workbench';
+    switcher.appendChild(benchTabBtn);
+
     const body = document.createElement('div');
     body.className = 'kf-modal-body kf-scroll';
 
@@ -730,7 +851,7 @@ export class HubUi {
         break;
     }
 
-    modal.append(header, body);
+    modal.append(header, switcher, body);
     this.modalBackdrop.appendChild(modal);
   }
 
@@ -1783,6 +1904,9 @@ export class HubUi {
   }
 
   public dispose(): void {
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('keydown', this.handleKeyDown);
+    }
     this.root.remove();
   }
 }

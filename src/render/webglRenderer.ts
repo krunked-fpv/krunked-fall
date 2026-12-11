@@ -48,6 +48,8 @@ import {
   selectWeaponArchetypeKey,
   type BiomeArtFamily,
 } from '../assets/index';
+import { EXIT_PROMPT_RADIUS, getExitHatchPromptText } from '../sim/step';
+import { isExplosiveBarrelCoord } from '../sim/tilemap';
 import {
   FX_MODE_BIFROST,
   FX_MODE_GIB_GLOW,
@@ -2868,12 +2870,8 @@ export class WebGL2Renderer {
 
       // Crisp pill-backed floating pixel-art hatch callout directly above the hinged open lid
       const tagBob = Math.round(Math.sin(timeSec * 4.2) * 1.2);
-      const nearHatch = distToPlayer <= 52;
-      const hatchText = nearHatch
-        ? `${this.hubInteractGlyph} ${isEndRun ? 'END RUN' : 'DESCEND'}`
-        : isEndRun
-          ? 'END RUN'
-          : 'EXIT';
+      const nearHatch = distToPlayer <= EXIT_PROMPT_RADIUS;
+      const hatchText = getExitHatchPromptText(state, this.hubInteractGlyph) ?? (isEndRun ? 'END RUN' : 'EXIT');
       this.drawPixelText(
         batch,
         hatchText,
@@ -4331,12 +4329,13 @@ export class WebGL2Renderer {
       const wx = tx * ts;
       const tileHash = ((tx * 73856093) ^ (ty * 19349663)) >>> 0;
       const mod = tileHash % 5;
+      const isBarrel = isExplosiveBarrelCoord(tx, ty);
       let crate: ResolvedSprite;
       if (isCustomMode) {
-        crate = this.packManager.resolveSprite('tile_crate', mod === 0 ? 1 : 0);
+        crate = this.packManager.resolveSprite('tile_crate', isBarrel ? 1 : 0);
       } else if (isHub) {
         crate = this.packManager.resolveSpriteWithFallback('tile_crate_metal', 'tile_crate', 0);
-      } else if (mod === 0) {
+      } else if (isBarrel) {
         crate = this.packManager.resolveSpriteWithFallback('prop_barrel', 'tile_crate', 1);
       } else if (artFamily === 'darkcity' ? mod !== 1 : mod === 2) {
         crate = this.packManager.resolveSpriteWithFallback('tile_crate_metal', 'tile_crate', 0);

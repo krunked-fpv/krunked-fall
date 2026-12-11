@@ -913,12 +913,13 @@ export function generateShopOffers(state: SimState): ShopOffer[] {
 
   for (let i = 0; i < weaponIds.length; i++) {
     const w = getWeaponDef(weaponIds[i]);
+    const tierPriceCap = 120 + w.weaponTier * 45 + state.loopCount * 40;
     offers.push({
       id: `shop_wep_${w.uniqueId}`,
       kind: 'weapon',
       stall: 'weapons',
       name: w.name,
-      price: Math.max(70, w.price),
+      price: Math.max(70, Math.min(w.price, tierPriceCap)),
       weaponUniqueId: w.uniqueId,
       purchased: false,
     });

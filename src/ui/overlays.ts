@@ -340,10 +340,17 @@ export class Overlays {
   private lastOptionsStructSig = '';
   private workbenchSlot: 0 | 1 = 0;
   private previewModId: string | null = null;
+  private previewDetachIdx: number | null = null;
+  private lastWorkbenchState: SimState | null = null;
+  private lastWorkbenchController?: ControllerStatus;
+  private lastWorkbenchPrompts?: GamepadGlyphSet;
   private shopSelectedOfferId: string | null = null;
   private shopDialogueMood: ShopDialogueMood = 'enter';
   private shopDialogueSeed = 0;
   private shopDialogueOverride: string | null = null;
+  private lastBoughtOfferId: string | null = null;
+  private lastBoughtAtMs = 0;
+  private insideBackdropDown = false;
   private packMessage = '';
   private packMessageIsError = false;
   private packBusy = false;
@@ -358,25 +365,73 @@ export class Overlays {
     }
   >();
 
+  private readonly handleKeyDown = (e: KeyboardEvent): void => {
+    if (this.lastKind !== 'workbench' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'SELECT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.isContentEditable ||
+        target.closest?.('[data-testid="playtest-drawer"]'))
+    ) {
+      return;
+    }
+    const state = this.lastWorkbenchState;
+    if (!state) return;
+    let nextSlot: 0 | 1 | null = null;
+    if (e.key === '1' || e.code === 'Digit1') {
+      nextSlot = 0;
+    } else if ((e.key === '2' || e.code === 'Digit2') && state.player.weapons[1] !== null) {
+      nextSlot = 1;
+    }
+    if (nextSlot !== null && nextSlot !== this.workbenchSlot) {
+      e.preventDefault();
+      this.cb.onPlayUiClick();
+      this.workbenchSlot = nextSlot;
+      this.previewModId = null;
+      this.previewDetachIdx = null;
+      this.lastSig = '';
+      this.backdrop.innerHTML = '';
+      this.buildWorkbench(state, false, this.lastWorkbenchController, this.lastWorkbenchPrompts);
+    }
+  };
+
   constructor(parent: HTMLElement, callbacks: OverlaysCallbacks) {
     this.cb = callbacks;
     this.backdrop = document.createElement('div');
     this.backdrop.className = 'kf-modal-backdrop kf-interactive';
     this.backdrop.style.display = 'none';
     this.backdrop.dataset.uiInteractive = 'true';
+    this.backdrop.dataset.testid = 'overlay-modal-backdrop';
+    this.backdrop.addEventListener('mousedown', (e) => {
+      this.insideBackdropDown = e.target !== this.backdrop;
+      if (!this.insideBackdropDown) {
+        e.stopPropagation();
+      }
+    });
     this.backdrop.addEventListener('click', (e) => {
-      if (e.target === this.backdrop) {
+      const shouldDismiss = e.target === this.backdrop && !this.insideBackdropDown;
+      this.insideBackdropDown = false;
+      if (shouldDismiss) {
         if (
           this.lastKind === 'workbench' ||
+          this.lastKind === 'shop' ||
+          this.lastKind === 'campfire' ||
           this.lastKind === 'pause' ||
           this.lastKind === 'options' ||
           this.lastKind === 'keybinds'
         ) {
+          e.stopPropagation();
           this.cb.onPlayUiClick();
           this.cb.onCloseOverlay();
         }
       }
     });
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('keydown', this.handleKeyDown);
+    }
     parent.appendChild(this.backdrop);
   }
 
@@ -405,6 +460,10 @@ export class Overlays {
         this.lastKind = 'none';
         this.lastSig = '';
         this.lastOptionsStructSig = '';
+        this.previewModId = null;
+        this.previewDetachIdx = null;
+        this.lastWorkbenchState = null;
+        this.insideBackdropDown = false;
         this.draggingSlider = false;
         this.sliderBindings.clear();
         this.backdrop.style.display = 'none';
@@ -520,7 +579,6 @@ export class Overlays {
         return [
           kind,
           this.workbenchSlot,
-          this.previewModId ?? '',
           p.gold,
           p.weapons[0]?.uniqueId,
           p.weapons[0]?.golden ? 'g' : 'n',
@@ -632,7 +690,15 @@ export class Overlays {
     controllerStatus?: ControllerStatus,
     prompts?: GamepadGlyphSet,
   ): void {
+    this.lastWorkbenchState = state;
+    this.lastWorkbenchController = controllerStatus;
+    this.lastWorkbenchPrompts = prompts;
     const p = state.player;
+    if (isFreshOpen) {
+      this.workbenchSlot = p.weapons[p.activeSlot] ? p.activeSlot : 0;
+      this.previewModId = null;
+      this.previewDetachIdx = null;
+    }
     if (this.workbenchSlot === 1 && !p.weapons[1]) {
       this.workbenchSlot = 0;
     }
@@ -648,19 +714,12 @@ export class Overlays {
       state.skillRanks,
     );
 
-    const canPreview =
-      this.previewModId !== null &&
-      p.backpackMods.includes(this.previewModId) &&
-      inst.mods.length < modLimit;
-
-    const previewStats = canPreview
-      ? computeEffectiveWeaponStats(
-          def,
-          [...inst.mods, this.previewModId!],
-          inst.golden,
-          state.skillRanks,
-        )
-      : null;
+    if (this.previewModId !== null && !p.backpackMods.includes(this.previewModId)) {
+      this.previewModId = null;
+    }
+    if (this.previewDetachIdx !== null && !inst.mods[this.previewDetachIdx]) {
+      this.previewDetachIdx = null;
+    }
 
     const modal = document.createElement('div');
     modal.className = `kf-panel kf-panel-cyan kf-modal${isFreshOpen ? ' kf-entering' : ''}`;
@@ -681,7 +740,7 @@ export class Overlays {
         <div class="kf-modal-icon-badge">${svgIcon('workbench', 18)}</div>
         <div>
           <div class="kf-modal-title">${UI_LABELS.workbenchTitle}</div>
-          <span class="kf-modal-subtitle">GOLD: ${p.gold}G · MOD SOCKETS: ${inst.mods.length}/${modLimit}</span>
+          <span class="kf-modal-subtitle">GOLD: ${p.gold}G · MOD SOCKETS: ${inst.mods.length}/${modLimit} · 1-CLICK ATTACH &amp; DETACH</span>
         </div>
       </div>
     `;
@@ -699,31 +758,32 @@ export class Overlays {
     const body = document.createElement('div');
     body.className = 'kf-modal-body kf-scroll';
 
-    // Top Slot Selector + Golden Forge CTA
+    // Top Slot Selector ([1] / [2] hotkeys) + Golden Forge CTA
     const tabsRow = document.createElement('div');
-    tabsRow.style.display = 'flex';
-    tabsRow.style.alignItems = 'center';
-    tabsRow.style.flexWrap = 'wrap';
-    tabsRow.style.gap = '8px';
-    tabsRow.style.marginBottom = '12px';
+    tabsRow.className = 'kf-wb-tabs-row';
 
     for (let s = 0; s < 2; s++) {
       const slotIdx = s as 0 | 1;
       const w = p.weapons[slotIdx];
       const wDef = w ? getWeaponDef(w.uniqueId) : null;
       const isSelected = this.workbenchSlot === slotIdx;
-      const tabBtn = this.makeBtn(
+      const keyChip = activeDevice === 'keyboard' ? `<span class="kf-kbd">${s + 1}</span>` : '';
+      const tabBtn = this.makeHtmlBtn(
         wDef
-          ? `SLOT ${s + 1}: ${w!.golden ? '★ ' : ''}${wDef.name} (T${wDef.weaponTier})`
-          : `SLOT ${s + 1}: EMPTY`,
+          ? `${keyChip}<span>SLOT ${s + 1}: ${w!.golden ? '★ ' : ''}${wDef.name} (T${wDef.weaponTier})</span>`
+          : `${keyChip}<span>SLOT ${s + 1}: EMPTY</span>`,
         isSelected
           ? 'kf-btn kf-btn-sm kf-btn-primary'
           : 'kf-btn kf-btn-sm',
         () => {
-          if (!w) return;
+          if (!w || this.workbenchSlot === slotIdx) return;
           this.cb.onPlayUiClick();
           this.workbenchSlot = slotIdx;
+          this.previewModId = null;
+          this.previewDetachIdx = null;
           this.lastSig = '';
+          this.backdrop.innerHTML = '';
+          this.buildWorkbench(state, false, controllerStatus, prompts);
         },
       );
       tabBtn.disabled = !w;
@@ -784,7 +844,7 @@ export class Overlays {
       </div>
       <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:5px;">
         <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
-          <strong style="font-family:var(--kf-font-display);font-size:16px;letter-spacing:0.08em;color:${inst.golden ? 'var(--kf-amber)' : '#fff'};">
+          <strong style="font-family:var(--kf-font-display);font-size:17px;letter-spacing:0.08em;color:${inst.golden ? 'var(--kf-amber)' : '#fff'};">
             ${inst.golden ? '★ ' : ''}${def.name}
           </strong>
         </div>
@@ -797,12 +857,69 @@ export class Overlays {
       </div>
     `;
 
-    // Visual Mod Sockets Card
+    // Live Stat Delta Comparison Table (mutated in place on hover/focus — zero DOM churn!)
+    const statCard = document.createElement('div');
+    statCard.className = 'kf-card kf-wb-telemetry-card';
+    const statHeader = document.createElement('strong');
+    statHeader.className = 'kf-wb-telemetry-head';
+    statHeader.dataset.testid = 'workbench-preview-label';
+    const table = document.createElement('table');
+    table.className = 'kf-stat-table';
+    table.dataset.testid = 'workbench-stat-table';
+    statCard.append(statHeader, table);
+
+    const attachedBtnByIdx = new Map<number, HTMLButtonElement>();
+    const backpackBtnById = new Map<string, HTMLButtonElement>();
+
+    const updateWorkbenchPreview = (): void => {
+      let nextStats: EffectiveWeaponStats | null = null;
+      let labelText = 'EFFECTIVE WEAPON TELEMETRY';
+      let labelColor = 'var(--kf-cyan)';
+
+      if (
+        this.previewDetachIdx !== null &&
+        this.previewDetachIdx >= 0 &&
+        this.previewDetachIdx < inst.mods.length
+      ) {
+        const removingId = inst.mods[this.previewDetachIdx];
+        const remaining = inst.mods.filter((_, idx) => idx !== this.previewDetachIdx);
+        nextStats = computeEffectiveWeaponStats(def, remaining, inst.golden, state.skillRanks);
+        labelText = `PREVIEWING − ${getModDef(removingId).name}`;
+        labelColor = '#ff8599';
+      } else if (
+        this.previewModId !== null &&
+        p.backpackMods.includes(this.previewModId) &&
+        inst.mods.length < modLimit
+      ) {
+        nextStats = computeEffectiveWeaponStats(
+          def,
+          [...inst.mods, this.previewModId],
+          inst.golden,
+          state.skillRanks,
+        );
+        labelText = `PREVIEWING + ${getModDef(this.previewModId).name}`;
+        labelColor = 'var(--kf-amber)';
+      }
+
+      statHeader.textContent = labelText;
+      statHeader.style.color = labelColor;
+      table.innerHTML = this.renderStatDeltaRows(curStats, nextStats);
+
+      for (const [idx, el] of attachedBtnByIdx.entries()) {
+        el.classList.toggle('previewing', this.previewDetachIdx === idx);
+      }
+      for (const [id, el] of backpackBtnById.entries()) {
+        el.classList.toggle('previewing', this.previewDetachIdx === null && this.previewModId === id);
+      }
+    };
+
+    // Visual 1-Click Attached Mod Sockets Card (click anywhere on socket to detach)
     const socketsCard = document.createElement('div');
     socketsCard.className = 'kf-card';
     socketsCard.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;">
-        <strong style="font-family:var(--kf-font-display);font-size:12px;letter-spacing:0.1em;color:var(--kf-cyan);">ATTACHED MOD SOCKETS</strong>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+        <strong style="font-family:var(--kf-font-display);font-size:13px;letter-spacing:0.1em;color:var(--kf-cyan);">ATTACHED MOD SOCKETS</strong>
+        <span style="font-size:11.5px;color:var(--kf-text-dim);margin-left:auto;">Click socket to detach</span>
         <span class="kf-pill">${inst.mods.length} / ${modLimit}</span>
       </div>
     `;
@@ -815,23 +932,39 @@ export class Overlays {
       if (modId) {
         const mDef = getModDef(modId);
         const catVis = getModCategoryVisual(mDef.category);
-        const sock = document.createElement('div');
-        sock.className = 'kf-mod-socket';
+        const sock = document.createElement('button');
+        sock.type = 'button';
+        sock.className = 'kf-mod-socket kf-mod-socket-btn attached';
         sock.style.borderLeft = `3px solid ${catVis.color}`;
+        sock.style.setProperty('--mod-accent', catVis.color);
+        sock.dataset.testid = `workbench-socket-${i}`;
+        sock.dataset.modId = modId;
+        sock.setAttribute('aria-label', `Detach ${mDef.name}`);
         sock.innerHTML = `
-          ${renderModCategoryEmblem(mDef.category, 16, mDef.tier)}
-          <div style="min-width:0;flex:1;">
-            <strong style="display:block;font-family:var(--kf-font-display);font-size:11.5px;color:${catVis.color};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${mDef.name}</strong>
-            <div style="font-size:10px;color:var(--kf-text-dim);line-height:1.25;">${mDef.description}</div>
+          ${renderModCategoryEmblem(mDef.category, 17, mDef.tier)}
+          <div style="min-width:0;flex:1;text-align:left;">
+            <strong style="display:block;font-family:var(--kf-font-display);font-size:12.5px;color:${catVis.color};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${mDef.name}</strong>
+            <div style="font-size:11px;color:var(--kf-text-dim);line-height:1.25;">${mDef.description}</div>
           </div>
+          <span class="kf-mod-action-tag detach">× DETACH</span>
         `;
-        const detBtn = this.makeBtn('DETACH', 'kf-btn kf-btn-sm kf-btn-danger', () => {
+        const showDetachPreview = () => {
+          this.previewDetachIdx = i;
+          this.previewModId = null;
+          updateWorkbenchPreview();
+        };
+        sock.addEventListener('mouseenter', showDetachPreview);
+        sock.addEventListener('focus', showDetachPreview);
+        sock.addEventListener('kf-gp-focus', showDetachPreview);
+        sock.addEventListener('click', () => {
           this.cb.onPlayUiClick();
-          this.cb.onDetachMod(i, this.workbenchSlot);
+          this.previewDetachIdx = null;
+          this.previewModId = null;
+          if (this.cb.onDetachMod(i, this.workbenchSlot)) {
+            this.lastSig = '';
+          }
         });
-        detBtn.style.padding = '4px 7px';
-        detBtn.style.fontSize = '9.5px';
-        sock.appendChild(detBtn);
+        attachedBtnByIdx.set(i, sock);
         socketsGrid.appendChild(sock);
       } else {
         const emptySock = document.createElement('div');
@@ -840,44 +973,34 @@ export class Overlays {
         socketsGrid.appendChild(emptySock);
       }
     }
+    socketsGrid.addEventListener('mouseleave', () => {
+      if (this.previewDetachIdx !== null) {
+        this.previewDetachIdx = null;
+        updateWorkbenchPreview();
+      }
+    });
     socketsCard.appendChild(socketsGrid);
-
-    // Live Stat Delta Comparison Table
-    const statCard = document.createElement('div');
-    statCard.className = 'kf-card';
-    const previewLabel =
-      previewStats && this.previewModId
-        ? `PREVIEWING +${getModDef(this.previewModId).name}`
-        : 'EFFECTIVE WEAPON TELEMETRY';
-    statCard.innerHTML = `<strong style="font-family:var(--kf-font-display);font-size:11.5px;color:${previewStats ? 'var(--kf-amber)' : 'var(--kf-cyan)'};letter-spacing:0.1em;">${previewLabel}</strong>`;
-
-    const table = document.createElement('table');
-    table.className = 'kf-stat-table';
-    table.innerHTML = this.renderStatDeltaRows(curStats, previewStats);
-    statCard.appendChild(table);
 
     leftCol.append(showcase, socketsCard, statCard);
 
-    // Right column: Backpack Mods
+    // Right column: 1-Click Backpack Mods
     const rightCol = document.createElement('div');
-    rightCol.className = 'kf-card';
+    rightCol.className = 'kf-card kf-wb-backpack-card';
     rightCol.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-        <strong style="font-family:var(--kf-font-display);font-size:12.5px;color:var(--kf-rune);letter-spacing:0.1em;">${svgIcon('rune', 13)} BACKPACK MODS (${p.backpackMods.length})</strong>
-        <span style="font-size:10.5px;color:var(--kf-text-dim);">Hover to preview deltas</span>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+        <strong style="font-family:var(--kf-font-display);font-size:13px;color:var(--kf-rune);letter-spacing:0.1em;display:inline-flex;align-items:center;gap:6px;">${svgIcon('rune', 14)} BACKPACK MODS (${p.backpackMods.length})</strong>
+        <span style="font-size:11.5px;color:var(--kf-text-dim);">Click to attach · Hover to preview</span>
       </div>
     `;
 
     const bpList = document.createElement('div');
-    bpList.style.display = 'flex';
-    bpList.style.flexDirection = 'column';
-    bpList.style.gap = '7px';
+    bpList.className = 'kf-wb-backpack-list kf-scroll';
 
     if (p.backpackMods.length === 0) {
       const empty = document.createElement('div');
-      empty.style.fontSize = '12px';
+      empty.style.fontSize = '12.5px';
       empty.style.color = 'var(--kf-text-muted)';
-      empty.style.padding = '16px 8px';
+      empty.style.padding = '20px 10px';
       empty.style.textAlign = 'center';
       empty.textContent = 'Backpack empty. Open Mod Chests, visit Shops, or slay Bosses to collect mods & runes.';
       bpList.appendChild(empty);
@@ -886,52 +1009,60 @@ export class Overlays {
       for (const id of p.backpackMods) {
         seen.set(id, (seen.get(id) ?? 0) + 1);
       }
+      const isFull = inst.mods.length >= modLimit;
       for (const [modId, count] of seen.entries()) {
         const mDef = getModDef(modId);
         const catVis = getModCategoryVisual(mDef.category);
-        const isPrev = this.previewModId === modId;
-        const item = document.createElement('div');
-        item.className = 'kf-mod-socket';
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = `kf-mod-socket kf-mod-socket-btn backpack${isFull ? ' full' : ''}`;
         item.style.borderLeft = `3px solid ${catVis.color}`;
-        if (isPrev) {
-          item.style.background = '#242731';
-          item.style.borderColor = catVis.color;
-        }
-        item.addEventListener('mouseenter', () => {
-          if (this.previewModId !== modId) {
-            this.previewModId = modId;
+        item.style.setProperty('--mod-accent', catVis.color);
+        item.disabled = isFull;
+        item.dataset.testid = `workbench-attach-${modId}`;
+        item.dataset.modId = modId;
+        item.setAttribute('aria-label', isFull ? `${mDef.name} (sockets full)` : `Attach ${mDef.name}`);
+        const showAttachPreview = () => {
+          this.previewDetachIdx = null;
+          this.previewModId = modId;
+          updateWorkbenchPreview();
+        };
+        item.addEventListener('mouseenter', showAttachPreview);
+        item.addEventListener('focus', showAttachPreview);
+        item.addEventListener('kf-gp-focus', showAttachPreview);
+        item.addEventListener('click', () => {
+          if (this.cb.onAttachMod(modId, this.workbenchSlot)) {
+            this.playConfirm();
+            this.previewModId = null;
             this.lastSig = '';
+          } else {
+            this.playError();
           }
         });
         item.innerHTML = `
-          ${renderModCategoryEmblem(mDef.category, 18, mDef.tier)}
-          <div style="min-width:0;flex:1;">
+          ${renderModCategoryEmblem(mDef.category, 19, mDef.tier)}
+          <div style="min-width:0;flex:1;text-align:left;">
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <strong style="font-family:var(--kf-font-display);font-size:12px;color:${catVis.color};">${mDef.name}</strong>
+              <strong style="font-family:var(--kf-font-display);font-size:13px;color:${catVis.color};">${mDef.name}</strong>
               ${renderModCategoryBadge(mDef.category, mDef.tier)}
-              <span class="kf-pill" style="font-size:9px;padding:1px 5px;">×${count}</span>
+              <span class="kf-pill" style="font-size:10px;padding:1px 6px;">×${count}</span>
             </div>
-            <div style="font-size:11px;color:var(--kf-text-dim);margin-top:2px;">${mDef.description}</div>
+            <div style="font-size:11.5px;color:var(--kf-text-dim);margin-top:2px;line-height:1.3;">${mDef.description}</div>
           </div>
+          <span class="kf-mod-action-tag ${isFull ? 'full' : 'attach'}">${isFull ? 'FULL' : '+ ATTACH'}</span>
         `;
-        const attachBtn = this.makeBtn(
-          inst.mods.length >= modLimit ? 'FULL' : 'ATTACH',
-          'kf-btn kf-btn-sm kf-btn-emerald',
-          () => {
-            if (this.cb.onAttachMod(modId, this.workbenchSlot)) {
-              this.playConfirm();
-            } else {
-              this.playError();
-            }
-          },
-        );
-        attachBtn.disabled = inst.mods.length >= modLimit;
-        attachBtn.dataset.testid = `workbench-attach-${modId}`;
-        item.appendChild(attachBtn);
+        backpackBtnById.set(modId, item);
         bpList.appendChild(item);
       }
+      bpList.addEventListener('mouseleave', () => {
+        if (this.previewModId !== null) {
+          this.previewModId = null;
+          updateWorkbenchPreview();
+        }
+      });
     }
 
+    updateWorkbenchPreview();
     rightCol.appendChild(bpList);
     grid.append(leftCol, rightCol);
     body.append(tabsRow, grid);
@@ -1370,9 +1501,12 @@ export class Overlays {
         }
         if (this.cb.onBuyShopOffer(offer.id)) {
           this.playConfirm();
+          this.lastBoughtOfferId = offer.id;
+          this.lastBoughtAtMs = Date.now();
           this.shopDialogueMood = 'bought';
           this.shopDialogueSeed += 1;
           this.shopDialogueOverride = getShopkeeperLine('bought', this.shopDialogueSeed);
+          this.lastSig = '';
         } else {
           this.playError();
         }
@@ -1408,8 +1542,14 @@ export class Overlays {
         wDef.name,
       );
       const canAfford = !offer.purchased && p.gold >= offer.price;
+      const isEquipped =
+        offer.weaponUniqueId !== undefined &&
+        (p.weapons[0]?.uniqueId === offer.weaponUniqueId || p.weapons[1]?.uniqueId === offer.weaponUniqueId);
+      const justBought = this.lastBoughtOfferId === offer.id && Date.now() - this.lastBoughtAtMs < 950;
+      const stampKind = offer.purchased ? (isEquipped ? 'equipped' : 'sold') : '';
+      const stampLabel = offer.purchased ? (isEquipped ? 'EQUIPPED' : 'SOLD') : '';
       const btn = document.createElement('button');
-      btn.className = `kf-shop-item kf-shop-wep-card${offer.purchased ? ' sold' : !canAfford ? ' unaffordable' : ''}`;
+      btn.className = `kf-shop-item kf-shop-wep-card${offer.purchased ? ` sold ${stampKind}` : !canAfford ? ' unaffordable' : ' affordable'}${justBought ? ' just-bought' : ''}`;
       btn.style.setProperty('--stall-accent', tierCol);
       btn.innerHTML = `
         <div class="kf-shop-wep-top">
@@ -1421,9 +1561,10 @@ export class Overlays {
         </div>
         <div class="kf-shop-item-name" title="${wDef.name}">${wDef.name}</div>
         <div class="kf-shop-wep-foot">
-          ${reflects ? '<span class="kf-shop-reflect-dot">REFLECTS</span>' : `<span class="kf-shop-tier-lbl">T${wDef.weaponTier}</span>`}
-          <span class="kf-shop-price${offer.purchased ? ' sold' : canAfford ? '' : ' short'}">${offer.purchased ? 'SOLD' : `${offer.price}G`}</span>
+          ${reflects ? '<span class="kf-shop-reflect-dot">REFLECTS</span>' : isEquipped && !offer.purchased ? '<span class="kf-shop-owned-dot">OWNED</span>' : `<span class="kf-shop-tier-lbl">T${wDef.weaponTier}</span>`}
+          <span class="kf-shop-price${offer.purchased ? ` sold ${stampKind}` : canAfford ? '' : ' short'}">${offer.purchased ? stampLabel : `${offer.price}G`}</span>
         </div>
+        ${stampLabel ? `<span class="kf-shop-stamp ${stampKind}" data-testid="shop-stamp-${offer.id}">${stampLabel}</span>` : ''}
       `;
       bindOfferCard(btn, offer);
       wepGrid.appendChild(btn);
@@ -1445,19 +1586,21 @@ export class Overlays {
     for (const offer of upgradeOffers) {
       const upg = getUpgradeVisual(offer.kind);
       const canAfford = !offer.purchased && p.gold >= offer.price;
+      const justBought = this.lastBoughtOfferId === offer.id && Date.now() - this.lastBoughtAtMs < 950;
       const btn = document.createElement('button');
-      btn.className = `kf-shop-item kf-shop-upg-card${offer.purchased ? ' sold' : !canAfford ? ' unaffordable' : ''}`;
+      btn.className = `kf-shop-item kf-shop-upg-card${offer.purchased ? ' sold owned' : !canAfford ? ' unaffordable' : ' affordable'}${justBought ? ' just-bought' : ''}`;
       btn.style.setProperty('--stall-accent', upg.color);
       btn.innerHTML = `
         <div class="kf-shop-upg-crest" style="color:${upg.color};border-color:${upg.color}66;">${svgIcon(upg.icon, 22)}</div>
         <div class="kf-shop-row-body">
           <div class="kf-shop-row-head">
             <span class="kf-shop-item-name">${offer.name}</span>
-            <span class="kf-shop-price${offer.purchased ? ' sold' : canAfford ? '' : ' short'}">${offer.purchased ? 'SOLD' : `${offer.price}G`}</span>
+            <span class="kf-shop-price${offer.purchased ? ' sold owned' : canAfford ? '' : ' short'}">${offer.purchased ? 'OWNED' : `${offer.price}G`}</span>
           </div>
           <div class="kf-shop-row-desc">${offer.description ?? upg.statLine}</div>
           <div class="kf-shop-upg-stat" style="color:${upg.color};">${upg.statLine}</div>
         </div>
+        ${offer.purchased ? `<span class="kf-shop-stamp owned" data-testid="shop-stamp-${offer.id}">OWNED</span>` : ''}
       `;
       bindOfferCard(btn, offer);
       upgStack.appendChild(btn);
@@ -1480,8 +1623,12 @@ export class Overlays {
       const mDef = getModDef(offer.modId ?? 'mod_turbo');
       const catVis = getModCategoryVisual(mDef.category);
       const canAfford = !offer.purchased && p.gold >= offer.price;
+      const justBought = this.lastBoughtOfferId === offer.id && Date.now() - this.lastBoughtAtMs < 950;
+      const modEquipped = Boolean(offer.purchased && offer.modId && activeWep?.mods.includes(offer.modId));
+      const modStampKind = modEquipped ? 'equipped' : 'owned';
+      const modStampLabel = modEquipped ? 'EQUIPPED' : 'OWNED';
       const btn = document.createElement('button');
-      btn.className = `kf-shop-item kf-shop-mod-card cat-${catVis.category}${offer.purchased ? ' sold' : !canAfford ? ' unaffordable' : ''}`;
+      btn.className = `kf-shop-item kf-shop-mod-card cat-${catVis.category}${offer.purchased ? ` sold ${modStampKind}` : !canAfford ? ' unaffordable' : ' affordable'}${justBought ? ' just-bought' : ''}`;
       btn.style.setProperty('--stall-accent', catVis.color);
       btn.dataset.modCategory = catVis.category;
       btn.innerHTML = `
@@ -1489,7 +1636,7 @@ export class Overlays {
         <div class="kf-shop-row-body">
           <div class="kf-shop-row-head">
             <span class="kf-shop-item-name" style="color:${catVis.color};">${mDef.name}</span>
-            <span class="kf-shop-price${offer.purchased ? ' sold' : canAfford ? '' : ' short'}">${offer.purchased ? 'SOLD' : `${offer.price}G`}</span>
+            <span class="kf-shop-price${offer.purchased ? ` sold ${modStampKind}` : canAfford ? '' : ' short'}">${offer.purchased ? modStampLabel : `${offer.price}G`}</span>
           </div>
           <div class="kf-shop-row-desc">${mDef.description}</div>
           <div class="kf-shop-mod-meta-row">
@@ -1497,6 +1644,7 @@ export class Overlays {
             <span class="kf-shop-mod-dest">${hasOpenSocket ? 'AUTO-ATTACH' : 'TO BACKPACK'}</span>
           </div>
         </div>
+        ${offer.purchased ? `<span class="kf-shop-stamp ${modStampKind}" data-testid="shop-stamp-${offer.id}">${modStampLabel}</span>` : ''}
       `;
       bindOfferCard(btn, offer);
       modStack.appendChild(btn);
@@ -1806,8 +1954,8 @@ export class Overlays {
           : 'ESC';
 
     const modal = document.createElement('div');
-    modal.className = `kf-panel kf-panel-cyan kf-modal${isFreshOpen ? ' kf-entering' : ''}`;
-    modal.style.width = 'min(960px, 96vw)';
+    modal.className = `kf-panel kf-panel-cyan kf-modal kf-modal-options${isFreshOpen ? ' kf-entering' : ''}`;
+    modal.style.width = 'min(980px, 95vw)';
     modal.dataset.testid = 'options-modal';
 
     const header = document.createElement('div');
@@ -1833,17 +1981,14 @@ export class Overlays {
     header.appendChild(closeBtn);
 
     const body = document.createElement('div');
-    body.className = 'kf-modal-body kf-scroll';
+    body.className = 'kf-modal-body kf-scroll kf-options-body';
 
     const cols = document.createElement('div');
-    cols.className = 'kf-grid-2';
-    cols.style.gap = '14px';
+    cols.className = 'kf-grid-2 kf-options-cols';
 
     // ---- LEFT COLUMN: DISPLAY & VISUALS + ART PACK ----
     const leftCol = document.createElement('div');
-    leftCol.style.display = 'flex';
-    leftCol.style.flexDirection = 'column';
-    leftCol.style.gap = '12px';
+    leftCol.className = 'kf-options-col';
 
     const displayCard = this.makeSectionCard('display', 'DISPLAY & VISUALS');
 
@@ -2030,9 +2175,7 @@ export class Overlays {
 
     // ---- RIGHT COLUMN: AUDIO MIXER + CONTROLLER & TOUCH ----
     const rightCol = document.createElement('div');
-    rightCol.style.display = 'flex';
-    rightCol.style.flexDirection = 'column';
-    rightCol.style.gap = '12px';
+    rightCol.className = 'kf-options-col';
 
     const audioCard = this.makeSectionCard(as.muted ? 'mute' : 'volume', 'AUDIO MIXER');
     const muteRow = this.makeOptionRow('AUDIO OUTPUT', 'Master audio enable / mute');
@@ -2421,8 +2564,8 @@ export class Overlays {
     prompts?: GamepadGlyphSet,
   ): void {
     const modal = document.createElement('div');
-    modal.className = `kf-panel kf-panel-cyan kf-modal${isFreshOpen ? ' kf-entering' : ''}`;
-    modal.style.width = 'min(920px, 95vw)';
+    modal.className = `kf-panel kf-panel-cyan kf-modal kf-modal-keybinds${isFreshOpen ? ' kf-entering' : ''}`;
+    modal.style.width = 'min(940px, 95vw)';
     modal.dataset.testid = 'keybinds-modal';
 
     const activeDevice = controllerStatus?.activeDevice ?? 'keyboard';
@@ -2947,6 +3090,9 @@ export class Overlays {
   }
 
   public dispose(): void {
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('keydown', this.handleKeyDown);
+    }
     this.backdrop.remove();
   }
 }

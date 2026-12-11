@@ -35,6 +35,35 @@ export const ENEMY_ALERT_PROXIMITY_RANGE = 104;
 export const ENEMY_CHAIN_AGGRO_RANGE = 58;
 export const ENEMY_DEAGGRO_RANGE = 310;
 export const ENEMY_AIM_LOCK_PROGRESS = 0.7;
+export const POCKET_STAGGER_RADIUS = 112;
+export const MAX_WAKE_STAGGER_TICKS = 18;
+
+const WAKE_STAGGER_SLOTS: readonly number[] = [0, 6, 12, 18, 3, 9, 15];
+
+/**
+ * Computes a deterministic wake-up stagger offset (`0..18` ticks) based on how
+ * many non-boss squadmates within the same tactical pocket are already awake,
+ * preventing simultaneous frame-exact ranged walls from pocket encounters.
+ */
+export function computePocketWakeStagger(
+  enemies: readonly EnemyState[],
+  waking: Pick<EnemyState, 'id' | 'x' | 'y'>,
+  pocketRadius = POCKET_STAGGER_RADIUS,
+): number {
+  let awakeNeighbors = 0;
+  const rSq = pocketRadius * pocketRadius;
+  for (let i = 0; i < enemies.length; i++) {
+    const other = enemies[i];
+    if (other.id === waking.id || other.hp <= 0 || other.isBoss) continue;
+    if (other.defId === 'training_dummy' || other.aiState === 'idle') continue;
+    const dx = other.x - waking.x;
+    const dy = other.y - waking.y;
+    if (dx * dx + dy * dy <= rSq) {
+      awakeNeighbors += 1;
+    }
+  }
+  return WAKE_STAGGER_SLOTS[awakeNeighbors % WAKE_STAGGER_SLOTS.length];
+}
 
 const ENEMY_PROJECTILE_LIFE_TICKS = 145;
 export const SNIPER_TELEGRAPH_TICKS = 52;
@@ -278,10 +307,15 @@ export function stepEnemies(state: SimState): void {
       const inProximity = dist <= ENEMY_ALERT_PROXIMITY_RANGE;
       const spotted = !p.isInvisible && (inProximity || (dist <= losRange && hasLineOfSight(state.map, e.x, e.y, p.x, p.y)));
       if (spotted) {
+        const wakeStagger = computePocketWakeStagger(state.enemies, e);
+        const minWakeCooldown = 18 + wakeStagger;
         e.aiState = 'chase';
         e.recoveryTicks = 0;
         e.stateTimer = nextInt(state, 18, 40);
-        e.attackCooldown = Math.max(e.attackCooldown, 18);
+        e.attackCooldown =
+          e.attackCooldown < minWakeCooldown
+            ? minWakeCooldown
+            : e.attackCooldown + wakeStagger;
         e.aimAngle = angleToPlayer;
         e.facing = dx >= 0 ? 1 : -1;
       } else {

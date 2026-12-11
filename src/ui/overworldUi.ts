@@ -524,9 +524,18 @@ export class OverworldUi {
   private lastSig = '';
   private lastDeployable = false;
   private pendingFocusNodeId: string | null = null;
+  private pendingFocusActTab: OverworldMapAct | null = null;
+  private deployedNodeGuard: string | null = null;
   private lastState: SimState | null = null;
   private lastControllerStatus?: ControllerStatus;
   private lastPrompts?: GamepadGlyphSet;
+
+  private deployNodeOnce(nodeId: string): void {
+    if (!this.visible || this.deployedNodeGuard === nodeId) return;
+    this.deployedNodeGuard = nodeId;
+    this.playConfirm();
+    this.cb.onDeployNode(nodeId);
+  }
 
   private readonly handleKeyDown = (e: KeyboardEvent): void => {
     if (!this.visible) return;
@@ -536,19 +545,35 @@ export class OverworldUi {
       (target.tagName === 'INPUT' ||
         target.tagName === 'SELECT' ||
         target.tagName === 'TEXTAREA' ||
-        target.closest('[data-testid="playtest-drawer"]'))
+        target.isContentEditable ||
+        target.closest?.('[data-testid="playtest-drawer"]'))
     ) {
       return;
     }
-    const openBackdrop = document.querySelector<HTMLElement>('.kf-modal-backdrop');
-    if (openBackdrop && openBackdrop.style.display !== 'none') return;
+    const openBackdrop =
+      typeof document !== 'undefined'
+        ? Array.from(document.querySelectorAll<HTMLElement>('.kf-modal-backdrop')).find(
+            (el) => el.style.display !== 'none',
+          )
+        : null;
+    if (openBackdrop) return;
 
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' || e.key === ' ' || e.code === 'Space') {
       if (e.repeat || !this.lastDeployable) return;
-      if (target && target.tagName === 'BUTTON') return;
+      const isNonPinButton =
+        target &&
+        target.tagName === 'BUTTON' &&
+        !target.classList.contains('kf-ow-pin');
+      if (isNonPinButton) {
+        if (e.key === ' ' || e.code === 'Space') {
+          // InputManager prevents default Space scrolling, so explicitly trigger focused button
+          e.preventDefault();
+          target.click();
+        }
+        return;
+      }
       e.preventDefault();
-      this.playConfirm();
-      this.cb.onDeployNode(this.selectedNodeId);
+      this.deployNodeOnce(this.selectedNodeId);
       return;
     }
 
@@ -561,11 +586,32 @@ export class OverworldUi {
       return;
     }
 
-    if (e.key === '[' || e.key === ']') {
-      const delta = e.key === ']' ? 1 : -1;
+    if (
+      e.key === '[' ||
+      e.key === ']' ||
+      e.key === 'q' ||
+      e.key === 'Q' ||
+      e.key === 'e' ||
+      e.key === 'E'
+    ) {
+      const delta = e.key === ']' || e.key === 'e' || e.key === 'E' ? 1 : -1;
       const nextAct = Math.max(1, Math.min(3, this.activeMapAct + delta)) as OverworldMapAct;
       if (nextAct !== this.activeMapAct) {
         e.preventDefault();
+        this.switchMapAct(nextAct, delta > 0 ? 'entry' : 'exit');
+      }
+      return;
+    }
+
+    if (
+      target?.classList.contains('kf-ow-act-tab') &&
+      (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+    ) {
+      const delta = e.key === 'ArrowRight' ? 1 : -1;
+      const nextAct = Math.max(1, Math.min(3, this.activeMapAct + delta)) as OverworldMapAct;
+      if (nextAct !== this.activeMapAct) {
+        e.preventDefault();
+        this.pendingFocusActTab = nextAct;
         this.switchMapAct(nextAct, delta > 0 ? 'entry' : 'exit');
       }
       return;
@@ -649,9 +695,12 @@ export class OverworldUi {
   public setVisible(visible: boolean, state?: SimState): void {
     if (this.visible === visible) return;
     this.visible = visible;
+    this.deployedNodeGuard = null;
     this.root.style.display = visible ? 'block' : 'none';
     if (visible) {
-      window.addEventListener('keydown', this.handleKeyDown);
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('keydown', this.handleKeyDown);
+      }
       if (state) {
         this.lastState = state;
         const curNode = OVERWORLD_NODE_BY_ID.get(state.currentNodeId);
@@ -660,9 +709,10 @@ export class OverworldUi {
         this.lastCurrentNodeId = state.currentNodeId;
         this.selectedNodeId = pickPreferredNodeForAct(curMapAct, state, 'entry');
         this.pendingFocusNodeId = null;
+        this.pendingFocusActTab = null;
         this.lastSig = '';
       }
-    } else {
+    } else if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
       window.removeEventListener('keydown', this.handleKeyDown);
     }
   }
@@ -731,6 +781,14 @@ export class OverworldUi {
     stage.className = 'kf-ow-canvas';
     stage.dataset.testid = 'overworld-map-canvas';
     stage.dataset.mapAct = String(this.activeMapAct);
+    stage.addEventListener('dblclick', (ev) => {
+      const el = ev.target as Element | null;
+      const pin = el?.closest?.<HTMLButtonElement>('.kf-ow-pin');
+      const nodeId = pin?.dataset.nodeId;
+      if (pin && nodeId && pin.dataset.nodeState !== 'locked') {
+        this.deployNodeOnce(nodeId);
+      }
+    });
 
     const mapImg = document.createElement('img');
     mapImg.className = 'kf-ow-map-img kf-pixel-img';
@@ -786,6 +844,7 @@ export class OverworldUi {
       btn.style.left = `${(nx * 100).toFixed(3)}%`;
       btn.style.top = `${(ny * 100).toFixed(3)}%`;
       btn.dataset.testid = `map-node-${node.id}`;
+      btn.dataset.nodeId = node.id;
       btn.dataset.nodeState = visualState;
       btn.dataset.nodeAct = String(node.act);
       btn.setAttribute('aria-label', `${node.displayName} (${visualState})`);
@@ -810,8 +869,7 @@ export class OverworldUi {
 
       btn.addEventListener('click', () => {
         if (this.selectedNodeId === node.id && isDeployable) {
-          this.playConfirm();
-          this.cb.onDeployNode(node.id);
+          this.deployNodeOnce(node.id);
         } else {
           this.cb.onPlayUiClick();
           this.selectedNodeId = node.id;
@@ -830,10 +888,10 @@ export class OverworldUi {
         }
       });
 
-      btn.addEventListener('dblclick', () => {
+      btn.addEventListener('dblclick', (ev) => {
         if (isDeployable) {
-          this.playConfirm();
-          this.cb.onDeployNode(node.id);
+          ev.stopPropagation();
+          this.deployNodeOnce(node.id);
         }
       });
 
@@ -904,6 +962,13 @@ export class OverworldUi {
 
     const tabStrip = document.createElement('div');
     tabStrip.className = 'kf-ow-act-tabs';
+    if (activeDevice === 'keyboard') {
+      const qHint = document.createElement('span');
+      qHint.className = 'kf-kbd kf-ow-tab-hint';
+      qHint.textContent = 'Q';
+      qHint.setAttribute('aria-hidden', 'true');
+      tabStrip.appendChild(qHint);
+    }
     for (const tab of ACT_TABS) {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -919,6 +984,13 @@ export class OverworldUi {
         }
       });
       tabStrip.appendChild(btn);
+    }
+    if (activeDevice === 'keyboard') {
+      const eHint = document.createElement('span');
+      eHint.className = 'kf-kbd kf-ow-tab-hint';
+      eHint.textContent = 'E';
+      eHint.setAttribute('aria-hidden', 'true');
+      tabStrip.appendChild(eHint);
     }
     topLeft.appendChild(tabStrip);
 
@@ -1034,8 +1106,7 @@ export class OverworldUi {
       : 'SEALED';
     deployBtn.addEventListener('click', () => {
       if (!selUnlocked) return;
-      this.playConfirm();
-      this.cb.onDeployNode(selNode.id);
+      this.deployNodeOnce(selNode.id);
     });
 
     banner.insertAdjacentHTML('afterbegin', emblemHtml);
@@ -1043,7 +1114,13 @@ export class OverworldUi {
 
     this.root.append(mapWrap, topLeft, topRight, banner);
 
-    if (this.pendingFocusNodeId) {
+    if (this.pendingFocusActTab) {
+      const actBtn = tabStrip.querySelector<HTMLButtonElement>(
+        `[data-testid="overworld-act-${this.pendingFocusActTab}"]`,
+      );
+      this.pendingFocusActTab = null;
+      if (actBtn) actBtn.focus({ preventScroll: true });
+    } else if (this.pendingFocusNodeId) {
       const toFocus = stage.querySelector<HTMLButtonElement>(
         `[data-testid="map-node-${this.pendingFocusNodeId}"]`,
       );
@@ -1053,7 +1130,9 @@ export class OverworldUi {
   }
 
   public dispose(): void {
-    window.removeEventListener('keydown', this.handleKeyDown);
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('keydown', this.handleKeyDown);
+    }
     this.root.remove();
   }
 }

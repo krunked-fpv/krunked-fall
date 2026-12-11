@@ -51,6 +51,7 @@ export interface UiManagerCallbacks {
   onToggleWorkbench(): void;
   onCloseWorkbench(): void;
   onResumeGame(): void;
+  onResumeGameplayInput?(): void;
   onSwapWeapon(): void;
   onSelectOutcast(outcastId: OutcastId): void;
   onSelectSkin(skinId: SkinId): void;
@@ -140,7 +141,7 @@ export class UiManager {
       const target = e.target as Element | null;
       if (!target || typeof target.closest !== 'function') return;
       const interactive = target.closest(
-        '.kf-btn:not(:disabled), .kf-dock-btn, .kf-seg-btn:not(:disabled), .kf-toggle, .kf-outcast-card, .kf-skin-card, .kf-skill-node, .kf-map-node, .kf-title-continue-card, .kf-dex-card.clickable, .kf-kbd-lg, .kf-shop-item:not(:disabled)',
+        '.kf-btn:not(:disabled), .kf-dock-btn, .kf-hub-switch-btn, .kf-mod-socket-btn:not(:disabled), .kf-seg-btn:not(:disabled), .kf-toggle, .kf-outcast-card, .kf-skin-card, .kf-skill-node, .kf-map-node, .kf-title-continue-card, .kf-dex-card.clickable, .kf-kbd-lg, .kf-shop-item:not(:disabled)',
       );
       if (!interactive) {
         this.lastHoverEl = null;
@@ -367,19 +368,25 @@ export class UiManager {
   public handleEscapeKey(state: SimState): void {
     if (this.playtestDrawer.isOpen()) {
       this.playtestDrawer.setOpen(false);
+      this.cb.onResumeGameplayInput?.();
       return;
     }
     if (this.systemOverlay !== 'none') {
       this.cb.onCancelRebind();
       this.systemOverlay = 'none';
+      this.cb.onResumeGameplayInput?.();
       return;
     }
     if (state.screenMode === 'workbench') {
       this.cb.onCloseWorkbench();
       return;
     }
-    if (state.screenMode === 'shop') {
+    if (state.screenMode === 'shop' || state.screenMode === 'campfire') {
       this.cb.onLeaveToOverworld();
+      return;
+    }
+    if (state.screenMode === 'overworld') {
+      this.cb.onReturnToHub();
       return;
     }
     if (state.screenMode === 'hub' && state.hubPanel !== 'none') {
@@ -387,7 +394,11 @@ export class UiManager {
       return;
     }
     if (state.screenMode === 'combat' || state.screenMode === 'hub') {
-      state.paused = !state.paused;
+      if (state.paused) {
+        this.cb.onResumeGame();
+      } else {
+        state.paused = true;
+      }
     }
   }
 
@@ -395,6 +406,7 @@ export class UiManager {
     if (this.systemOverlay !== 'none') {
       this.cb.onCancelRebind();
       this.systemOverlay = 'none';
+      this.cb.onResumeGameplayInput?.();
       return;
     }
     if (state.screenMode === 'workbench') {
@@ -427,13 +439,14 @@ export class UiManager {
     if (this.systemOverlay !== 'none') {
       this.cb.onCancelRebind();
       this.systemOverlay = 'none';
+      this.cb.onResumeGameplayInput?.();
       return;
     }
     if (state.screenMode === 'workbench') {
       this.cb.onCloseWorkbench();
       return;
     }
-    if (state.screenMode === 'shop') {
+    if (state.screenMode === 'shop' || state.screenMode === 'campfire') {
       this.cb.onLeaveToOverworld();
       return;
     }

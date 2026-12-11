@@ -14,6 +14,37 @@ import { getBiomePalette } from '../data/index.js';
 
 export const DEFAULT_DESTRUCTIBLE_WALL_HP = 78;
 export const DEFAULT_COVER_CRATE_HP = 52;
+export const EXPLOSIVE_BARREL_RADIUS = 64;
+export const EXPLOSIVE_BARREL_DAMAGE = 58;
+export const EXPLOSIVE_BARREL_MAX_SELF_DAMAGE = 14;
+
+export type BarrelDetonationHandler = (state: SimState, worldX: number, worldY: number) => void;
+let barrelDetonationHandler: BarrelDetonationHandler | null = null;
+
+/**
+ * Registers the deterministic combat explosion callback invoked when an
+ * explosive red barrel cover tile is shattered (avoids circular ESM imports).
+ */
+export function setBarrelDetonationHandler(handler: BarrelDetonationHandler): void {
+  barrelDetonationHandler = handler;
+}
+
+/**
+ * Matches the deterministic tile hash used by the renderer so every red barrel
+ * prop tile outside the Hub functions as a real explosive combat barrel.
+ */
+export function isExplosiveBarrelCoord(tileX: number, tileY: number): boolean {
+  const tileHash = ((tileX * 73856093) ^ (tileY * 19349663)) >>> 0;
+  return tileHash % 5 === 0;
+}
+
+/**
+ * Returns true if `(tileX, tileY)` currently holds an armed explosive barrel tile.
+ */
+export function isExplosiveBarrelTile(map: TileMapState, tileX: number, tileY: number): boolean {
+  if (map.biomeId === 'hub' || isOuterPerimeter(map, tileX, tileY)) return false;
+  return getTileAt(map, tileX, tileY) === TileKind.CoverCrate && isExplosiveBarrelCoord(tileX, tileY);
+}
 
 export function createEmptyTileMap(
   width: number,
@@ -192,6 +223,12 @@ export function damageTile(
   const cx = tileToWorldCenter(tileX, map.tileSize);
   const cy = tileToWorldCenter(tileY, map.tileSize);
 
+  const isBarrel =
+    state.screenMode !== 'hub' &&
+    kind === TileKind.CoverCrate &&
+    map.biomeId !== 'hub' &&
+    isExplosiveBarrelCoord(tileX, tileY);
+
   if (nextHp <= 0) {
     map.tiles[idx] = TileKind.Rubble;
     map.tileHp[idx] = 0;
@@ -203,8 +240,11 @@ export function damageTile(
       tileY,
       x: cx,
       y: cy,
-      color: kind === TileKind.CoverCrate ? '#b07d4f' : palette.wallFaceColor,
+      color: isBarrel ? '#e04f3a' : kind === TileKind.CoverCrate ? '#b07d4f' : palette.wallFaceColor,
     });
+    if (isBarrel && barrelDetonationHandler) {
+      barrelDetonationHandler(state, cx, cy);
+    }
     return true;
   }
 
@@ -218,6 +258,19 @@ export function damageTile(
       y: cy,
       ratio: nextRatio,
     });
+    if (
+      isBarrel &&
+      Math.hypot(state.player.x - cx, state.player.y - cy) <= EXPLOSIVE_BARREL_RADIUS + 14
+    ) {
+      state.events.push({
+        type: 'floating_text',
+        x: cx,
+        y: cy - 12,
+        text: 'DANGER!',
+        color: '#ff9f1c',
+        scale: 0.9,
+      });
+    }
   }
 
   return false;

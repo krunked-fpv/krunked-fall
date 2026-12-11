@@ -8101,3 +8101,475 @@ input[type='range'].kf-gp-focus {
   opacity: 0;
 }
 
+/* ============================================================================
+ * WAVE 4C — MENU ERGONOMICS, 1-CLICK FLOWS & BOTTOM-LEFT HUD SAFE MARGIN
+ * ============================================================================ */
+
+/* Crisp unmistakable hover & keyboard focus rings across sharp Norse chrome */
+.kf-btn:focus-visible,
+.kf-dock-btn:focus-visible,
+.kf-hub-switch-btn:focus-visible,
+.kf-mod-socket-btn:focus-visible,
+.kf-seg-btn:focus-visible,
+.kf-toggle:focus-visible,
+.kf-kbd-lg:focus-visible,
+.kf-ow-act-tab:focus-visible,
+.kf-ow-pin:focus-visible,
+.kf-range:focus-visible {
+  outline: 2px solid #ffd257;
+  outline-offset: 1px;
+}
+
+/* Hub bottom quick-dock: strict sleek single row at 1280x720 with [1..7] & [TAB] cues */
+.kf-hub-dock {
+  bottom: 12px;
+  gap: 3px;
+  padding: 5px 6px;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  max-width: calc(100vw - 16px);
+}
+
+.kf-hub-dock .kf-dock-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  height: 29px;
+  padding: 0 7px;
+  gap: 4px;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  line-height: 1;
+}
+
+.kf-hub-dock .kf-dock-btn:hover:not(:disabled) {
+  background: linear-gradient(180deg, #383e50 0%, #242836 100%);
+  color: #ffffff;
+  box-shadow:
+    0 2px 0 #000000,
+    inset 0 0 0 1px #ffd257;
+}
+
+.kf-hub-dock .kf-dock-badge {
+  font-size: 10px;
+  height: 15px;
+  min-width: 15px;
+  padding: 0 4px;
+  line-height: 15px;
+}
+
+.kf-dock-kbd {
+  height: 15px;
+  min-width: 14px;
+  padding: 0 3px;
+  font-size: 9px;
+  line-height: 13px;
+  opacity: 0.82;
+}
+
+.kf-hub-dock .kf-dock-sep {
+  height: 18px;
+  margin: 0 1px;
+}
+
+/* Hub modal 1-click top station switcher bar */
+.kf-hub-switcher {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 4px;
+  padding: 7px 14px;
+  background: #101218;
+  border-bottom: 2px solid #000000;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.kf-hub-switcher::-webkit-scrollbar {
+  display: none;
+}
+
+.kf-hub-switch-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 0px;
+  border: 2px solid #000000;
+  border-bottom: 2px solid #2b3040;
+  background: linear-gradient(180deg, #232734 0%, #171a23 100%);
+  color: #d4dce8;
+  font-family: var(--kf-font-display);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transition: background 70ms linear, color 70ms linear, transform 60ms steps(2, end);
+}
+
+.kf-hub-switch-btn:hover {
+  background: linear-gradient(180deg, #32384a 0%, #222633 100%);
+  color: #ffffff;
+  border-bottom-color: var(--switch-accent, #ffd257);
+  transform: translateY(-1px);
+}
+
+.kf-hub-switch-btn.active {
+  background: linear-gradient(180deg, #353b4e 0%, #232836 100%);
+  color: #ffffff;
+  border-bottom-color: var(--switch-accent, #ffd257);
+  box-shadow:
+    inset 0 0 0 1px var(--switch-accent, #ffd257),
+    0 2px 0 #000000;
+}
+
+.kf-hub-switch-btn.bench {
+  margin-left: auto;
+  border-left: 2px solid #44e0ff;
+}
+
+.kf-hub-switch-btn .kf-dock-badge {
+  font-size: 10px;
+  height: 15px;
+  min-width: 15px;
+  padding: 0 4px;
+  line-height: 15px;
+}
+
+.kf-switch-kbd {
+  height: 15px;
+  min-width: 15px;
+  padding: 0 3px;
+  font-size: 9px;
+  line-height: 13px;
+  opacity: 0.76;
+}
+
+/* Weapon Workbench 1-click attach / detach sockets & crisp telemetry table */
+[data-testid="workbench-modal"] {
+  max-height: calc(100vh - 24px);
+}
+
+[data-testid="workbench-modal"] .kf-modal-header {
+  padding: 9px 16px;
+}
+
+[data-testid="workbench-modal"] .kf-modal-body {
+  padding: 10px 14px;
+}
+
+[data-testid="workbench-modal"] .kf-wb-showcase {
+  padding: 7px 10px;
+}
+
+[data-testid="workbench-modal"] .kf-card {
+  padding: 8px 10px;
+  gap: 5px;
+}
+
+.kf-wb-tabs-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.kf-wb-tabs-row .kf-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.kf-mod-socket-btn {
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  padding: 7px 9px;
+  gap: 8px;
+  background: linear-gradient(180deg, #1b1e28 0%, #12141c 100%);
+  border: 2px solid #000000;
+  box-shadow:
+    0 2px 0 #000000,
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transition: background 65ms linear, box-shadow 65ms linear, transform 55ms steps(2, end);
+}
+
+.kf-mod-socket-btn:hover:not(:disabled),
+.kf-mod-socket-btn:focus-visible:not(:disabled),
+.kf-mod-socket-btn.previewing:not(:disabled) {
+  background: linear-gradient(180deg, #2a2f3e 0%, #1d212d 100%);
+  box-shadow:
+    0 3px 0 #000000,
+    inset 0 0 0 1px var(--mod-accent, #44e0ff);
+  transform: translateY(-1px);
+}
+
+.kf-mod-socket-btn.attached:hover:not(:disabled),
+.kf-mod-socket-btn.attached:focus-visible:not(:disabled),
+.kf-mod-socket-btn.attached.previewing:not(:disabled) {
+  background: linear-gradient(180deg, #35212a 0%, #23151b 100%);
+  box-shadow:
+    0 3px 0 #000000,
+    inset 0 0 0 1px #ff5d7a;
+}
+
+.kf-mod-socket-btn:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 #000000;
+}
+
+.kf-mod-socket-btn:disabled,
+.kf-mod-socket-btn.full {
+  opacity: 0.56;
+  cursor: not-allowed;
+}
+
+.kf-mod-action-tag {
+  flex: 0 0 auto;
+  font-family: var(--kf-font-display);
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  padding: 3px 7px;
+  border: 1px solid #000000;
+  white-space: nowrap;
+}
+
+.kf-mod-action-tag.attach {
+  background: rgba(20, 66, 46, 0.92);
+  color: #6bffb8;
+  border-color: #3df299;
+}
+
+.kf-mod-socket-btn.backpack:hover:not(:disabled) .kf-mod-action-tag.attach,
+.kf-mod-socket-btn.backpack:focus-visible:not(:disabled) .kf-mod-action-tag.attach {
+  background: #24b870;
+  color: #06130c;
+}
+
+.kf-mod-action-tag.detach {
+  background: rgba(74, 22, 34, 0.88);
+  color: #ff99ab;
+  border-color: rgba(255, 93, 122, 0.72);
+}
+
+.kf-mod-socket-btn.attached:hover .kf-mod-action-tag.detach,
+.kf-mod-socket-btn.attached:focus-visible .kf-mod-action-tag.detach {
+  background: #e03a58;
+  color: #ffffff;
+}
+
+.kf-mod-action-tag.full {
+  background: #1a1d26;
+  color: #9ba6b8;
+  border-color: #3b4254;
+}
+
+.kf-mod-socket-btn.attached {
+  padding: 5px 7px;
+  gap: 6px;
+}
+
+.kf-mod-socket-btn.attached div > div {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 10.5px !important;
+  line-height: 1.2 !important;
+}
+
+.kf-wb-telemetry-head {
+  display: block;
+  font-family: var(--kf-font-display);
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  margin-bottom: 2px;
+}
+
+.kf-wb-telemetry-card .kf-stat-table td {
+  font-size: 11.5px;
+  padding: 2.5px 6px;
+  line-height: 1.25;
+}
+
+.kf-wb-backpack-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.kf-wb-backpack-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 368px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+/* Midgard Bazaar crisp 1-click purchase stamps & tactile buy flash */
+.kf-shop-item {
+  position: relative;
+}
+
+.kf-shop-item.affordable:hover:not(:disabled) .kf-shop-price {
+  color: #fff6c2;
+  text-shadow: 0 0 8px rgba(255, 210, 87, 0.8);
+}
+
+.kf-shop-owned-dot {
+  font-family: var(--kf-font-display);
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #66f2ff;
+}
+
+.kf-shop-price.equipped {
+  color: #5cf7ad;
+}
+
+.kf-shop-price.owned {
+  color: #66f2ff;
+}
+
+.kf-shop-stamp {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) rotate(-7deg);
+  padding: 2px 9px;
+  border: 2px solid #000000;
+  font-family: var(--kf-font-display);
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  pointer-events: none;
+  box-shadow: 0 2px 0 #000000;
+  z-index: 3;
+}
+
+.kf-shop-stamp.equipped {
+  background: rgba(9, 44, 30, 0.96);
+  color: #6bffb8;
+  outline: 1px solid #3df299;
+}
+
+.kf-shop-stamp.owned {
+  background: rgba(10, 38, 52, 0.96);
+  color: #70f3ff;
+  outline: 1px solid #44e0ff;
+}
+
+.kf-shop-stamp.sold {
+  background: rgba(24, 27, 36, 0.96);
+  color: #c2ccd9;
+  outline: 1px solid #6b768b;
+}
+
+@keyframes kfShopBuyPulse {
+  0% {
+    box-shadow: inset 0 0 0 2px #fff2a6, 0 0 18px rgba(92, 247, 173, 0.9);
+  }
+  100% {
+    box-shadow: 0 2px 0 #000000, inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+}
+
+.kf-shop-item.just-bought {
+  animation: kfShopBuyPulse 380ms ease-out;
+}
+
+/* Overworld Q/E Act tab hints */
+.kf-ow-tab-hint {
+  height: 18px;
+  min-width: 18px;
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 16px;
+  align-self: center;
+  opacity: 0.88;
+}
+
+/* Options & Keybinds clean fit with zero overflow / cramped scrollbars at 1280x720 */
+.kf-modal-options,
+.kf-modal-keybinds {
+  max-height: calc(100vh - 24px);
+}
+
+.kf-modal-options .kf-modal-header,
+.kf-modal-keybinds .kf-modal-header {
+  padding: 10px 16px;
+}
+
+.kf-options-body {
+  padding: 12px 16px !important;
+}
+
+.kf-options-cols {
+  gap: 12px;
+  align-items: start;
+}
+
+.kf-options-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kf-modal-options .kf-card {
+  padding: 10px 12px;
+  gap: 6px !important;
+}
+
+.kf-modal-options .kf-option-row {
+  padding: 6px 10px !important;
+  gap: 10px;
+  min-height: 36px;
+  transition: background 70ms linear, border-color 70ms linear;
+}
+
+.kf-modal-options .kf-option-row:hover {
+  background: #202430;
+}
+
+.kf-modal-options .kf-option-title {
+  font-size: 12px !important;
+  line-height: 1.2;
+}
+
+.kf-modal-options .kf-option-desc {
+  font-size: 10.5px !important;
+  line-height: 1.25;
+}
+
+.kf-modal-keybinds .kf-keybind-grid {
+  gap: 6px 10px;
+}
+
+.kf-modal-keybinds .kf-keybind-row {
+  padding: 5px 10px;
+}
+
+.kf-modal-keybinds .kf-keybind-row:hover {
+  background: #202430;
+}
+
+/* Track 3: Bottom-Left Combat HUD balanced 14px safe viewport margin (accounts for skew) */
+.kf-combat-hud .kf-hud-bl {
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  left: calc(14px + env(safe-area-inset-left, 0px));
+  padding: 2px 4px 2px 5px;
+  gap: 6px;
+}
+
+

@@ -44,9 +44,13 @@ import {
 } from './modGraph.js';
 import { chance, nextInt, nextRange, pick } from './rng.js';
 import {
+  EXPLOSIVE_BARREL_DAMAGE,
+  EXPLOSIVE_BARREL_MAX_SELF_DAMAGE,
+  EXPLOSIVE_BARREL_RADIUS,
   damageTile,
   damageTilesInRadius,
   findNearestWalkablePos,
+  setBarrelDetonationHandler,
 } from './tilemap.js';
 import { onBossDefeated, transitionBossToPhase2 } from './bosses.js';
 
@@ -433,7 +437,10 @@ export function applyDamageToEnemy(
   enemy.hitFlashTicks = 4;
 
   // Wake idle targets (including mimics) immediately when damaged, plus very close squadmates
+  // with deterministic 0..18 tick stagger offsets so alerted pockets weave readable volleys.
   if (enemy.aiState === 'idle') {
+    const chainStaggerSlots = [6, 12, 18, 3, 9, 15];
+    let wokeCount = 0;
     enemy.aiState = 'chase';
     enemy.recoveryTicks = 0;
     for (let i = 0; i < state.enemies.length; i++) {
@@ -441,9 +448,12 @@ export function applyDamageToEnemy(
       if (ally.id === enemy.id || ally.hp <= 0 || ally.aiState !== 'idle') continue;
       if (getEnemyDef(ally.defId).archetype === 'mimic') continue;
       if (Math.hypot(ally.x - enemy.x, ally.y - enemy.y) <= CHAIN_AGGRO_RANGE) {
+        const stagger = chainStaggerSlots[wokeCount % chainStaggerSlots.length];
+        wokeCount += 1;
         ally.aiState = 'chase';
         ally.recoveryTicks = 0;
-        ally.attackCooldown = Math.max(ally.attackCooldown, 24);
+        const minCd = 24 + stagger;
+        ally.attackCooldown = ally.attackCooldown < minCd ? minCd : ally.attackCooldown + stagger;
       }
     }
   }
@@ -739,11 +749,17 @@ function handleEnemyDeath(
     }
   }
 
-  // Drops: XP, Gold, Ammo, HP, Weapons, Mods
-  const goldMult = getSkillEffectValue(state.skillRanks, 'gold_gain_mult', 1) * (goldDropBonus ? 1.85 : 1);
+  // Drops: XP, Gold, Ammo, HP, Weapons, Mods (paced so 2-3 Act 1 rooms fund Bazaar weapon + boon/mod & Level 2-3)
+  const actGoldMult = state.act <= 1 ? 1.28 : state.act === 2 ? 1.15 : 1.0;
+  const actXpMult = state.act <= 1 ? 1.12 : state.act === 2 ? 1.05 : 1.0;
+  const goldMult =
+    getSkillEffectValue(state.skillRanks, 'gold_gain_mult', 1) *
+    actGoldMult *
+    (goldDropBonus ? 1.85 : 1);
   const goldAmount = Math.max(1, Math.round(def.goldValue * goldMult));
+  const xpAmount = Math.max(1, Math.round(def.xpValue * actXpMult));
   spawnPickup(state, 'gold', enemy.x, enemy.y, { value: goldAmount });
-  spawnPickup(state, 'xp', enemy.x, enemy.y, { value: def.xpValue });
+  spawnPickup(state, 'xp', enemy.x, enemy.y, { value: xpAmount });
 
   const secondaryWeapon = p.weapons[p.activeSlot === 0 ? 1 : 0];
   const secondaryDef = secondaryWeapon ? getWeaponDef(secondaryWeapon.uniqueId) : null;
@@ -944,8 +960,10 @@ export function triggerExplosion(
   element: ElementType,
   owner: 'player' | 'enemy',
   selfDamageImmune = false,
+  opts: { knockbackMult?: number; maxSelfDamage?: number } = {},
 ): void {
   const intensity = Math.max(0.35, Math.min(1.4, radius / 64));
+  const kbScale = opts.knockbackMult ?? 1;
   state.events.push({
     type: 'explosion',
     x,
@@ -974,7 +992,7 @@ export function triggerExplosion(
           element: element === 'none' ? 'explosive' : element,
           dirX: dx / len,
           dirY: dy / len,
-          knockback: 3.2 * falloff,
+          knockback: 3.6 * kbScale * falloff,
           burnTier: element === 'burn' ? 2 : 0,
           lightningTier: element === 'lightning' ? 2 : 0,
           acidTier: element === 'acid' ? 2 : 0,
@@ -995,7 +1013,8 @@ export function triggerExplosion(
       const selfResist = getSkillEffectValue(state.skillRanks, 'self_damage_resist', 0);
       if (selfResist < 1) {
         const rawSelfDmg = damage * 0.3 * (1 - selfResist);
-        const selfDmg = Math.min(22, Math.floor(p.maxHp * 0.25), Math.round(rawSelfDmg));
+        const cap = opts.maxSelfDamage ?? 22;
+        const selfDmg = Math.min(cap, Math.floor(p.maxHp * 0.25), Math.round(rawSelfDmg));
         if (selfDmg >= 1) {
           applyDamageToPlayer(state, selfDmg, x, y, 'explosive');
         }
@@ -1003,6 +1022,28 @@ export function triggerExplosion(
     }
   }
 }
+
+setBarrelDetonationHandler((state, x, y) => {
+  state.events.push({
+    type: 'floating_text',
+    x,
+    y: y - 14,
+    text: 'BOOM!',
+    color: '#ff6d00',
+    scale: 1.2,
+  });
+  triggerExplosion(
+    state,
+    x,
+    y,
+    EXPLOSIVE_BARREL_RADIUS,
+    EXPLOSIVE_BARREL_DAMAGE,
+    'explosive',
+    'player',
+    false,
+    { knockbackMult: 1.45, maxSelfDamage: EXPLOSIVE_BARREL_MAX_SELF_DAMAGE },
+  );
+});
 
 function normalizeAngleDiff(a: number, b: number): number {
   let diff = a - b;

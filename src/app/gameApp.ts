@@ -57,6 +57,7 @@ export function grantValidatedMod(
   return true;
 }
 import {
+  BASE_MAX_AMMO,
   allocateSkillNode,
   attachModToWeapon,
   buyShopOffer,
@@ -130,6 +131,7 @@ export class GameApp {
   private prevGamepadToastLabel = '';
   private cheatInfiniteAmmo = false;
   private cheatZeroCooldowns = false;
+  private wasBlockingGameplay = true;
 
   constructor(
     appRoot: HTMLElement,
@@ -188,6 +190,9 @@ export class GameApp {
       onContinue: () => this.continueSavedRun(),
       onOpenHubPanel: (panel) => {
         this.state.hubPanel = panel;
+        if (panel === 'none') {
+          this.flushInputOnGameplayResume();
+        }
       },
       onLaunchOverworld: () => {
         enterOverworld(this.state);
@@ -206,7 +211,9 @@ export class GameApp {
       onCloseWorkbench: () => this.closeWorkbench(),
       onResumeGame: () => {
         this.state.paused = false;
+        this.flushInputOnGameplayResume();
       },
+      onResumeGameplayInput: () => this.flushInputOnGameplayResume(),
       onSwapWeapon: () => {
         const p = this.state.player;
         if (p.weapons[1] !== null) {
@@ -403,6 +410,10 @@ export class GameApp {
     // Fixed 60 Hz deterministic simulation accumulator (cleanly frozen while UI/F9 drawer blocks gameplay)
     const prevScreenMode = this.state.screenMode;
     const blockingGameplay = this.ui.isBlockingGameplay(this.state);
+    if (this.wasBlockingGameplay && !blockingGameplay) {
+      this.input.resetForGameplayResume(false);
+    }
+    this.wasBlockingGameplay = blockingGameplay;
     if (blockingGameplay) {
       this.accumulatorSec = 0;
       this.input.clearLatches();
@@ -749,12 +760,9 @@ export class GameApp {
     this.state.player.hp = this.state.player.maxHp;
 
     const ammoMult = getSkillEffectValue(this.state.skillRanks, 'max_ammo_mult', 1);
-    const baseMax: readonly [number, number, number, number, number, number] = [
-      0, 240, 72, 96, 180, 36,
-    ];
     for (let a = 1; a <= 5; a++) {
       const idx = a as AmmoType;
-      const cap = Math.round(baseMax[idx] * ammoMult);
+      const cap = Math.round(BASE_MAX_AMMO[idx] * ammoMult);
       this.state.player.maxAmmo[idx] = cap;
       this.state.player.ammo[idx] = cap;
     }
@@ -839,6 +847,7 @@ export class GameApp {
   private returnToHubInternal(): void {
     this.ui.openSystemOverlay('none');
     enterHub(this.state);
+    this.flushInputOnGameplayResume();
     this.renderer.clearRoomDecals();
     this.flushSimEvents();
   }
@@ -854,6 +863,9 @@ export class GameApp {
   private warpToNodeInternal(nodeId: string): void {
     this.ui.openSystemOverlay('none');
     enterNode(this.state, nodeId);
+    if (this.state.screenMode === 'combat' || this.state.screenMode === 'hub') {
+      this.flushInputOnGameplayResume();
+    }
     this.renderer.clearRoomDecals();
     if (this.state.screenMode === 'combat') {
       this.ui.triggerLetterboxWipe();
@@ -878,6 +890,15 @@ export class GameApp {
   private closeWorkbench(): void {
     if (this.state.screenMode === 'workbench') {
       this.state.screenMode = this.workbenchReturnMode;
+      this.flushInputOnGameplayResume();
+    }
+  }
+
+  private flushInputOnGameplayResume(): void {
+    const stillBlocking = this.ui.isBlockingGameplay(this.state);
+    this.input.setUiBlockingGameplay(stillBlocking);
+    if (!stillBlocking) {
+      this.input.resetForGameplayResume(false);
     }
   }
 
