@@ -1179,7 +1179,7 @@ export interface DebugBridge {
   setOutcast(outcastId: OutcastId): void;
   setSkin(skinId: SkinId): void;
   grantWeapon(uniqueId: number, slot?: 0 | 1): void;
-  grantMod(modId: string, attachToActive?: boolean): void;
+  grantMod(modId: string, attachToActive?: boolean): boolean;
   grantResources(opts: { gold?: number; skillPoints?: number; ammo?: number; hp?: number }): void;
   triggerFreezeStorm(intensity?: number): void;
   setGodMode(enabled: boolean): void;

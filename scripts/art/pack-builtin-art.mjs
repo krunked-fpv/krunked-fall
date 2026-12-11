@@ -11,6 +11,9 @@
 // transparent padding, and outputs:
 //   - public/art/builtin-raster-0.png
 //   - public/art/builtin-raster-vista.png
+//   - public/art/builtin-overworld-act1.png
+//   - public/art/builtin-overworld-act2.png
+//   - public/art/builtin-overworld-act3.png
 //   - public/art/builtin-raster-manifest.json
 //
 // Zero npm dependencies: pure Node.js PNG decode/encode using `node:zlib`.
@@ -889,16 +892,16 @@ function resolveVistaPath(inputDir) {
   throw new Error(`Missing kf1x-title-vista.{png,jpeg,jpg} in ${inputDir}`);
 }
 
-function resolveOverworldMapPath(inputDir) {
+function resolveOverworldActPath(inputDir, actNum) {
   for (const candidate of [
-    'kf1x-overworld-map.png',
-    'kf1x-overworld-map.jpeg',
-    'kf1x-overworld-map.jpg',
+    `kf1x-overworld-act${actNum}.png`,
+    `kf1x-overworld-act${actNum}.jpeg`,
+    `kf1x-overworld-act${actNum}.jpg`,
   ]) {
     const full = path.join(inputDir, candidate);
     if (fs.existsSync(full)) return full;
   }
-  throw new Error(`Missing kf1x-overworld-map.{png,jpeg,jpg} in ${inputDir}`);
+  throw new Error(`Missing kf1x-overworld-act${actNum}.{png,jpeg,jpg} in ${inputDir}`);
 }
 
 function loadLogicalGrid(inputDir, fileName, gridW, gridH) {
@@ -923,14 +926,21 @@ function main() {
   const vista640 = scaleInteger(vista320, 2);
   console.log(`  vista: ${vistaRaw.width}x${vistaRaw.height} -> 320x180 snapped -> ${vista640.width}x${vista640.height}`);
 
-  // 1b. Overworld Map: snap exact 180x320 logical 9:16 pixel grid (eliminates JPEG ringing),
-  //     upscale exact 3x nearest-neighbor -> 540x960 standalone pixel-art map
-  const overworldRaw = decodeImageAuto(resolveOverworldMapPath(inputDir));
-  const overworld180 = snapToLogicalGrid(overworldRaw, 180, 320, true);
-  const overworld540 = scaleInteger(overworld180, 3);
-  console.log(
-    `  overworld: ${overworldRaw.width}x${overworldRaw.height} -> 180x320 snapped -> ${overworld540.width}x${overworld540.height}`,
-  );
+  // 1b. Overworld Act Maps (Acts I-III): snap exact 320x180 logical 16:9 pixel grid
+  //     (eliminates JPEG ringing with zero blur), upscale exact 2x nearest-neighbor -> 640x360
+  const overworldActMaps = [1, 2, 3].map((actNum) => {
+    const raw = decodeImageAuto(resolveOverworldActPath(inputDir, actNum));
+    const snapped320 = snapToLogicalGrid(raw, 320, 180, true);
+    const upscaled640 = scaleInteger(snapped320, 2);
+    console.log(
+      `  overworld act${actNum}: ${raw.width}x${raw.height} -> 320x180 snapped -> ${upscaled640.width}x${upscaled640.height}`,
+    );
+    return {
+      actNum,
+      file: `builtin-overworld-act${actNum}.png`,
+      surface: upscaled640,
+    };
+  });
 
   // 2. Outcasts (128x72 logical grid, 4x2)
   const outcastsGrid = segmentGridByGutters(
@@ -1509,7 +1519,7 @@ function buildPixelWarhammerSurface() {
 
   const atlasFile = 'builtin-raster-0.png';
   const vistaFile = 'builtin-raster-vista.png';
-  const overworldMapFile = 'builtin-overworld-map.png';
+  const legacyOverworldMapFile = 'builtin-overworld-map.png';
   const manifestFile = 'builtin-raster-manifest.json';
 
   const sprites = {};
@@ -1618,16 +1628,26 @@ function buildPixelWarhammerSurface() {
 
   const atlasPng = encodePng(atlas);
   const vistaPng = encodePng(vista640);
-  const overworldMapPng = encodePng(overworld540);
   fs.writeFileSync(path.join(outDir, atlasFile), atlasPng);
   fs.writeFileSync(path.join(outDir, vistaFile), vistaPng);
-  fs.writeFileSync(path.join(outDir, overworldMapFile), overworldMapPng);
+  const overworldLogs = [];
+  for (const entry of overworldActMaps) {
+    const png = encodePng(entry.surface);
+    fs.writeFileSync(path.join(outDir, entry.file), png);
+    overworldLogs.push(
+      `${entry.file} (${entry.surface.width}x${entry.surface.height}, ${(png.length / 1024).toFixed(1)} KB)`,
+    );
+  }
+  const legacyOverworldPath = path.join(outDir, legacyOverworldMapFile);
+  if (fs.existsSync(legacyOverworldPath)) {
+    fs.unlinkSync(legacyOverworldPath);
+  }
   fs.writeFileSync(path.join(outDir, manifestFile), manifestJson, 'utf8');
 
   console.log(
     `[pack-builtin-art] Wrote ${atlasFile} (${atlas.width}x${atlas.height}, ${(atlasPng.length / 1024).toFixed(1)} KB), ` +
       `${vistaFile} (${vista640.width}x${vista640.height}, ${(vistaPng.length / 1024).toFixed(1)} KB), ` +
-      `${overworldMapFile} (${overworld540.width}x${overworld540.height}, ${(overworldMapPng.length / 1024).toFixed(1)} KB), ` +
+      `${overworldLogs.join(', ')}, ` +
       `${manifestFile} (${Object.keys(sprites).length} sprites, ${frameEntries.length + 1} packed frames, ${PAD_PX}px pad)`,
   );
 }

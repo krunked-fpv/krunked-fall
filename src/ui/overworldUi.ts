@@ -1,16 +1,20 @@
 // ============================================================================
-// KRUNKEDFALL — Full-Bleed Pixel-Art Overworld Map (Act 0 -> Act 3)
+// KRUNKEDFALL — 3-Act Panoramic 16:9 Pixel-Art Overworld Map
 // ============================================================================
-// Renders the packed nearest-neighbor pixel-art continent (`builtin-overworld-map.png`,
-// 540x960 exact 3x integer snap of the native 180x320 map) full-bleed across the
-// scrollable stage with zero hand-coded SVG terrain clipart:
-//   - Stepped grid-snapped pixel stepping-stone dot trails (cleared/open/locked)
-//   - Compact Super Mario World-style pixel node medallions with hard #000 borders
+// Renders three zero-scroll full-bleed 640x360 nearest-neighbor Act islands
+// (exact 2x integer snap of native 320x180 pixel art, matching the combat FBO):
+//   - Act I  (`builtin-overworld-act1.png`): Outpost Hub (Act 0) + Land of the Wolf
+//   - Act II (`builtin-overworld-act2.png`): Coils of the Serpent (Toxic Marsh)
+//   - Act III (`builtin-overworld-act3.png`): Shadow of Krunked (Obsidian Plains)
+// Features:
+//   - 100% edge-to-edge 16:9 letterbox-safe stage over #121b2b pixel ocean
+//   - Thin 3px single-file pixel-stepped dashed trails with crisp 1px #000 outline
+//   - Circular Super Mario World-style flat ground pads with hard 2px #000 borders
 //   - Strict pulse hierarchy (ONLY the currently selected reachable node pulses)
-//   - Selective pixel name tags (selected, hovered, bosses, hub, open frontier)
-//   - Active Outcast 1x sprite standing directly on the current node with shadow
-//   - Minimal floating Norse-iron chrome: top-left tag + HUB/I/II/III tabs,
-//     top-right [TAB] BENCH & [ESC] HUB buttons, bottom-center compact banner.
+//   - Edge-docked cross-Act sea-route directional pills + automatic Act switching
+//   - Active Outcast sprite standing cleanly atop the player's current node
+//   - Minimal floating charcoal-iron chrome: top-left status + I/II/III tabs,
+//     top-right [TAB] BENCH & [ESC] HUB, bottom-center single-line banner.
 
 import type {
   ActId,
@@ -34,9 +38,43 @@ import {
   getSpritePreviewVersion,
 } from './spritePreview.js';
 
-export const OVERWORLD_MAP_SRC = './art/builtin-overworld-map.png';
-const MAP_GRID_W = 540;
-const MAP_GRID_H = 960;
+export type OverworldMapAct = 1 | 2 | 3;
+
+export const OVERWORLD_MAP_WIDTH = 640;
+export const OVERWORLD_MAP_HEIGHT = 360;
+
+// Route overlay SVG runs at 1280x720 so 3px dashed paths + 1px dark drop outlines
+// align cleanly 1:1 with circular ground pads at native 720p viewport framing.
+const ROUTE_VIEW_W = 1280;
+const ROUTE_VIEW_H = 720;
+
+export const OVERWORLD_ACT_MAP_SRCS: Readonly<Record<OverworldMapAct, string>> = {
+  1: './art/builtin-overworld-act1.png',
+  2: './art/builtin-overworld-act2.png',
+  3: './art/builtin-overworld-act3.png',
+};
+
+const ACT_MAP_ALT: Readonly<Record<OverworldMapAct, string>> = {
+  1: 'Act I Overworld — Outpost Hub and Land of the Wolf',
+  2: 'Act II Overworld — Coils of the Serpent Toxic Marsh',
+  3: 'Act III Overworld — Shadow of Krunked Obsidian Plains',
+};
+
+const ACT_DEFAULT_ENTRY_NODE: Readonly<Record<OverworldMapAct, string>> = {
+  1: 'act1_canyon',
+  2: 'act2_forest',
+  3: 'act3_ashwastes',
+};
+
+const ACT_DEFAULT_EXIT_NODE: Readonly<Record<OverworldMapAct, string>> = {
+  1: 'act1_darkcity',
+  2: 'act2_helheim',
+  3: 'act3_shrine',
+};
+
+export function getOverworldMapAct(act: ActId): OverworldMapAct {
+  return act === 0 || act === 1 ? 1 : act;
+}
 
 export interface OverworldUiCallbacks {
   onDeployNode(nodeId: string): void;
@@ -100,8 +138,8 @@ export function getOverworldEdgeStyle(state: OverworldEdgeVisualState): Overworl
       return {
         state,
         stroke: '#3df299',
-        innerStroke: '#f0ad2e',
-        width: 4,
+        innerStroke: '#9affca',
+        width: 3,
         dashArray: null,
         opacity: 0.96,
         visible: true,
@@ -109,21 +147,21 @@ export function getOverworldEdgeStyle(state: OverworldEdgeVisualState): Overworl
     case 'unlocked':
       return {
         state,
-        stroke: '#f4efe6',
-        innerStroke: '#f0ad2e',
-        width: 4,
-        dashArray: '4 6',
-        opacity: 0.98,
+        stroke: '#f6b83b',
+        innerStroke: '#fff4d2',
+        width: 3,
+        dashArray: '7 7',
+        opacity: 0.96,
         visible: true,
       };
     case 'locked':
       return {
         state,
-        stroke: '#8a94a6',
+        stroke: '#94a3bc',
         innerStroke: null,
         width: 3,
-        dashArray: '3 8',
-        opacity: 0.72,
+        dashArray: '4 8',
+        opacity: 0.78,
         visible: true,
       };
   }
@@ -142,75 +180,77 @@ export function shouldPulseOverworldNode(
 }
 
 /**
- * Calibrated normalized (0..1) node anchors aligned directly to the four
- * pixel-art terrain bands & major landmarks inside `builtin-overworld-map.png`:
- *   - Act 0 (0.77..0.90): Snowy Plateau & stone Outpost fortress
- *   - Act I (0.54..0.74): Ochre Canyon, broken overpass, NW snow peaks (Skadi), NE bunker (Fenrir)
- *   - Act II (0.34..0.50): Toxic Marshland, acid river, shipwreck, eastern ruins (Loki's Body)
- *   - Act III (0.14..0.32): Obsidian lava peaks, NW volcanoes (Surtur), NE horned Citadel (Krunked)
+ * Normalized (0..1, 0..1) West -> East node anchors calibrated to each Act's
+ * panoramic 16:9 pixel-art island (640x360), keeping every node strictly inside
+ * safe UI-clear vertical bounds (y in [0.188, 0.772]) with >= 8.9% pairwise
+ * Euclidean separation on every Act map:
+ *   - Act I  (20 nodes): Act 0 snowy fort courtyard -> ochre plains & bridges -> Skadi ridge & Fenrir's bunker
+ *   - Act II (13 nodes): West mossy coast -> SW shipwreck & south tunnel -> acid river bridges -> Lost Temple & Helheim
+ *   - Act III (12 nodes): West basalt coast -> Muspelheim volcano & lava bridges -> golden arch -> Krunked's citadel
  */
 export const OVERWORLD_MAP_ANCHORS: Readonly<Record<string, readonly [number, number]>> = {
-  // Act 0 — Snowy Outpost Plateau (5 nodes)
-  act0_hub: [0.32, 0.875],
-  act0_weaponshop: [0.53, 0.892],
-  act0_easytraining: [0.41, 0.812],
-  act0_mediumtraining: [0.66, 0.838],
-  act0_hardtraining: [0.62, 0.784],
+  // Act I Map — Outpost Hub (Act 0, 5 nodes) + Land of the Wolf (Act 1, 15 nodes)
+  act0_hub: [0.217, 0.304], // West snowy Bifrost courtyard ring
+  act0_weaponshop: [0.184, 0.450], // SW snowy fort yard
+  act0_easytraining: [0.285, 0.438], // Just outside the snowy fort stairs
+  act0_mediumtraining: [0.256, 0.562], // Upper ochre slope east of the west mesa
+  act0_hardtraining: [0.342, 0.625], // Open SW ochre canyon flat
+  act1_canyon: [0.386, 0.474], // North wooden canyon bridge
+  act1_campfire: [0.342, 0.342], // Snow-pine trailhead campfire ledge
+  act1_supplystash: [0.436, 0.386], // North-central ochre supply clearing
+  act1_sandcave: [0.392, 0.252], // Western snowy pine ridge cave
+  act1_desert: [0.492, 0.304], // Sunlit dune foothill south of peaks
+  act1_jotunheim: [0.468, 0.190], // North snowy mountain ridge (Skadi)
+  act1_battlefield: [0.578, 0.278], // Eastern snowy pine pass
+  act1_sewer: [0.438, 0.662], // South-central open ochre plain
+  act1_subway: [0.578, 0.772], // South broken concrete highway overpass
+  act1_sandcity: [0.525, 0.502], // Central ochre canyon plateau
+  act1_saltpan: [0.628, 0.668], // South wooden canyon bridge
+  act1_keep: [0.652, 0.448], // East mesa terrace approach
+  act1_arena: [0.736, 0.734], // SE broken overpass clearing
+  act1_infinite: [0.842, 0.648], // Far east desert overlook
+  act1_darkcity: [0.812, 0.342], // Fenrir's east green-vented reactor bunker
 
-  // Act I — Land of the Wolf / Ochre Bandit Canyon (15 nodes)
-  act1_canyon: [0.46, 0.734],
-  act1_supplystash: [0.30, 0.722],
-  act1_campfire: [0.17, 0.678],
-  act1_sandcave: [0.32, 0.662],
-  act1_desert: [0.17, 0.614],
-  act1_battlefield: [0.36, 0.612],
-  act1_jotunheim: [0.24, 0.548],
-  act1_sewer: [0.59, 0.738],
-  act1_subway: [0.76, 0.728],
-  act1_sandcity: [0.55, 0.672],
-  act1_saltpan: [0.69, 0.662],
-  act1_arena: [0.84, 0.680],
-  act1_infinite: [0.84, 0.618],
-  act1_keep: [0.56, 0.598],
-  act1_darkcity: [0.73, 0.576],
+  // Act II Map — Coils of the Serpent / Toxic Marshland (13 nodes)
+  act2_mushroomcave: [0.175, 0.305], // NW mossy coast by mist pool
+  act2_forest: [0.215, 0.545], // West mossy coastal clearing
+  act2_stonyfield: [0.218, 0.728], // SW rusted freighter shipwreck
+  act2_mosslab: [0.422, 0.698], // South concrete tunnel portal
+  act2_deadlands: [0.418, 0.352], // North-west marsh bend east of acid river
+  act2_keep: [0.380, 0.472], // Upper wooden acid-river bridge
+  act2_wildcity: [0.555, 0.562], // Central marsh plain beside pool
+  act2_grasslands: [0.578, 0.415], // Open mossy terrace south of temple
+  act2_losttemple: [0.538, 0.252], // North mossy Lost Temple ruins (Loki's Body)
+  act2_milbase: [0.625, 0.692], // Lower wooden acid-river bridge
+  act2_garage: [0.735, 0.585], // East marsh clearing below citadel cliffs
+  act2_infinite: [0.848, 0.690], // SE deadwood bluff
+  act2_helheim: [0.808, 0.338], // East emerald citadel gate (Hel)
 
-  // Act II — Coils of the Serpent / Toxic Marshland (13 nodes)
-  act2_mushroomcave: [0.17, 0.478],
-  act2_forest: [0.39, 0.488],
-  act2_stonyfield: [0.62, 0.492],
-  act2_mosslab: [0.79, 0.478],
-  act2_deadlands: [0.26, 0.428],
-  act2_keep: [0.47, 0.440],
-  act2_wildcity: [0.65, 0.436],
-  act2_milbase: [0.85, 0.432],
-  act2_grasslands: [0.39, 0.382],
-  act2_garage: [0.74, 0.388],
-  act2_infinite: [0.87, 0.372],
-  act2_helheim: [0.24, 0.350],
-  act2_losttemple: [0.60, 0.354],
-
-  // Act III — Shadow of Krunked / Obsidian Lava Peaks (12 nodes)
-  act3_ashwastes: [0.46, 0.312],
-  act3_trenches: [0.63, 0.310],
-  act3_sulfurlake: [0.80, 0.304],
-  act3_cindercity: [0.52, 0.264],
-  act3_lavaland: [0.38, 0.242],
-  act3_guts: [0.87, 0.258],
-  act3_keep: [0.86, 0.208],
-  act3_redhall: [0.67, 0.236],
-  act3_infinite: [0.17, 0.242],
-  act3_muspelheim: [0.30, 0.178],
-  act3_campfire: [0.55, 0.208],
-  act3_shrine: [0.65, 0.168],
+  // Act III Map — Shadow of Krunked / Obsidian Lava Plains (12 nodes)
+  act3_ashwastes: [0.155, 0.640], // West charred basalt coast
+  act3_trenches: [0.265, 0.735], // SW obsidian flat among dead trees
+  act3_cindercity: [0.278, 0.545], // West-central open basalt plain
+  act3_sulfurlake: [0.405, 0.720], // South magma-river bank
+  act3_lavaland: [0.398, 0.456], // Upper iron lava bridge
+  act3_infinite: [0.405, 0.240], // North basalt fissure plateau
+  act3_muspelheim: [0.245, 0.275], // NW smoking volcano slope (Surtur)
+  act3_guts: [0.478, 0.592], // Lower iron lava bridge
+  act3_redhall: [0.548, 0.412], // Open central basalt plateau crossroads
+  act3_keep: [0.598, 0.722], // Lower-center golden stone shrine arch
+  act3_campfire: [0.715, 0.502], // Base of the citadel's obsidian staircase
+  act3_shrine: [0.808, 0.340], // East horned iron-and-gold citadel (Krunked finale)
 };
 
+// Keep labels positioned clear of southern coastal chrome & landmarks
 const LABEL_ABOVE_IDS = new Set<string>([
-  'act0_easytraining',
-  'act0_hardtraining',
-  'act1_battlefield',
-  'act1_keep',
-  'act2_grasslands',
-  'act3_campfire',
+  'act1_subway',
+  'act1_arena',
+  'act2_stonyfield',
+  'act2_mosslab',
+  'act2_milbase',
+  'act3_trenches',
+  'act3_sulfurlake',
+  'act3_keep',
 ]);
 
 const ACT_SHORT_LABEL: Readonly<Record<ActId, string>> = {
@@ -220,11 +260,10 @@ const ACT_SHORT_LABEL: Readonly<Record<ActId, string>> = {
   3: 'ACT III',
 };
 
-const ACT_JUMP_TABS: ReadonlyArray<{ act: ActId; label: string; centerY: number }> = [
-  { act: 0, label: 'HUB', centerY: 0.87 },
-  { act: 1, label: 'I', centerY: 0.64 },
-  { act: 2, label: 'II', centerY: 0.42 },
-  { act: 3, label: 'III', centerY: 0.20 },
+const ACT_TABS: ReadonlyArray<{ act: OverworldMapAct; label: string }> = [
+  { act: 1, label: 'I: WOLF' },
+  { act: 2, label: 'II: SERPENT' },
+  { act: 3, label: 'III: KRUNKED' },
 ];
 
 const NODE_TYPE_ICON: Readonly<Record<NodeType, IconName>> = {
@@ -241,18 +280,142 @@ const NODE_TYPE_ICON: Readonly<Record<NodeType, IconName>> = {
 };
 
 function getNodeAnchor(node: BiomeNodeDef): readonly [number, number] {
-  const direct = OVERWORLD_MAP_ANCHORS[node.id];
-  if (direct) return direct;
-  const nx = Math.max(0.12, Math.min(0.88, (node.mapX - 352) / (1184 - 352)));
-  const ny = Math.max(0.14, Math.min(0.90, (node.mapY - 560) / (2416 - 560)));
-  return [nx, ny];
+  return OVERWORLD_MAP_ANCHORS[node.id] ?? [0.5, 0.5];
 }
 
-function snapGrid(v: number): number {
-  return Math.round(v / 3) * 3;
+function getNodesForMapAct(mapAct: OverworldMapAct): BiomeNodeDef[] {
+  return OVERWORLD_NODES.filter((n) => getOverworldMapAct(n.act) === mapAct);
 }
 
+function getPadInsetPx(nodeType: NodeType): number {
+  if (nodeType === 'boss' || nodeType === 'hub') return 18;
+  if (nodeType === 'shop' || nodeType === 'campfire' || nodeType === 'stash') return 15;
+  return 13;
+}
+
+function hasAnyUnlockedInAct(mapAct: OverworldMapAct, unlockedSet: ReadonlySet<string>): boolean {
+  for (const node of OVERWORLD_NODES) {
+    if (getOverworldMapAct(node.act) === mapAct && unlockedSet.has(node.id)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function pickPreferredNodeForAct(
+  mapAct: OverworldMapAct,
+  state: SimState,
+  preferSide: 'entry' | 'exit' = 'entry',
+): string {
+  const curNode = OVERWORLD_NODE_BY_ID.get(state.currentNodeId);
+  if (curNode && getOverworldMapAct(curNode.act) === mapAct && preferSide === 'entry') {
+    const frontier = state.unlockedNodeIds.find((id) => {
+      if (state.clearedNodeIds.includes(id)) return false;
+      const n = OVERWORLD_NODE_BY_ID.get(id);
+      return Boolean(
+        n &&
+          getOverworldMapAct(n.act) === mapAct &&
+          (n.nodeType === 'combat' || n.nodeType === 'boss' || n.nodeType === 'arena'),
+      );
+    });
+    if (frontier) return frontier;
+    return curNode.id;
+  }
+
+  const cleared = new Set(state.clearedNodeIds);
+  const actNodes = getNodesForMapAct(mapAct);
+  const ordered =
+    preferSide === 'exit'
+      ? [...actNodes].sort((a, b) => getNodeAnchor(b)[0] - getNodeAnchor(a)[0])
+      : [...actNodes].sort((a, b) => getNodeAnchor(a)[0] - getNodeAnchor(b)[0]);
+
+  const unlockedFrontier = ordered.find(
+    (n) => state.unlockedNodeIds.includes(n.id) && !cleared.has(n.id) && n.id !== 'act0_hub',
+  );
+  if (unlockedFrontier) return unlockedFrontier.id;
+
+  const anyUnlocked = ordered.find((n) => state.unlockedNodeIds.includes(n.id));
+  if (anyUnlocked) return anyUnlocked.id;
+
+  return preferSide === 'exit' ? ACT_DEFAULT_EXIT_NODE[mapAct] : ACT_DEFAULT_ENTRY_NODE[mapAct];
+}
+
+/**
+ * Selects the strongest directional neighbor for keyboard / gamepad travel across
+ * the Overworld graph, seamlessly traversing cross-Act sea connections so the UI
+ * can auto-switch between Acts I, II, and III.
+ */
+export function findDirectionalOverworldNeighbor(
+  currentId: string,
+  dirX: -1 | 0 | 1,
+  dirY: -1 | 0 | 1,
+): string | null {
+  const current = OVERWORLD_NODE_BY_ID.get(currentId);
+  if (!current || (dirX === 0 && dirY === 0)) return null;
+
+  const curMapAct = getOverworldMapAct(current.act);
+  const [cx, cy] = getNodeAnchor(current);
+
+  const pickBest = (
+    candidates: readonly BiomeNodeDef[],
+    minDot: number,
+    allowCrossAct: boolean,
+  ): string | null => {
+    let bestId: string | null = null;
+    let bestScore = Infinity;
+
+    for (const cand of candidates) {
+      if (cand.id === current.id) continue;
+      const candAct = getOverworldMapAct(cand.act);
+      if (!allowCrossAct && candAct !== curMapAct) continue;
+      let [tx, ty] = getNodeAnchor(cand);
+      if (candAct > curMapAct) tx = 1.12;
+      else if (candAct < curMapAct) tx = -0.12;
+
+      const dx = tx - cx;
+      const dy = ty - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 0.001) continue;
+      const dot = (dx * dirX + dy * dirY) / dist;
+      if (dot < minDot) continue;
+
+      const score = dist * (1.85 - dot);
+      if (score < bestScore) {
+        bestScore = score;
+        bestId = cand.id;
+      }
+    }
+    return bestId;
+  };
+
+  // Prefer explicit bidirectional graph edges (including cross-Act sea lanes)
+  const linked = OVERWORLD_NODES.filter(
+    (n) => current.connections.includes(n.id) || n.connections.includes(current.id),
+  );
+  const viaEdge = pickBest(linked, 0.36, true);
+  if (viaEdge) return viaEdge;
+
+  // Otherwise step to the nearest spatial node on the active Act map
+  const sameAct = getNodesForMapAct(curMapAct);
+  const viaSpatial = pickBest(sameAct, 0.5, false);
+  if (viaSpatial) return viaSpatial;
+
+  // At the East / West ocean margin, hop smoothly to the neighboring Act map
+  if (dirX > 0 && curMapAct < 3) {
+    return ACT_DEFAULT_ENTRY_NODE[(curMapAct + 1) as OverworldMapAct];
+  }
+  if (dirX < 0 && curMapAct > 1) {
+    return ACT_DEFAULT_EXIT_NODE[(curMapAct - 1) as OverworldMapAct];
+  }
+  return null;
+}
+
+/**
+ * Generates crisp, single-file 3px pixel-stepped dashed trails with a fused 1px
+ * black drop outline for every intra-Act connection on the active Act island.
+ */
 function buildSteppedPixelRoutesMarkup(
+  mapAct: OverworldMapAct,
   clearedSet: ReadonlySet<string>,
   unlockedSet: ReadonlySet<string>,
 ): string {
@@ -262,71 +425,83 @@ function buildSteppedPixelRoutesMarkup(
     unlocked: [],
   };
   const drawn = new Set<string>();
+  const actNodes = getNodesForMapAct(mapAct);
 
-  for (const node of OVERWORLD_NODES) {
+  for (const node of actNodes) {
     const [fxN, fyN] = getNodeAnchor(node);
-    const x0 = fxN * MAP_GRID_W;
-    const y0 = fyN * MAP_GRID_H;
+    const x0 = fxN * ROUTE_VIEW_W;
+    const y0 = fyN * ROUTE_VIEW_H;
+    const insetStart = getPadInsetPx(node.nodeType);
 
     for (const targetId of node.connections) {
+      const target = OVERWORLD_NODE_BY_ID.get(targetId);
+      if (!target || getOverworldMapAct(target.act) !== mapAct) continue;
+
       const key = node.id < targetId ? `${node.id}::${targetId}` : `${targetId}::${node.id}`;
       if (drawn.has(key)) continue;
       drawn.add(key);
 
-      const target = OVERWORLD_NODE_BY_ID.get(targetId);
-      if (!target) continue;
       const [txN, tyN] = getNodeAnchor(target);
-      const x1 = txN * MAP_GRID_W;
-      const y1 = tyN * MAP_GRID_H;
+      const x1 = txN * ROUTE_VIEW_W;
+      const y1 = tyN * ROUTE_VIEW_H;
+      const insetEnd = getPadInsetPx(target.nodeType);
 
-      const edgeState = classifyOverworldEdgeState(node.id, targetId, clearedSet, unlockedSet);
       const dx = x1 - x0;
       const dy = y1 - y0;
       const dist = Math.hypot(dx, dy);
-      if (dist < 10) continue;
+      if (dist <= insetStart + insetEnd + 6) continue;
 
-      // Subtle deterministic arch so neighboring routes stay cleanly separated
+      // Gentle deterministic arch keeps adjacent routes tidy without spaghetti bows
       const dir = key.charCodeAt(key.length - 1) % 2 === 0 ? 1 : -1;
-      const bend = Math.min(9, dist * 0.08) * dir;
+      const bend = Math.min(9, dist * 0.035) * dir;
       const mx = (x0 + x1) * 0.5 - (dy / dist) * bend;
       const my = (y0 + y1) * 0.5 + (dx / dist) * bend;
 
-      const stepPx = edgeState === 'completed' ? 5 : edgeState === 'unlocked' ? 9.5 : 14.5;
-      const steps = Math.max(2, Math.floor(dist / stepPx));
-      const padStart = 0.11;
-      const padEnd = 0.89;
+      const edgeState = classifyOverworldEdgeState(node.id, targetId, clearedSet, unlockedSet);
+      const tStart = insetStart / dist;
+      const tEnd = 1 - insetEnd / dist;
+      const spanPx = (tEnd - tStart) * dist;
+      const sampleCount = Math.max(4, Math.ceil(spanPx / 1.5));
+
+      const dashOn = edgeState === 'completed' ? 9999 : edgeState === 'unlocked' ? 7 : 4;
+      const dashCycle = edgeState === 'completed' ? 9999 : edgeState === 'unlocked' ? 14 : 12;
+      const fillColor =
+        edgeState === 'completed'
+          ? '#38d984'
+          : edgeState === 'unlocked'
+            ? '#f8d878'
+            : '#94a3bc';
+      const groupOpacity =
+        edgeState === 'locked' ? ' opacity="0.78"' : edgeState === 'completed' ? ' opacity="0.96"' : '';
+
       const casings: string[] = [];
       const fills: string[] = [];
-      const visitedCells = new Set<number>();
+      const visited = new Set<number>();
 
-      for (let i = 0; i <= steps; i++) {
-        const t = padStart + ((padEnd - padStart) * i) / steps;
+      for (let i = 0; i <= sampleCount; i++) {
+        const arc = (spanPx * i) / sampleCount;
+        if (edgeState !== 'completed' && arc % dashCycle > dashOn) continue;
+
+        const t = tStart + ((tEnd - tStart) * i) / sampleCount;
         const omt = 1 - t;
         const px = omt * omt * x0 + 2 * omt * t * mx + t * t * x1;
         const py = omt * omt * y0 + 2 * omt * t * my + t * t * y1;
-        const gx = snapGrid(px);
-        const gy = snapGrid(py);
-        const cellKey = gy * 1000 + gx;
-        if (visitedCells.has(cellKey)) continue;
-        visitedCells.add(cellKey);
+        // Snap onto a crisp 2px pixel lattice matching the 640x360 -> 1280x720 art grid
+        const gx = Math.round(px / 2) * 2;
+        const gy = Math.round(py / 2) * 2;
+        const cellKey = gy * 2048 + gx;
+        if (visited.has(cellKey)) continue;
+        visited.add(cellKey);
 
-        if (edgeState === 'completed') {
-          casings.push(`<rect x="${gx - 2}" y="${gy - 2}" width="6" height="6" fill="#000000"/>`);
-          const core = i % 3 === 1 ? '#f0ad2e' : '#3df299';
-          fills.push(`<rect x="${gx - 1}" y="${gy - 1}" width="4" height="4" fill="${core}"/>`);
-        } else if (edgeState === 'unlocked') {
-          casings.push(`<rect x="${gx - 2}" y="${gy - 2}" width="6" height="6" fill="#000000"/>`);
-          const stone = i % 2 === 0 ? '#f4efe6' : '#f0ad2e';
-          fills.push(`<rect x="${gx - 1}" y="${gy - 1}" width="4" height="4" fill="${stone}"/>`);
-        } else {
-          casings.push(`<rect x="${gx - 2}" y="${gy - 2}" width="5" height="5" fill="#000000" opacity="0.48"/>`);
-          fills.push(`<rect x="${gx - 1}" y="${gy - 1}" width="3" height="3" fill="#9aa4b8" opacity="0.52"/>`);
-        }
+        casings.push(`<rect x="${gx - 2}" y="${gy - 2}" width="5" height="5" fill="#000000"/>`);
+        fills.push(`<rect x="${gx - 1}" y="${gy - 1}" width="3" height="3" fill="${fillColor}"/>`);
       }
 
-      buckets[edgeState].push(
-        `<g data-edge-state="${edgeState}">${casings.join('')}${fills.join('')}</g>`,
-      );
+      if (fills.length > 0) {
+        buckets[edgeState].push(
+          `<g data-edge-state="${edgeState}"${groupOpacity}>${casings.join('')}${fills.join('')}</g>`,
+        );
+      }
     }
   }
 
@@ -344,24 +519,21 @@ export class OverworldUi {
   private readonly cb: OverworldUiCallbacks;
   private visible = false;
   private selectedNodeId = 'act1_canyon';
-  private activeActTab: ActId = 0;
+  private activeMapAct: OverworldMapAct = 1;
+  private lastCurrentNodeId = '';
   private lastSig = '';
   private lastDeployable = false;
-  private mapWrapRef: HTMLElement | null = null;
-  private canvasRef: HTMLElement | null = null;
-  private tabButtons = new Map<ActId, HTMLButtonElement>();
-  private pendingScrollNodeId: string | null = null;
-  private pendingScrollAct: ActId | null = null;
+  private pendingFocusNodeId: string | null = null;
+  private lastState: SimState | null = null;
+  private lastControllerStatus?: ControllerStatus;
+  private lastPrompts?: GamepadGlyphSet;
 
   private readonly handleKeyDown = (e: KeyboardEvent): void => {
-    if (!this.visible || e.key !== 'Enter' || e.repeat) return;
-    if (!this.lastDeployable) return;
-    // Ignore when typing, focusing a button (native click handles it), or another overlay/drawer is above
+    if (!this.visible) return;
     const target = e.target as HTMLElement | null;
     if (
       target &&
-      (target.tagName === 'BUTTON' ||
-        target.tagName === 'INPUT' ||
+      (target.tagName === 'INPUT' ||
         target.tagName === 'SELECT' ||
         target.tagName === 'TEXTAREA' ||
         target.closest('[data-testid="playtest-drawer"]'))
@@ -371,9 +543,73 @@ export class OverworldUi {
     const openBackdrop = document.querySelector<HTMLElement>('.kf-modal-backdrop');
     if (openBackdrop && openBackdrop.style.display !== 'none') return;
 
+    if (e.key === 'Enter') {
+      if (e.repeat || !this.lastDeployable) return;
+      if (target && target.tagName === 'BUTTON') return;
+      e.preventDefault();
+      this.playConfirm();
+      this.cb.onDeployNode(this.selectedNodeId);
+      return;
+    }
+
+    if (e.key === '1' || e.key === '2' || e.key === '3') {
+      const nextAct = Number(e.key) as OverworldMapAct;
+      if (nextAct !== this.activeMapAct) {
+        e.preventDefault();
+        this.switchMapAct(nextAct, 'entry');
+      }
+      return;
+    }
+
+    if (e.key === '[' || e.key === ']') {
+      const delta = e.key === ']' ? 1 : -1;
+      const nextAct = Math.max(1, Math.min(3, this.activeMapAct + delta)) as OverworldMapAct;
+      if (nextAct !== this.activeMapAct) {
+        e.preventDefault();
+        this.switchMapAct(nextAct, delta > 0 ? 'entry' : 'exit');
+      }
+      return;
+    }
+
+    let dirX: -1 | 0 | 1 = 0;
+    let dirY: -1 | 0 | 1 = 0;
+    switch (e.key) {
+      case 'ArrowLeft':
+      case 'a':
+      case 'A':
+        dirX = -1;
+        break;
+      case 'ArrowRight':
+      case 'd':
+      case 'D':
+        dirX = 1;
+        break;
+      case 'ArrowUp':
+      case 'w':
+      case 'W':
+        dirY = -1;
+        break;
+      case 'ArrowDown':
+      case 's':
+      case 'S':
+        dirY = 1;
+        break;
+      default:
+        return;
+    }
+
+    const nextId = findDirectionalOverworldNeighbor(this.selectedNodeId, dirX, dirY);
+    if (!nextId) return;
+    const nextNode = OVERWORLD_NODE_BY_ID.get(nextId);
+    if (!nextNode) return;
+
     e.preventDefault();
-    this.playConfirm();
-    this.cb.onDeployNode(this.selectedNodeId);
+    this.cb.onPlayUiClick();
+    this.selectedNodeId = nextNode.id;
+    this.activeMapAct = getOverworldMapAct(nextNode.act);
+    this.pendingFocusNodeId = target?.classList.contains('kf-ow-pin') ? nextNode.id : null;
+    this.lastSig = '';
+    this.renderNow();
   };
 
   constructor(parent: HTMLElement, callbacks: OverworldUiCallbacks) {
@@ -390,6 +626,26 @@ export class OverworldUi {
     else this.cb.onPlayUiClick();
   }
 
+  private renderNow(): void {
+    if (this.visible && this.lastState) {
+      this.render(this.lastState, this.lastControllerStatus, this.lastPrompts);
+    }
+  }
+
+  private switchMapAct(nextAct: OverworldMapAct, preferSide: 'entry' | 'exit'): void {
+    this.cb.onPlayUiClick();
+    this.activeMapAct = nextAct;
+    if (this.lastState) {
+      this.selectedNodeId = pickPreferredNodeForAct(nextAct, this.lastState, preferSide);
+    } else {
+      this.selectedNodeId =
+        preferSide === 'exit' ? ACT_DEFAULT_EXIT_NODE[nextAct] : ACT_DEFAULT_ENTRY_NODE[nextAct];
+    }
+    this.pendingFocusNodeId = null;
+    this.lastSig = '';
+    this.renderNow();
+  }
+
   public setVisible(visible: boolean, state?: SimState): void {
     if (this.visible === visible) return;
     this.visible = visible;
@@ -397,23 +653,13 @@ export class OverworldUi {
     if (visible) {
       window.addEventListener('keydown', this.handleKeyDown);
       if (state) {
-        const combatFrontier = state.unlockedNodeIds.find((id) => {
-          if (state.clearedNodeIds.includes(id)) return false;
-          const n = OVERWORLD_NODE_BY_ID.get(id);
-          return Boolean(
-            n && (n.nodeType === 'combat' || n.nodeType === 'boss' || n.nodeType === 'arena'),
-          );
-        });
-        const anyFrontier = state.unlockedNodeIds.find(
-          (id) => !state.clearedNodeIds.includes(id) && id !== 'act0_hub',
-        );
-        const candidate = combatFrontier ?? anyFrontier ?? state.currentNodeId ?? 'act1_canyon';
-        this.selectedNodeId = OVERWORLD_NODE_BY_ID.has(candidate) ? candidate : 'act1_canyon';
-        this.activeActTab = (OVERWORLD_NODE_BY_ID.get(state.currentNodeId)?.act ?? 0) as ActId;
-        this.mapWrapRef = null;
-        this.canvasRef = null;
-        this.pendingScrollNodeId = state.currentNodeId || this.selectedNodeId;
-        this.pendingScrollAct = null;
+        this.lastState = state;
+        const curNode = OVERWORLD_NODE_BY_ID.get(state.currentNodeId);
+        const curMapAct = getOverworldMapAct(curNode?.act ?? 0);
+        this.activeMapAct = curMapAct;
+        this.lastCurrentNodeId = state.currentNodeId;
+        this.selectedNodeId = pickPreferredNodeForAct(curMapAct, state, 'entry');
+        this.pendingFocusNodeId = null;
         this.lastSig = '';
       }
     } else {
@@ -427,9 +673,24 @@ export class OverworldUi {
     prompts?: GamepadGlyphSet,
   ): void {
     if (!this.visible) return;
+    this.lastState = state;
+    this.lastControllerStatus = controllerStatus;
+    this.lastPrompts = prompts;
+
+    // Auto-switch map view whenever the player's current node changes externally
+    if (state.currentNodeId !== this.lastCurrentNodeId) {
+      this.lastCurrentNodeId = state.currentNodeId;
+      const curAct = OVERWORLD_NODE_BY_ID.get(state.currentNodeId)?.act ?? 0;
+      const targetMapAct = getOverworldMapAct(curAct);
+      if (targetMapAct !== this.activeMapAct) {
+        this.activeMapAct = targetMapAct;
+        this.selectedNodeId = pickPreferredNodeForAct(targetMapAct, state, 'entry');
+      }
+    }
 
     const activeDevice = controllerStatus?.activeDevice ?? 'keyboard';
     const sig = [
+      this.activeMapAct,
       state.currentNodeId,
       state.player.outcastId,
       state.player.skinId,
@@ -446,7 +707,6 @@ export class OverworldUi {
     ].join('|');
 
     if (sig === this.lastSig) return;
-    const prevScrollTop = this.mapWrapRef?.scrollTop ?? null;
     this.lastSig = sig;
 
     const clearedSet = new Set(state.clearedNodeIds);
@@ -460,42 +720,41 @@ export class OverworldUi {
     this.lastDeployable = selUnlocked;
 
     this.root.innerHTML = '';
-    this.tabButtons.clear();
+    this.root.dataset.activeAct = String(this.activeMapAct);
 
-    // 1. Full-Bleed Scrollable Pixel-Art World Canvas (100% viewport!)
+    // 1. Zero-Scroll Full-Bleed 16:9 Panoramic Act Island Stage
     const mapWrap = document.createElement('div');
-    mapWrap.className = 'kf-ow-map-wrap kf-scroll';
+    mapWrap.className = 'kf-ow-map-wrap';
     mapWrap.dataset.testid = 'overworld-map-viewport';
-    this.mapWrapRef = mapWrap;
 
-    const canvas = document.createElement('div');
-    canvas.className = 'kf-ow-canvas';
-    canvas.dataset.testid = 'overworld-map-canvas';
-    this.canvasRef = canvas;
+    const stage = document.createElement('div');
+    stage.className = 'kf-ow-canvas';
+    stage.dataset.testid = 'overworld-map-canvas';
+    stage.dataset.mapAct = String(this.activeMapAct);
 
-    // Nearest-neighbor packed pixel-art map image (zero SVG terrain clipart)
     const mapImg = document.createElement('img');
     mapImg.className = 'kf-ow-map-img kf-pixel-img';
-    mapImg.src = OVERWORLD_MAP_SRC;
-    mapImg.width = MAP_GRID_W;
-    mapImg.height = MAP_GRID_H;
-    mapImg.alt = 'Midgard Overworld Map';
+    mapImg.src = OVERWORLD_ACT_MAP_SRCS[this.activeMapAct];
+    mapImg.width = OVERWORLD_MAP_WIDTH;
+    mapImg.height = OVERWORLD_MAP_HEIGHT;
+    mapImg.alt = ACT_MAP_ALT[this.activeMapAct];
     mapImg.draggable = false;
     mapImg.dataset.testid = 'overworld-map-image';
-    canvas.appendChild(mapImg);
+    stage.appendChild(mapImg);
 
-    // Crisp grid-snapped stepped pixel stepping-stone dot trails
+    // Thin 3px single-file pixel-stepped trails with 1px dark drop outline
     const svgNS = 'http://www.w3.org/2000/svg';
     const routesSvg = document.createElementNS(svgNS, 'svg');
     routesSvg.setAttribute('class', 'kf-ow-routes-svg');
-    routesSvg.setAttribute('viewBox', `0 0 ${MAP_GRID_W} ${MAP_GRID_H}`);
+    routesSvg.setAttribute('viewBox', `0 0 ${ROUTE_VIEW_W} ${ROUTE_VIEW_H}`);
     routesSvg.setAttribute('shape-rendering', 'crispEdges');
     routesSvg.setAttribute('aria-hidden', 'true');
-    routesSvg.innerHTML = buildSteppedPixelRoutesMarkup(clearedSet, unlockedSet);
-    canvas.appendChild(routesSvg);
+    routesSvg.innerHTML = buildSteppedPixelRoutesMarkup(this.activeMapAct, clearedSet, unlockedSet);
+    stage.appendChild(routesSvg);
 
-    // Compact Super Mario World-style pixel node medallions
-    for (const node of OVERWORLD_NODES) {
+    // Super Mario World-style circular ground pads for the active Act
+    const actNodes = getNodesForMapAct(this.activeMapAct);
+    for (const node of actNodes) {
       const [nx, ny] = getNodeAnchor(node);
       const visualState = classifyOverworldNodeState(node.id, clearedSet, unlockedSet);
       const isCleared = visualState === 'completed';
@@ -533,11 +792,11 @@ export class OverworldUi {
 
       let glyphHtml = '';
       if (isBoss) {
-        glyphHtml = svgIcon('skull', isLocked ? 14 : 16);
+        glyphHtml = svgIcon('skull', isLocked ? 14 : 15);
       } else if (isHub) {
-        glyphHtml = svgIcon('bifrost', 13);
+        glyphHtml = svgIcon('bifrost', 14);
       } else if (isSpecial) {
-        glyphHtml = svgIcon(NODE_TYPE_ICON[node.nodeType], isLocked ? 10 : 12);
+        glyphHtml = svgIcon(NODE_TYPE_ICON[node.nodeType], 11);
       } else if (isCleared) {
         glyphHtml = svgIcon('check', 11);
       } else if (isReachable) {
@@ -556,7 +815,18 @@ export class OverworldUi {
         } else {
           this.cb.onPlayUiClick();
           this.selectedNodeId = node.id;
+          this.pendingFocusNodeId = null;
           this.lastSig = '';
+          this.renderNow();
+        }
+      });
+
+      btn.addEventListener('focus', () => {
+        if (this.selectedNodeId !== node.id) {
+          this.selectedNodeId = node.id;
+          this.pendingFocusNodeId = node.id;
+          this.lastSig = '';
+          this.renderNow();
         }
       });
 
@@ -567,12 +837,13 @@ export class OverworldUi {
         }
       });
 
-      canvas.appendChild(btn);
+      stage.appendChild(btn);
     }
 
-    // Active Outcast chunky 1x pixel sprite standing directly ON the current node (no clipping circle!)
-    const curNode = OVERWORLD_NODE_BY_ID.get(state.currentNodeId) ?? OVERWORLD_NODE_BY_ID.get('act0_hub');
-    if (curNode) {
+    // Active Outcast sprite standing cleanly atop the player's current node
+    const curNode =
+      OVERWORLD_NODE_BY_ID.get(state.currentNodeId) ?? OVERWORLD_NODE_BY_ID.get('act0_hub');
+    if (curNode && getOverworldMapAct(curNode.act) === this.activeMapAct) {
       const [cx, cy] = getNodeAnchor(curNode);
       const hero = document.createElement('div');
       hero.className = 'kf-ow-hero';
@@ -588,13 +859,37 @@ export class OverworldUi {
             : `<span class="kf-ow-hero-fallback">${svgIcon('clone', 20)}</span>`
         }
       `;
-      canvas.appendChild(hero);
+      stage.appendChild(hero);
     }
 
-    mapWrap.appendChild(canvas);
-    mapWrap.addEventListener('scroll', () => this.syncActiveActTabFromScroll(), { passive: true });
+    // Edge-docked cross-Act sea-route directional pills
+    if (this.activeMapAct > 1) {
+      const prevAct = (this.activeMapAct - 1) as OverworldMapAct;
+      const westPill = document.createElement('button');
+      westPill.type = 'button';
+      westPill.className = `kf-ow-sea-pill west${hasAnyUnlockedInAct(prevAct, unlockedSet) ? ' unlocked' : ''}`;
+      westPill.dataset.testid = `overworld-sea-to-act-${prevAct}`;
+      westPill.textContent = `← ${ACT_SHORT_LABEL[prevAct]}`;
+      westPill.setAttribute('aria-label', `Travel west to ${ACT_SHORT_LABEL[prevAct]} map`);
+      westPill.addEventListener('click', () => this.switchMapAct(prevAct, 'exit'));
+      stage.appendChild(westPill);
+    }
 
-    // 2. Top-Left Minimal Floating Retro Tag: LOOP · CLEARED · GOLD + HUB/I/II/III jump tabs
+    if (this.activeMapAct < 3) {
+      const nextAct = (this.activeMapAct + 1) as OverworldMapAct;
+      const eastPill = document.createElement('button');
+      eastPill.type = 'button';
+      eastPill.className = `kf-ow-sea-pill east${hasAnyUnlockedInAct(nextAct, unlockedSet) ? ' unlocked' : ''}`;
+      eastPill.dataset.testid = `overworld-sea-to-act-${nextAct}`;
+      eastPill.textContent = `${ACT_SHORT_LABEL[nextAct]} →`;
+      eastPill.setAttribute('aria-label', `Travel east to ${ACT_SHORT_LABEL[nextAct]} map`);
+      eastPill.addEventListener('click', () => this.switchMapAct(nextAct, 'entry'));
+      stage.appendChild(eastPill);
+    }
+
+    mapWrap.appendChild(stage);
+
+    // 2. Top-Left Minimal Floating Chrome: LOOP · X/45 · GOLD + I: WOLF · II: SERPENT · III: KRUNKED
     const topLeft = document.createElement('div');
     topLeft.className = 'kf-ow-hud-tl';
     topLeft.innerHTML = `
@@ -607,28 +902,27 @@ export class OverworldUi {
       </div>
     `;
 
-    const jumpStrip = document.createElement('div');
-    jumpStrip.className = 'kf-ow-act-tabs';
-    for (const tab of ACT_JUMP_TABS) {
+    const tabStrip = document.createElement('div');
+    tabStrip.className = 'kf-ow-act-tabs';
+    for (const tab of ACT_TABS) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `kf-ow-act-tab${this.activeActTab === tab.act ? ' active' : ''}`;
+      const isActive = this.activeMapAct === tab.act;
+      btn.className = `kf-ow-act-tab${isActive ? ' active' : ''}`;
       btn.textContent = tab.label;
       btn.dataset.testid = `overworld-act-${tab.act}`;
       btn.dataset.gpTabGroup = 'overworld-acts';
-      if (this.activeActTab === tab.act) btn.dataset.gpTabActive = 'true';
+      if (isActive) btn.dataset.gpTabActive = 'true';
       btn.addEventListener('click', () => {
-        this.cb.onPlayUiClick();
-        this.activeActTab = tab.act;
-        this.updateTabClasses();
-        this.scrollToAct(tab.act, true);
+        if (this.activeMapAct !== tab.act) {
+          this.switchMapAct(tab.act, 'entry');
+        }
       });
-      this.tabButtons.set(tab.act, btn);
-      jumpStrip.appendChild(btn);
+      tabStrip.appendChild(btn);
     }
-    topLeft.appendChild(jumpStrip);
+    topLeft.appendChild(tabStrip);
 
-    // 3. Top-Right Minimal Floating Retro Tag: [TAB] BENCH & [ESC] HUB
+    // 3. Top-Right Minimal Floating Chrome: [TAB] BENCH & [ESC] HUB
     const topRight = document.createElement('div');
     topRight.className = 'kf-ow-hud-tr';
 
@@ -662,37 +956,39 @@ export class OverworldUi {
 
     topRight.append(benchBtn, hubBtn);
 
-    // 4. Bottom-Center Compact Destination Banner (replaces entire 35% sidebar)
+    // 4. Bottom-Center Single-Line Destination Banner
     const banner = document.createElement('div');
     banner.className = `kf-ow-banner state-${selVisual}${selNode.nodeType === 'boss' ? ' is-boss' : ''}`;
     banner.dataset.testid = 'overworld-destination-banner';
 
     const bossDef = selNode.bossId ? getBossDef(selNode.bossId) : null;
-    const bossPortrait = bossDef ? getBossPortraitUrl(bossDef.spritePhase1Key, 36) : null;
+    const bossPortrait = bossDef ? getBossPortraitUrl(bossDef.spritePhase1Key, 32) : null;
     const emblemHtml = bossDef
       ? `<div class="kf-ow-banner-emblem boss" style="border-color:${bossDef.phase2Color};">
-           ${bossPortrait ? `<img class="kf-pixel-img" src="${bossPortrait}" width="32" height="32" alt="${bossDef.phase1Name}">` : svgIcon('skull', 18)}
+           ${bossPortrait ? `<img class="kf-pixel-img" src="${bossPortrait}" width="26" height="26" alt="${bossDef.phase1Name}">` : svgIcon('skull', 16)}
          </div>`
       : `<div class="kf-ow-banner-emblem ${selVisual}">
-           ${svgIcon(NODE_TYPE_ICON[selNode.nodeType], 16)}
+           ${svgIcon(NODE_TYPE_ICON[selNode.nodeType], 14)}
          </div>`;
 
     const rawTier = Math.max(0, Math.min(6, Math.round(selNode.difficultyTier)));
     const skullColor =
       rawTier >= 5 ? '#d93b47' : rawTier >= 3 ? '#f0862e' : rawTier >= 1 ? '#f0ad2e' : '#44e0ff';
-    const filledSkulls = rawTier > 0
-      ? Array.from({ length: rawTier }, () => `<span class="kf-ow-skull" style="color:${skullColor};">${svgIcon('skull', 11)}</span>`).join('')
-      : '';
+    const filledSkulls =
+      rawTier > 0
+        ? Array.from(
+            { length: rawTier },
+            () => `<span class="kf-ow-skull" style="color:${skullColor};">${svgIcon('skull', 10)}</span>`,
+          ).join('')
+        : '';
     const threatHtml =
       rawTier === 0
         ? `<span class="kf-ow-threat" style="color:#44e0ff;">SAFE</span>`
-        : `<span class="kf-ow-threat" style="color:${skullColor};" data-testid="overworld-threat-skulls">THREAT ${filledSkulls} <strong>(${rawTier}/6)</strong></span>`;
+        : `<span class="kf-ow-threat" style="color:${skullColor};" data-testid="overworld-threat-skulls">THREAT ${filledSkulls} <strong>${rawTier}/6</strong></span>`;
 
-    const maxChips = bossDef ? 3 : 4;
+    const maxChips = bossDef ? 2 : 3;
     const filteredEnemies =
-      selNode.nodeType === 'hub' || selNode.nodeType === 'shop'
-        ? []
-        : selNode.enemyPool;
+      selNode.nodeType === 'hub' || selNode.nodeType === 'shop' ? [] : selNode.enemyPool;
     const shownEnemies = filteredEnemies.slice(0, maxChips);
     const extraCount = filteredEnemies.length - shownEnemies.length;
     const hostileChipsHtml =
@@ -706,21 +1002,18 @@ export class OverworldUi {
           (extraCount > 0 ? `<span class="kf-ow-hostile-more">+${extraCount}</span>` : '')
         : `<span class="kf-ow-hostile-chip safe">SAFE ZONE</span>`;
 
-    const info = document.createElement('div');
-    info.className = 'kf-ow-banner-info';
-    info.innerHTML = `
-      <div class="kf-ow-banner-row-top">
-        <strong class="kf-ow-banner-name">${selNode.displayName}</strong>
-        <span class="kf-ow-dot" aria-hidden="true">·</span>
-        <span class="kf-ow-banner-act">${ACT_SHORT_LABEL[selNode.act]}</span>
-        <span class="kf-ow-dot" aria-hidden="true">·</span>
-        ${threatHtml}
-        ${bossDef ? `<span class="kf-ow-banner-boss-tag">${bossDef.phase1Name}</span>` : ''}
-      </div>
-      <div class="kf-ow-banner-hostiles">
+    const line = document.createElement('div');
+    line.className = 'kf-ow-banner-line';
+    line.innerHTML = `
+      <strong class="kf-ow-banner-name">${selNode.displayName}</strong>
+      ${bossDef ? `<span class="kf-ow-banner-boss-tag">${bossDef.phase1Name}</span>` : ''}
+      <span class="kf-ow-dot" aria-hidden="true">·</span>
+      ${threatHtml}
+      <span class="kf-ow-dot" aria-hidden="true">·</span>
+      <span class="kf-ow-banner-hostiles">
         <span class="kf-ow-hostiles-lbl">HOSTILES</span>
         ${hostileChipsHtml}
-      </div>
+      </span>
     `;
 
     const deployBtn = document.createElement('button');
@@ -738,7 +1031,7 @@ export class OverworldUi {
       ? selNode.nodeType === 'hub'
         ? `ENTER HUB${confirmSuffix}`
         : `DEPLOY${confirmSuffix}`
-      : 'SEALED · CLEAR ADJACENT NODE';
+      : 'SEALED';
     deployBtn.addEventListener('click', () => {
       if (!selUnlocked) return;
       this.playConfirm();
@@ -746,130 +1039,16 @@ export class OverworldUi {
     });
 
     banner.insertAdjacentHTML('afterbegin', emblemHtml);
-    banner.append(info, deployBtn);
+    banner.append(line, deployBtn);
 
     this.root.append(mapWrap, topLeft, topRight, banner);
 
-    // Restore prior scroll position or apply queued camera framing once layout resolves
-    if (prevScrollTop !== null) {
-      mapWrap.scrollTop = prevScrollTop;
-    }
-
-    const applyInitialScroll = (): void => {
-      const wrap = this.mapWrapRef;
-      if (!wrap) return;
-      const mapH = this.getMapHeightPx();
-      const vh = wrap.clientHeight || window.innerHeight || 720;
-      if (this.pendingScrollAct !== null) {
-        const targetAct = this.pendingScrollAct;
-        this.pendingScrollAct = null;
-        this.scrollToAct(targetAct, prevScrollTop !== null);
-      } else if (this.pendingScrollNodeId !== null) {
-        const targetId = this.pendingScrollNodeId;
-        this.pendingScrollNodeId = null;
-        const anchorNode = OVERWORLD_NODE_BY_ID.get(targetId);
-        if (prevScrollTop === null && anchorNode) {
-          const [, ny] = getNodeAnchor(anchorNode);
-          // Place player node at lower third so both Act 0 snowy plateau & Act I canyon shine above banner
-          const focusRatio = anchorNode.act === 0 ? 0.77 : 0.56;
-          wrap.scrollTop = Math.max(0, Math.min(mapH - vh, Math.round(ny * mapH - vh * focusRatio)));
-        } else {
-          this.scrollToNode(targetId, true);
-        }
-      }
-      this.syncActiveActTabFromScroll();
-    };
-
-    applyInitialScroll();
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => {
-        if (this.visible && prevScrollTop === null && this.mapWrapRef) {
-          const mapH = this.getMapHeightPx();
-          const vh = this.mapWrapRef.clientHeight || window.innerHeight || 720;
-          const anchorNode = OVERWORLD_NODE_BY_ID.get(state.currentNodeId);
-          if (anchorNode && mapH > vh) {
-            const [, ny] = getNodeAnchor(anchorNode);
-            const focusRatio = anchorNode.act === 0 ? 0.77 : 0.56;
-            this.mapWrapRef.scrollTop = Math.max(
-              0,
-              Math.min(mapH - vh, Math.round(ny * mapH - vh * focusRatio)),
-            );
-            this.syncActiveActTabFromScroll();
-          }
-        }
-      });
-    }
-  }
-
-  private getMapHeightPx(): number {
-    const measured = this.canvasRef?.offsetHeight ?? 0;
-    if (measured > 200) return measured;
-    const vw = this.mapWrapRef?.clientWidth || window.innerWidth || 1280;
-    const canvasW = Math.min(vw, 1152);
-    return Math.round((canvasW * MAP_GRID_H) / MAP_GRID_W);
-  }
-
-  private updateTabClasses(): void {
-    for (const [act, btn] of this.tabButtons.entries()) {
-      const isActive = act === this.activeActTab;
-      btn.classList.toggle('active', isActive);
-      if (isActive) btn.dataset.gpTabActive = 'true';
-      else delete btn.dataset.gpTabActive;
-    }
-  }
-
-  private syncActiveActTabFromScroll(): void {
-    const wrap = this.mapWrapRef;
-    if (!wrap) return;
-    const mapH = this.getMapHeightPx();
-    const vh = wrap.clientHeight || window.innerHeight || 720;
-    const centerNorm = (wrap.scrollTop + vh * 0.5) / Math.max(1, mapH);
-    const nextAct: ActId =
-      centerNorm >= 0.74 ? 0 : centerNorm >= 0.52 ? 1 : centerNorm >= 0.31 ? 2 : 3;
-    if (nextAct !== this.activeActTab) {
-      this.activeActTab = nextAct;
-      this.updateTabClasses();
-    }
-  }
-
-  private scrollToNode(nodeId: string, smooth: boolean): void {
-    const wrap = this.mapWrapRef;
-    const node = OVERWORLD_NODE_BY_ID.get(nodeId);
-    if (!wrap || !node) return;
-    const [, ny] = getNodeAnchor(node);
-    const mapH = this.getMapHeightPx();
-    const vh = wrap.clientHeight || window.innerHeight || 720;
-    const targetTop = Math.max(0, Math.min(mapH - vh, Math.round(ny * mapH - vh * 0.52)));
-    if (smooth && typeof wrap.scrollTo === 'function') {
-      wrap.scrollTo({ top: targetTop, behavior: 'smooth' });
-    } else {
-      wrap.scrollTop = targetTop;
-    }
-  }
-
-  private scrollToAct(act: ActId, smooth = true): void {
-    const wrap = this.mapWrapRef;
-    if (!wrap) return;
-    const mapH = this.getMapHeightPx();
-    const vh = wrap.clientHeight || window.innerHeight || 720;
-    const targetTop =
-      act === 0
-        ? Math.max(0, mapH - vh)
-        : act === 3
-          ? Math.max(0, Math.round(mapH * 0.015))
-          : Math.max(
-              0,
-              Math.min(
-                mapH - vh,
-                Math.round(
-                  (ACT_JUMP_TABS.find((t) => t.act === act)?.centerY ?? 0.5) * mapH - vh * 0.5,
-                ),
-              ),
-            );
-    if (smooth && typeof wrap.scrollTo === 'function') {
-      wrap.scrollTo({ top: targetTop, behavior: 'smooth' });
-    } else {
-      wrap.scrollTop = targetTop;
+    if (this.pendingFocusNodeId) {
+      const toFocus = stage.querySelector<HTMLButtonElement>(
+        `[data-testid="map-node-${this.pendingFocusNodeId}"]`,
+      );
+      this.pendingFocusNodeId = null;
+      if (toFocus) toFocus.focus({ preventScroll: true });
     }
   }
 

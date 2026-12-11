@@ -26,6 +26,7 @@ import {
   getModDef,
   getOutcastDef,
   getOverworldNode,
+  getWeaponAmmoLabel,
   getWeaponDef,
   weaponReflectsProjectiles,
 } from '../data/index.js';
@@ -68,7 +69,6 @@ export interface CombatHudCallbacks {
   onPlayUiClick(): void;
 }
 
-const AMMO_SHORT: readonly string[] = ['MEL', 'BUL', 'SHL', 'BLT', 'NRG', 'EXP'];
 const TIER_COLORS: readonly string[] = [
   '#92a6bf',
   '#c4d2e0',
@@ -664,17 +664,18 @@ export class CombatHud {
 
     // Active ammo bar + large counter + 5 hairline reserve pips
     const activeWep = p.weapons[p.activeSlot];
-    const activeAmmoType = activeWep ? getWeaponDef(activeWep.uniqueId).ammoType : 0;
-    const isMelee = activeAmmoType === 0;
+    const activeDef = activeWep ? getWeaponDef(activeWep.uniqueId) : null;
+    const activeAmmoType = activeDef ? activeDef.ammoType : 0;
+    const isUnlimited = activeAmmoType === 0;
     const activeCount = p.ammo[activeAmmoType];
     const activeMax = Math.max(1, p.maxAmmo[activeAmmoType] || 1);
-    const ammoPct = isMelee ? 100 : Math.max(0, Math.min(100, (activeCount / activeMax) * 100));
-    const isLow = !isMelee && activeCount <= 10;
+    const ammoPct = isUnlimited ? 100 : Math.max(0, Math.min(100, (activeCount / activeMax) * 100));
+    const isLow = !isUnlimited && activeCount <= 10;
     this.ammoFill.style.width = `${ammoPct.toFixed(1)}%`;
-    this.ammoRow.classList.toggle('melee', isMelee);
+    this.ammoRow.classList.toggle('melee', isUnlimited);
     this.ammoRow.classList.toggle('low', isLow);
-    this.ammoCountEl.textContent = isMelee ? '∞' : String(activeCount);
-    this.ammoTypeEl.textContent = AMMO_SHORT[activeAmmoType];
+    this.ammoCountEl.textContent = isUnlimited ? '∞' : String(activeCount);
+    this.ammoTypeEl.textContent = activeDef ? getWeaponAmmoLabel(activeDef, true) : 'MEL';
     for (let a = 1; a < 6; a++) {
       const pip = this.reservePips[a - 1];
       const cnt = p.ammo[a];
@@ -1027,7 +1028,7 @@ export class CombatHud {
               <div class="kf-gc-name" style="color:${tierCol};">${pkGolden ? '★ ' : ''}${wDef.name}</div>
               <div class="kf-gc-meta">
                 <span class="kf-gc-stars" style="color:${tierCol};">${stars}</span>
-                <span class="kf-gc-tag">T${wDef.weaponTier} · ${AMMO_SHORT[wDef.ammoType]}</span>
+                <span class="kf-gc-tag">T${wDef.weaponTier} · ${getWeaponAmmoLabel(wDef, true)}</span>
                 ${reflects ? '<span class="kf-gc-tag reflect">REFLECTS SHOTS</span>' : ''}
               </div>
             </div>

@@ -394,7 +394,7 @@ function makeBridge(state: SimState): DebugBridge {
     setOutcast: () => {},
     setSkin: () => {},
     grantWeapon: () => {},
-    grantMod: () => {},
+    grantMod: () => false,
     grantResources: () => {},
     triggerFreezeStorm: () => {},
     setGodMode: (en: boolean) => {

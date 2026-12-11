@@ -5,7 +5,6 @@
 // Victory / Loop Mode Prompt, and Game Over Run Summary.
 
 import {
-  AMMO_NAMES,
   type AssetPackMode,
   type AudioSettings,
   type BossId,
@@ -29,6 +28,7 @@ import {
   getOverworldNode,
   getShopkeeperLine,
   getSkinDef,
+  getWeaponAmmoLabel,
   getWeaponDef,
   weaponReflectsProjectiles,
   type ShopDialogueMood,
@@ -275,7 +275,7 @@ export function buildRunUnlockReveals(opts: {
       id: String(w.uniqueId),
       banner: 'NEW WEAPON UNLOCKED!',
       title: w.name,
-      subtitle: `TIER ${w.weaponTier} · ${AMMO_NAMES[w.ammoType]}`,
+      subtitle: `TIER ${w.weaponTier} · ${getWeaponAmmoLabel(w)}`,
       weaponUniqueId: w.uniqueId,
       accentColor: w.weaponTier >= 5 ? '#ff9c2a' : w.weaponTier >= 4 ? '#c77dff' : '#38e0ff',
     });
@@ -790,7 +790,7 @@ export class Overlays {
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:6px;">
           <span class="kf-pill kf-pill-cyan">TIER ${def.weaponTier}</span>
-          <span class="kf-pill">${AMMO_NAMES[def.ammoType]}</span>
+          <span class="kf-pill">${getWeaponAmmoLabel(def)}</span>
           ${weaponReflectsProjectiles(def) ? '<span class="kf-pill kf-pill-reflect">REFLECTS SHOTS</span>' : ''}
           <span class="kf-pill ${inst.golden ? 'kf-pill-gold' : ''}">${inst.golden ? 'GOLDEN +35% DMG' : 'STANDARD FRAME'}</span>
         </div>
@@ -1033,7 +1033,6 @@ export class Overlays {
     const modOffers = state.shopOffers.filter((o) => resolveStall(o) === 'mods');
 
     const TIER_COLS = ['#92a6bf', '#c4d2e0', '#3df299', '#38e0ff', '#c278ff', '#ff9c2a', '#ff3d5e'];
-    const AMMO_SHORT = ['MEL', 'BUL', 'SHL', 'BLT', 'NRG', 'EXP'];
     const activeDevice = controllerStatus?.activeDevice ?? 'keyboard';
     const leaveKey =
       activeDevice === 'touch'
@@ -1261,7 +1260,7 @@ export class Overlays {
             <div class="kf-shop-insp-title">
               <div class="kf-shop-insp-name-row">
                 <strong style="color:${tierCol};">${wDef.name}</strong>
-                <span class="kf-pill">T${wDef.weaponTier} · ${AMMO_NAMES[wDef.ammoType]}</span>
+                <span class="kf-pill">T${wDef.weaponTier} · ${getWeaponAmmoLabel(wDef)}</span>
                 ${reflects ? '<span class="kf-pill kf-pill-reflect">REFLECTS SHOTS</span>' : ''}
               </div>
               <div class="kf-shop-insp-sub">Compared live against ${activeDef ? activeDef.name : 'empty slot'}</div>
@@ -1415,7 +1414,7 @@ export class Overlays {
       btn.innerHTML = `
         <div class="kf-shop-wep-top">
           <span class="kf-shop-stars" style="color:${tierCol};">${stars}</span>
-          <span class="kf-shop-ammo-tag">${AMMO_SHORT[wDef.ammoType]}</span>
+          <span class="kf-shop-ammo-tag">${getWeaponAmmoLabel(wDef, true)}</span>
         </div>
         <div class="kf-shop-wep-art">
           ${thumb ? `<img class="kf-pixel-img" src="${thumb}" width="60" height="30" alt="${wDef.name}">` : svgIcon('weapondex', 20)}

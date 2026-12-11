@@ -36,6 +36,7 @@ import {
   getOutcastDef,
   getSkillNodesForOutcast,
   getSkinDef,
+  getWeaponAmmoLabel,
   getWeaponDef,
 } from '../data/index.js';
 import { computeRunModifiers } from '../sim/index.js';
@@ -1371,7 +1372,7 @@ export class HubUi {
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               <strong style="font-family:var(--kf-font-display);font-size:16px;letter-spacing:0.08em;color:#fff;">${w.name}</strong>
               <span class="kf-pill" style="border-color:${tierCol};color:${tierCol};">TIER ${w.weaponTier}</span>
-              <span class="kf-pill kf-pill-cyan">${AMMO_NAMES[w.ammoType]}</span>
+              <span class="kf-pill kf-pill-cyan">${getWeaponAmmoLabel(w)}</span>
               ${isPureMelee ? '' : `<span class="kf-pill">${w.class === 1 ? 'MELEE' : 'RANGED'}</span>`}
               <span class="kf-pill ${seen ? 'kf-pill-emerald' : ''}">${seen ? 'DISCOVERED' : 'UNSEEN'}</span>
               ${elems.map((e) => `<span class="kf-pill kf-pill-gold">${e}</span>`).join('')}
@@ -1510,7 +1511,7 @@ export class HubUi {
             <span class="kf-pill" style="font-size:9px;padding:1px 5px;border-color:${tierCol};color:${tierCol};">T${w.weaponTier}</span>
           </div>
           <div style="font-family:var(--kf-font);font-size:9.5px;color:var(--kf-text-dim);">
-            #${w.uniqueId} · ${AMMO_NAMES[w.ammoType]}${w.ammoType === 0 && w.class === 1 ? '' : ` · ${w.class === 1 ? 'MELEE' : 'RANGED'}`}
+            #${w.uniqueId} · ${getWeaponAmmoLabel(w)}${w.ammoType === 0 && w.class === 1 ? '' : ` · ${w.class === 1 ? 'MELEE' : 'RANGED'}`}
           </div>
           <div style="font-family:var(--kf-font);font-size:9.5px;color:var(--kf-text-muted);">
             DMG <strong style="color:#dce8f8;">${w.baseDamage}</strong> · ${rof}/s · ${w.price}G

@@ -3,7 +3,7 @@
 // ============================================================================
 // Pure declarative data — zero DOM globals, deterministic, zero raw asset paths.
 
-import type { WeaponDef, WeaponTier } from '../contracts/index.js';
+import { AMMO_NAMES, type WeaponDef, type WeaponTier } from '../contracts/index.js';
 
 export const WEAPONS: readonly WeaponDef[] = [
   {
@@ -18398,6 +18398,30 @@ export function getWeaponDef(uniqueId: number): WeaponDef {
 
 export function weaponReflectsProjectiles(def: WeaponDef): boolean {
   return Boolean(def.reflectsProjectiles ?? (def.class === 1 && def.firingAnimationStyle === 1));
+}
+
+const AMMO_SHORT_NAMES: readonly [string, string, string, string, string, string] = [
+  'MEL',
+  'BUL',
+  'SHL',
+  'BLT',
+  'NRG',
+  'EXP',
+];
+
+/**
+ * Returns the player-facing ammo label for a weapon. Zero-ammo ranged firearms
+ * (`class === 0 && ammoType === 0`, e.g. AIR PISTOL / RIFLE / CANNON / MINIGUN)
+ * display `AIR` instead of inheriting the slot-0 `MELEE` / `MEL` label.
+ */
+export function getWeaponAmmoLabel(
+  weapon: Pick<WeaponDef, 'class' | 'ammoType'>,
+  compact = false,
+): string {
+  if (weapon.class === 0 && weapon.ammoType === 0) {
+    return 'AIR';
+  }
+  return compact ? AMMO_SHORT_NAMES[weapon.ammoType] : AMMO_NAMES[weapon.ammoType];
 }
 
 export function getWeaponsByTier(tier: WeaponTier): WeaponDef[] {

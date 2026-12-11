@@ -19,30 +19,34 @@ import { describe, expect, it } from 'vitest';
 import { selectWeaponArchetypeKey } from '../src/assets/index.js';
 import { OVERWORLD_NODES, WEAPONS } from '../src/data/index.js';
 import {
+  OVERWORLD_ACT_MAP_SRCS,
   OVERWORLD_MAP_ANCHORS,
-  OVERWORLD_MAP_SRC,
   classifyOverworldEdgeState,
   classifyOverworldNodeState,
   getOverworldEdgeStyle,
+  getOverworldMapAct,
   shouldPulseOverworldNode,
+  type OverworldMapAct,
 } from '../src/ui/overworldUi.js';
 
 const ROOT = process.cwd();
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 describe('Wave 2C — Full-Bleed Pixel-Art Overworld, Norse UI Shell & Micro-Nits', () => {
-  it('ships a non-empty valid 540x960 builtin-overworld-map.png asset', () => {
-    const mapPath = path.resolve(ROOT, 'public/art/builtin-overworld-map.png');
-    expect(fs.existsSync(mapPath)).toBe(true);
-    const buf = fs.readFileSync(mapPath);
-    expect(buf.length).toBeGreaterThan(1024);
-    expect(buf.subarray(0, 8).equals(PNG_SIGNATURE)).toBe(true);
-    expect(buf.toString('ascii', 12, 16)).toBe('IHDR');
-    const width = buf.readUInt32BE(16);
-    const height = buf.readUInt32BE(20);
-    expect(width).toBe(540);
-    expect(height).toBe(960);
-    expect(OVERWORLD_MAP_SRC).toContain('builtin-overworld-map.png');
+  it('ships valid 640x360 panoramic Act I-III overworld PNG assets (retiring legacy 9:16 map)', () => {
+    for (const act of [1, 2, 3] as const satisfies readonly OverworldMapAct[]) {
+      const fileName = `builtin-overworld-act${act}.png`;
+      const mapPath = path.resolve(ROOT, 'public/art', fileName);
+      expect(fs.existsSync(mapPath), `Missing ${fileName}`).toBe(true);
+      const buf = fs.readFileSync(mapPath);
+      expect(buf.length).toBeGreaterThan(1024);
+      expect(buf.subarray(0, 8).equals(PNG_SIGNATURE)).toBe(true);
+      expect(buf.toString('ascii', 12, 16)).toBe('IHDR');
+      expect(buf.readUInt32BE(16)).toBe(640);
+      expect(buf.readUInt32BE(20)).toBe(360);
+      expect(OVERWORLD_ACT_MAP_SRCS[act]).toContain(fileName);
+    }
+    expect(fs.existsSync(path.resolve(ROOT, 'public/art/builtin-overworld-map.png'))).toBe(false);
   });
 
   it('packs dedicated wep_hammer and wep_hammer_gold silhouettes distinct from wep_axe', () => {
@@ -105,32 +109,41 @@ describe('Wave 2C — Full-Bleed Pixel-Art Overworld, Norse UI Shell & Micro-Nit
     const cleared = new Set(['act0_hub']);
     const unlocked = new Set(['act0_hub', 'act0_weaponshop', 'act0_easytraining', 'act1_canyon']);
 
-    const coords: Array<{ id: string; px: number; py: number; act: number }> = [];
+    const byMapAct = new Map<OverworldMapAct, Array<{ id: string; nx: number; ny: number }>>();
     for (const node of OVERWORLD_NODES) {
       const anchor = OVERWORLD_MAP_ANCHORS[node.id];
       expect(anchor, `Missing map anchor for ${node.id}`).toBeDefined();
       const [nx, ny] = anchor;
       expect(nx).toBeGreaterThanOrEqual(0.12);
       expect(nx).toBeLessThanOrEqual(0.90);
-      expect(ny).toBeGreaterThanOrEqual(0.12);
-      expect(ny).toBeLessThanOrEqual(0.92);
-      coords.push({ id: node.id, px: nx * 540, py: ny * 960, act: node.act });
+      expect(ny).toBeGreaterThanOrEqual(0.14);
+      expect(ny).toBeLessThanOrEqual(0.84);
+      const mapAct = getOverworldMapAct(node.act);
+      const list = byMapAct.get(mapAct) ?? [];
+      list.push({ id: node.id, nx, ny });
+      byMapAct.set(mapAct, list);
 
       const st = classifyOverworldNodeState(node.id, cleared, unlocked);
       expect(['completed', 'reachable', 'locked']).toContain(st);
       expect(shouldPulseOverworldNode(node.id, st, 'act1_canyon')).toBe(node.id === 'act1_canyon');
     }
 
-    // Verify vertical terrain band progression (Act III north -> Act 0 south)
-    expect(OVERWORLD_MAP_ANCHORS.act3_shrine[1]).toBeLessThan(OVERWORLD_MAP_ANCHORS.act2_losttemple[1]);
-    expect(OVERWORLD_MAP_ANCHORS.act2_helheim[1]).toBeLessThan(OVERWORLD_MAP_ANCHORS.act1_jotunheim[1]);
-    expect(OVERWORLD_MAP_ANCHORS.act1_canyon[1]).toBeLessThan(OVERWORLD_MAP_ANCHORS.act0_hub[1]);
+    // Verify West -> East progression within each panoramic Act island
+    expect(OVERWORLD_MAP_ANCHORS.act0_hub[0]).toBeLessThan(OVERWORLD_MAP_ANCHORS.act1_canyon[0]);
+    expect(OVERWORLD_MAP_ANCHORS.act1_canyon[0]).toBeLessThan(OVERWORLD_MAP_ANCHORS.act1_darkcity[0]);
+    expect(OVERWORLD_MAP_ANCHORS.act2_forest[0]).toBeLessThan(OVERWORLD_MAP_ANCHORS.act2_helheim[0]);
+    expect(OVERWORLD_MAP_ANCHORS.act3_ashwastes[0]).toBeLessThan(OVERWORLD_MAP_ANCHORS.act3_shrine[0]);
 
-    // Verify generous spacing across all node pairs on 540x960 grid (no overlapping pins)
-    for (let i = 0; i < coords.length; i++) {
-      for (let j = i + 1; j < coords.length; j++) {
-        const d = Math.hypot(coords[i].px - coords[j].px, coords[i].py - coords[j].py);
-        expect(d, `Pins too close: ${coords[i].id} and ${coords[j].id} (${d.toFixed(1)}px)`).toBeGreaterThanOrEqual(36);
+    // Verify generous spacing across every pair of nodes on the same Act map
+    for (const [mapAct, coords] of byMapAct.entries()) {
+      for (let i = 0; i < coords.length; i++) {
+        for (let j = i + 1; j < coords.length; j++) {
+          const d = Math.hypot(coords[i].nx - coords[j].nx, coords[i].ny - coords[j].ny);
+          expect(
+            d,
+            `Act ${mapAct} pins too close: ${coords[i].id} and ${coords[j].id} (${(d * 100).toFixed(2)}%)`,
+          ).toBeGreaterThanOrEqual(0.075);
+        }
       }
     }
 

@@ -37,11 +37,25 @@ import {
   OVERWORLD_NODES,
   WEAPON_BY_UNIQUE_ID,
   getBiomePalette,
+  MOD_BY_ID,
   getBossDef,
   getOutcastDef,
   getSkinDef,
   getWeaponDef,
 } from '../data/index.js';
+
+export function grantValidatedMod(
+  state: SimState,
+  modId: string,
+  attachToActive = true,
+): boolean {
+  if (!MOD_BY_ID.has(modId)) return false;
+  state.player.backpackMods.push(modId);
+  if (attachToActive) {
+    attachModToWeapon(state, modId, state.player.activeSlot);
+  }
+  return true;
+}
 import {
   allocateSkillNode,
   attachModToWeapon,
@@ -1138,13 +1152,15 @@ export class GameApp {
         this.saveManager.recordDiscoveredWeapon(uniqueId);
         this.flushSimEvents();
       },
-      grantMod: (modId: string, attachToActive = true) => {
-        this.state.player.backpackMods.push(modId);
+      grantMod: (modId: string, attachToActive = true): boolean => {
+        if (!grantValidatedMod(this.state, modId, attachToActive)) {
+          return false;
+        }
         if (attachToActive) {
-          attachModToWeapon(this.state, modId, this.state.player.activeSlot);
           this.saveManager.evaluateChallenges(this.state);
         }
         this.flushSimEvents();
+        return true;
       },
       grantResources: (opts) => {
         const p = this.state.player;
