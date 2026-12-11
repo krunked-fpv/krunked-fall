@@ -4,6 +4,7 @@
 // Locks every P0/P1 fix from swarm-probe directly to its repro seed & sequence.
 
 import { describe, expect, it } from 'vitest';
+import type { SimState } from '../src/contracts/index.js';
 import {
   MODS,
   WEAPONS,
@@ -39,6 +40,26 @@ function skipPortIn(state: ReturnType<typeof createInitialSimState>): void {
   for (let i = 0; i < 90; i++) {
     stepSim(state, createNeutralInput());
   }
+}
+
+function cloneSimStateViaJson(state: SimState): SimState {
+  const parsed = JSON.parse(JSON.stringify(state)) as SimState;
+  const rawTiles = parsed.map.tiles as unknown as Record<string, number>;
+  const rawTileHp = parsed.map.tileHp as unknown as Record<string, number>;
+  const rawTileMaxHp = parsed.map.tileMaxHp as unknown as Record<string, number>;
+  const tileLen = state.map.tiles.length;
+  const tiles = new Uint8Array(tileLen);
+  const tileHp = new Uint16Array(tileLen);
+  const tileMaxHp = new Uint16Array(tileLen);
+  for (let i = 0; i < tileLen; i++) {
+    tiles[i] = rawTiles[i] ?? 0;
+    tileHp[i] = rawTileHp[i] ?? 0;
+    tileMaxHp[i] = rawTileMaxHp[i] ?? 0;
+  }
+  parsed.map.tiles = tiles;
+  parsed.map.tileHp = tileHp;
+  parsed.map.tileMaxHp = tileMaxHp;
+  return parsed;
 }
 
 describe('Playtest Swarm Sprint 1 — P0/P1 Seed-Locked Regressions', () => {
@@ -504,5 +525,197 @@ describe('Playtest Swarm Sprint 1 — P0/P1 Seed-Locked Regressions', () => {
       return hashSimState(st);
     };
     expect(replay()).toBe(replay());
+  });
+
+  it('[Seed 4230] never evicts golden or modded ground weapons at MAX_PICKUPS and preserves swaps in-place', () => {
+    const s = createInitialSimState(4230, 'britta');
+    enterNode(s, 'act1_canyon');
+    skipPortIn(s);
+    s.enemies.length = 0;
+    attachModToWeapon(s, 'rune_ragnarok', 0, false);
+    s.player.weapons[0].golden = true;
+
+    s.pickups.length = 0;
+    // Saturate all MAX_PICKUPS slots with alternating golden weapons and modded weapons
+    for (let i = 0; i < MAX_PICKUPS; i++) {
+      const isGolden = i % 2 === 0;
+      const offsetX = i === 0 ? 0 : 120;
+      spawnPickup(s, 'weapon', s.player.x + offsetX, s.player.y, {
+        weaponUniqueId: isGolden ? 1028 : 1015,
+        golden: isGolden,
+        mods: isGolden ? [] : ['mod_turbo'],
+        vx: 0,
+        vy: 0,
+      });
+    }
+    expect(s.pickups).toHaveLength(MAX_PICKUPS);
+    const protectedIdsBefore = s.pickups.map((pk) => pk.id);
+
+    // 1. Ambient weapon or mod spawn at saturation must refuse eviction rather than deleting golden/modded gear
+    expect(spawnPickup(s, 'weapon', s.player.x + 40, s.player.y, { weaponUniqueId: 1015 })).toBeNull();
+    expect(spawnPickup(s, 'mod', s.player.x + 40, s.player.y, { modId: 'mod_firerune' })).toBeNull();
+    expect(s.pickups.map((pk) => pk.id)).toEqual(protectedIdsBefore);
+
+    // 2. Detaching active weapon's mod at full golden/modded saturation stashes cleanly to backpack without evicting any floor weapon
+    for (let t = 0; t < MOD_DETACH_HOLD_TICKS + 2; t++) {
+      stepSim(s, { ...createNeutralInput(), detachModHeld: true });
+    }
+    expect(s.player.weapons[0].mods).not.toContain('rune_ragnarok');
+    expect(s.player.backpackMods).toContain('rune_ragnarok');
+    expect(s.pickups.map((pk) => pk.id)).toEqual(protectedIdsBefore);
+
+    // 3. Re-attach a mod and swap [E] with ground weapon #0 at full MAX_PICKUPS:
+    //    must keep all 95 other golden/modded weapons intact AND place the swapped golden+modded weapon in slot #0's place
+    attachModToWeapon(s, 'rune_ragnarok', 0, true);
+    const targetGroundId = s.pickups[0].id;
+    const otherProtectedIds = s.pickups.slice(1).map((pk) => pk.id);
+    const heldUid = s.player.weapons[0].uniqueId;
+    stepSim(s, { ...createNeutralInput(), interactPressed: true });
+
+    expect(s.pickups).toHaveLength(MAX_PICKUPS);
+    expect(s.pickups.some((pk) => pk.id === targetGroundId)).toBe(false);
+    for (const pid of otherProtectedIds) {
+      expect(s.pickups.some((pk) => pk.id === pid)).toBe(true);
+    }
+    const droppedSwapped = s.pickups.find(
+      (pk) =>
+        pk.kind === 'weapon' &&
+        pk.weaponUniqueId === heldUid &&
+        pk.golden === true &&
+        pk.mods?.includes('rune_ragnarok'),
+    );
+    expect(droppedSwapped).toBeDefined();
+  });
+
+  it('[Seed 4231] keeps shop, campfire, shield debt & contact cooldowns inside SimState across clones and hashSimState', () => {
+    // 1. Shop stock cache & upgrade purchase caps survive structuredClone & JSON reconstruction and affect hashSimState
+    const shopState = createInitialSimState(4231, 'britta');
+    enterNode(shopState, 'act1_canyon');
+    shopState.player.gold = 10000;
+    enterNode(shopState, 'act0_weaponshop');
+    const hashBeforeBuy = hashSimState(shopState);
+    expect(buyShopOffer(shopState, 'shop_upg_max_hp')).toBe(true);
+    const hashAfterBuy = hashSimState(shopState);
+    expect(hashAfterBuy).not.toBe(hashBeforeBuy);
+
+    const shopJsonClone = cloneSimStateViaJson(shopState);
+    const shopStructClone = structuredClone(shopState);
+    expect(hashSimState(shopJsonClone)).toBe(hashAfterBuy);
+    expect(hashSimState(shopStructClone)).toBe(hashAfterBuy);
+
+    // Re-entering shop on cloned states cannot reroll stock or re-buy VALKYRIE HEART in the same room
+    enterNode(shopJsonClone, 'act0_weaponshop');
+    expect(buyShopOffer(shopJsonClone, 'shop_upg_max_hp')).toBe(false);
+    expect(shopJsonClone.shopOffers.map((o) => o.id)).toEqual(shopState.shopOffers.map((o) => o.id));
+
+    // Advance 3 rooms on cloned state: only 3 more buys allowed (total cap 4, since 1 was bought pre-clone)
+    for (let step = 0; step < 4; step++) {
+      shopStructClone.runStats.roomsCleared += 1;
+      enterNode(shopStructClone, 'act0_weaponshop');
+      const bought = buyShopOffer(shopStructClone, 'shop_upg_max_hp');
+      expect(bought).toBe(step < 3);
+    }
+
+    // 2. Campfire claimed rewards survive clone & change hashSimState
+    const campState = createInitialSimState(4232, 'britta');
+    enterNode(campState, 'act1_campfire');
+    const hashBeforeCamp = hashSimState(campState);
+    expect(useCampfireAction(campState, 'skill')).toBe(true);
+    const hashAfterCamp = hashSimState(campState);
+    expect(hashAfterCamp).not.toBe(hashBeforeCamp);
+
+    const campClone = cloneSimStateViaJson(campState);
+    expect(hashSimState(campClone)).toBe(hashAfterCamp);
+    enterNode(campClone, 'act1_campfire');
+    expect(useCampfireAction(campClone, 'skill')).toBe(false);
+
+    // 3. Shield damage debt survives clone while swapped to an unshielded weapon & affects hashSimState
+    const shieldState = createInitialSimState(4233, 'britta');
+    enterNode(shieldState, 'act1_canyon');
+    skipPortIn(shieldState);
+    attachModToWeapon(shieldState, 'rune_shield', 0, false);
+    shieldState.player.iframes = 0;
+    applyDamageToPlayer(shieldState, 20, shieldState.player.x + 10, shieldState.player.y);
+    const remainingShield = shieldState.player.shield;
+    expect(remainingShield).toBeLessThan(25);
+
+    // Swap to slot 1 so visible shield & maxShield are both 0
+    stepSim(shieldState, { ...createNeutralInput(), swapWeaponPressed: true });
+    expect(shieldState.player.shield).toBe(0);
+    expect(shieldState.player.maxShield).toBe(0);
+
+    const shieldClone = cloneSimStateViaJson(shieldState);
+    expect(hashSimState(shieldClone)).toBe(hashSimState(shieldState));
+
+    // A state with zeroed shield debt MUST hash differently even with identical visible shield=0/0
+    const zeroDebtVariant = structuredClone(shieldState);
+    zeroDebtVariant.player.shieldDamageDebt = 0;
+    expect(hashSimState(zeroDebtVariant)).not.toBe(hashSimState(shieldState));
+
+    // Swapping back to slot 0 on cloned state must NOT refill shield above remainingShield
+    stepSim(shieldClone, { ...createNeutralInput(), swapWeaponPressed: true });
+    expect(shieldClone.player.shield).toBe(remainingShield);
+
+    // 4. Contact-hit cooldowns survive clone mid-dash & produce identical next-tick outcome and hash
+    const dashState = createInitialSimState(4234, 'britta');
+    enterNode(dashState, 'act1_darkcity');
+    skipPortIn(dashState);
+    const boss = dashState.enemies.find((e) => e.isBoss)!;
+    dashState.player.x = boss.x - 16;
+    dashState.player.y = boss.y;
+    const hashBeforeDashHit = hashSimState(dashState);
+
+    // Trigger dash and step until first dash contact lands on boss
+    stepSim(dashState, { ...createNeutralInput(), abilityPressed: true, moveX: 1 });
+    let hitLanded = false;
+    for (let t = 0; t < 10 && !hitLanded; t++) {
+      for (const ev of drainSimEvents(dashState)) {
+        if (ev.type === 'enemy_hit') hitLanded = true;
+      }
+      if (!hitLanded) {
+        stepSim(dashState, createNeutralInput());
+      }
+    }
+    expect(hitLanded).toBe(true);
+    expect(hashSimState(dashState)).not.toBe(hashBeforeDashHit);
+    expect(Object.keys(dashState.contactHitLastTicks ?? {}).length).toBeGreaterThan(0);
+
+    const dashClone = cloneSimStateViaJson(dashState);
+    expect(hashSimState(dashClone)).toBe(hashSimState(dashState));
+
+    // Force player directly onto boss on both original & clone during remaining dash ticks -> zero extra contact hits!
+    const hpAfterFirstHit = dashState.enemies.find((e) => e.isBoss)!.hp;
+    for (let t = 0; t < 4; t++) {
+      const bOrig = dashState.enemies.find((e) => e.isBoss)!;
+      const bClone = dashClone.enemies.find((e) => e.isBoss)!;
+      dashState.player.x = bOrig.x;
+      dashState.player.y = bOrig.y;
+      dashClone.player.x = bClone.x;
+      dashClone.player.y = bClone.y;
+      stepSim(dashState, createNeutralInput());
+      stepSim(dashClone, createNeutralInput());
+    }
+    expect(dashClone.enemies.find((e) => e.isBoss)!.hp).toBe(hpAfterFirstHit);
+    expect(hashSimState(dashClone)).toBe(hashSimState(dashState));
+
+    // 5. Second Chance once-per-run revive & combatDryTicks survive JSON clone and affect hashSimState
+    const reviveState = createInitialSimState(4235, 'britta');
+    enterNode(reviveState, 'act1_canyon');
+    skipPortIn(reviveState);
+    reviveState.skillRanks['skill_second_chance'] = 1;
+    reviveState.player.iframes = 0;
+    applyDamageToPlayer(reviveState, reviveState.player.maxHp + 500, reviveState.player.x + 10, reviveState.player.y);
+    expect(reviveState.screenMode).toBe('combat');
+    expect(reviveState.player.secondChanceUsed).toBe(true);
+
+    const reviveClone = cloneSimStateViaJson(reviveState);
+    expect(hashSimState(reviveClone)).toBe(hashSimState(reviveState));
+    const resetReviveVariant = structuredClone(reviveState);
+    resetReviveVariant.player.secondChanceUsed = false;
+    expect(hashSimState(resetReviveVariant)).not.toBe(hashSimState(reviveState));
+
+    reviveClone.player.iframes = 0;
+    applyDamageToPlayer(reviveClone, reviveClone.player.maxHp + 500, reviveClone.player.x + 10, reviveClone.player.y);
+    expect(reviveClone.screenMode).toBe('gameover');
   });
 });

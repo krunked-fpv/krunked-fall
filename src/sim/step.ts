@@ -15,7 +15,7 @@ import {
   type InputFrame,
   type OutcastId,
   type PlayerState,
-  type ShopOffer,
+  type ShopUpgradeCounts,
   type SimEvent,
   type SimState,
   type SkinId,
@@ -82,7 +82,6 @@ import {
   generateHubLayout,
   generateNodeMap,
   generateShopOffers,
-  type ShopUpgradeCounts,
 } from './worldgen.js';
 
 export const BASE_MAX_AMMO: readonly [number, number, number, number, number, number] = [
@@ -203,32 +202,20 @@ function startRoomPortIn(state: SimState, node: BiomeNodeDef): void {
   });
 }
 
-// Deterministic per-SimState counter tracking consecutive ticks with all equipped weapons dry in combat
-const combatDryTicksMap = new WeakMap<SimState, number>();
 const EMERGENCY_RESUPPLY_DRY_TICKS = 360;
 
-// Deterministic per-SimState trackers preventing infinite shop re-entry rerolls/stacking
-// and infinite campfire permanent reward farming.
-const shopStockCache = new WeakMap<SimState, { key: string; offers: ShopOffer[] }>();
-const shopUpgradeBuysMap = new WeakMap<SimState, ShopUpgradeCounts>();
-const campfireClaimedMap = new WeakMap<SimState, Set<string>>();
-
 function getShopUpgradeBuys(state: SimState): ShopUpgradeCounts {
-  let counts = shopUpgradeBuysMap.get(state);
-  if (!counts) {
-    counts = { maxHp: 0, dash: 0, ammoCap: 0, power: 0 };
-    shopUpgradeBuysMap.set(state, counts);
+  if (!state.shopUpgradeBuys) {
+    state.shopUpgradeBuys = { maxHp: 0, dash: 0, ammoCap: 0, power: 0 };
   }
-  return counts;
+  return state.shopUpgradeBuys;
 }
 
-function getCampfireClaimedSet(state: SimState): Set<string> {
-  let set = campfireClaimedMap.get(state);
-  if (!set) {
-    set = new Set<string>();
-    campfireClaimedMap.set(state, set);
+function getCampfireClaimedList(state: SimState): string[] {
+  if (!state.claimedCampfireRewards) {
+    state.claimedCampfireRewards = [];
   }
-  return set;
+  return state.claimedCampfireRewards;
 }
 
 function spawnArenaAmmoSupplies(
@@ -479,6 +466,8 @@ export function createInitialSimState(
     postDashBonusTicks: 0,
     shopCritBonus: 0,
     shopAmmoCapBonus: 0,
+    shieldDamageDebt: 0,
+    secondChanceUsed: false,
   };
 
   const state: SimState = {
@@ -507,6 +496,12 @@ export function createInitialSimState(
     activeBossId: null,
     bossHazards: createEmptyBossHazards(),
     shopOffers: [],
+    shopStockCache: null,
+    shopUpgradeBuys: { maxHp: 0, dash: 0, ammoCap: 0, power: 0 },
+    claimedCampfireRewards: [],
+    contactHitLastTicks: {},
+    combatDryTicks: 0,
+    lastKillHitstopTick: -999,
     camera: {
       x: hubWorld.map.spawnX,
       y: hubWorld.map.spawnY,
@@ -571,7 +566,7 @@ export function drainSimEvents(state: SimState): SimEvent[] {
  */
 export function enterHub(state: SimState): SimState {
   const hubWorld = generateHubLayout();
-  combatDryTicksMap.set(state, 0);
+  state.combatDryTicks = 0;
   resetShieldDamageDebt(state);
   resetContactCooldowns(state);
   state.screenMode = 'hub';
@@ -644,7 +639,8 @@ export function enterHub(state: SimState): SimState {
  * Transitions cleanly to the Bifrost Overworld Map screen.
  */
 export function enterOverworld(state: SimState): SimState {
-  combatDryTicksMap.set(state, 0);
+  state.combatDryTicks = 0;
+  resetContactCooldowns(state);
   state.screenMode = 'overworld';
   state.hubPanel = 'none';
   state.paused = false;
@@ -683,7 +679,7 @@ export function enterNode(state: SimState, nodeId: string): SimState {
   }
 
   const prevAct = state.act;
-  combatDryTicksMap.set(state, 0);
+  state.combatDryTicks = 0;
   resetShieldDamageDebt(state);
   resetContactCooldowns(state);
   state.currentNodeId = node.id;
@@ -740,12 +736,12 @@ export function enterNode(state: SimState, nodeId: string): SimState {
     state.screenMode = 'shop';
     state.map.exitUnlocked = true;
     const stockKey = `${state.act}:${state.loopCount}:${state.runStats.roomsCleared}`;
-    const cached = shopStockCache.get(state);
+    const cached = state.shopStockCache;
     if (cached && cached.key === stockKey) {
       state.shopOffers = cached.offers;
     } else {
       const freshOffers = generateShopOffers(state, getShopUpgradeBuys(state));
-      shopStockCache.set(state, { key: stockKey, offers: freshOffers });
+      state.shopStockCache = { key: stockKey, offers: freshOffers };
       state.shopOffers = freshOffers;
     }
     markNodeCleared(state, node.id);
@@ -892,6 +888,7 @@ export function setPlayerOutcast(
   p.activeSlot = 0;
 
   state.companions.length = 0;
+  resetShieldDamageDebt(state);
   const activeStats = computeEffectiveWeaponStats(
     getWeaponDef(p.weapons[0].uniqueId),
     p.weapons[0].mods,
@@ -1095,6 +1092,10 @@ export function buyShopOffer(state: SimState, offerId: string): boolean {
 
   p.gold -= offer.price;
   offer.purchased = true;
+  if (state.shopStockCache && state.shopStockCache.offers !== state.shopOffers) {
+    const cachedOffer = state.shopStockCache.offers.find((o) => o.id === offer.id);
+    if (cachedOffer) cachedOffer.purchased = true;
+  }
 
   switch (offer.kind) {
     case 'weapon': {
@@ -1193,10 +1194,10 @@ export function useCampfireAction(
   action: 'heal' | 'ammo' | 'upgrade' | 'skill',
 ): boolean {
   const p = state.player;
-  const claimed = getCampfireClaimedSet(state);
+  const claimed = getCampfireClaimedList(state);
   const rewardKey = `${state.loopCount}:${state.currentNodeId}:${action}`;
 
-  if ((action === 'skill' || action === 'upgrade') && claimed.has(rewardKey)) {
+  if ((action === 'skill' || action === 'upgrade') && claimed.includes(rewardKey)) {
     state.events.push({
       type: 'floating_text',
       x: p.x,
@@ -1224,7 +1225,7 @@ export function useCampfireAction(
       break;
     }
     case 'upgrade': {
-      claimed.add(rewardKey);
+      if (!claimed.includes(rewardKey)) claimed.push(rewardKey);
       const upgraded = upgradeWeaponGolden(state, p.activeSlot, true);
       if (!upgraded) {
         const bonusMod = pickRandomModForNode(state);
@@ -1240,7 +1241,7 @@ export function useCampfireAction(
       break;
     }
     case 'skill': {
-      claimed.add(rewardKey);
+      if (!claimed.includes(rewardKey)) claimed.push(rewardKey);
       p.skillPoints += 1;
       state.events.push({ type: 'floating_text', x: p.x, y: p.y - 16, text: '+1 SKILL POINT!', color: '#ffd700' });
       break;
@@ -1261,7 +1262,7 @@ export function useCampfireAction(
  */
 export function startNextLoop(state: SimState): SimState {
   state.loopCount += 1;
-  shopStockCache.delete(state);
+  state.shopStockCache = null;
   resetShieldDamageDebt(state);
   resetContactCooldowns(state);
   state.clearedNodeIds = ['act0_hub'];
@@ -1877,9 +1878,9 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
       return d.ammoType === 0 || p.ammo[d.ammoType] >= getSlotEffectiveAmmoCost(slot);
     };
     if (!canFireSlot(0) && !canFireSlot(1)) {
-      const nextDry = (combatDryTicksMap.get(state) ?? 0) + 1;
+      const nextDry = (state.combatDryTicks ?? 0) + 1;
       if (nextDry >= EMERGENCY_RESUPPLY_DRY_TICKS) {
-        combatDryTicksMap.set(state, 0);
+        state.combatDryTicks = 0;
         const targetSlot: 0 | 1 | null =
           activeDef.ammoType !== 0
             ? p.activeSlot
@@ -1913,13 +1914,13 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
           });
         }
       } else {
-        combatDryTicksMap.set(state, nextDry);
+        state.combatDryTicks = nextDry;
       }
     } else {
-      combatDryTicksMap.set(state, 0);
+      state.combatDryTicks = 0;
     }
   } else {
-    combatDryTicksMap.set(state, 0);
+    state.combatDryTicks = 0;
   }
 
   // 12. Anti-Camping Fimbulwinter Freeze Storm (combat only)

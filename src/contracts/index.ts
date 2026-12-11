@@ -604,6 +604,8 @@ export interface PlayerState {
   postDashBonusTicks?: number;
   shopCritBonus?: number;
   shopAmmoCapBonus?: number;
+  shieldDamageDebt?: number;
+  secondChanceUsed?: boolean;
 }
 
 export interface EnemyState {
@@ -680,6 +682,7 @@ export interface ProjectileState {
   ragnarokNova: boolean;
   sourceDefId?: string;
   sourceBossId?: BossId;
+  hitEnemyIds?: number[];
   color: string;
   spriteKey: string;
 }
@@ -782,6 +785,18 @@ export interface ShopOffer {
   weaponUniqueId?: number;
   modId?: string;
   purchased: boolean;
+}
+
+export interface ShopUpgradeCounts {
+  maxHp: number;
+  dash: number;
+  ammoCap: number;
+  power: number;
+}
+
+export interface ShopStockCache {
+  key: string;
+  offers: ShopOffer[];
 }
 
 export interface CameraState {
@@ -1006,6 +1021,12 @@ export interface SimState {
   activeBossId: BossId | null;
   bossHazards?: BossHazardState;
   shopOffers: ShopOffer[];
+  shopStockCache?: ShopStockCache | null;
+  shopUpgradeBuys?: ShopUpgradeCounts;
+  claimedCampfireRewards?: string[];
+  contactHitLastTicks?: Record<string, number>;
+  combatDryTicks?: number;
+  lastKillHitstopTick?: number;
   camera: CameraState;
   events: SimEvent[];
   runStats: RunStats;

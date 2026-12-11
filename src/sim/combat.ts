@@ -66,18 +66,16 @@ export const TACTICAL_POST_DASH_MULT = 1.28;
 export const TACTICAL_FLANK_MULT = 1.25;
 const CHAIN_AGGRO_RANGE = 58;
 
-// Pure per-instance tracking (GC'd automatically, deterministic per run)
-const projectileHitSets = new WeakMap<ProjectileState, Set<number>>();
-const secondChanceUsed = new WeakSet<SimState>();
-const lastKillHitstopTick = new WeakMap<SimState, number>();
+function hasHitEnemy(p: ProjectileState, enemyId: number): boolean {
+  return p.hitEnemyIds !== undefined && p.hitEnemyIds.includes(enemyId);
+}
 
-function getHitSet(p: ProjectileState): Set<number> {
-  let set = projectileHitSets.get(p);
-  if (!set) {
-    set = new Set<number>();
-    projectileHitSets.set(p, set);
+function recordHitEnemy(p: ProjectileState, enemyId: number): void {
+  if (!p.hitEnemyIds) {
+    p.hitEnemyIds = [enemyId];
+  } else if (!p.hitEnemyIds.includes(enemyId)) {
+    p.hitEnemyIds.push(enemyId);
   }
-  return set;
 }
 
 export function createEmptyStatus(): StatusEffects {
@@ -227,8 +225,9 @@ export function spawnPickup(
         pk.id !== opts.excludeEvictId &&
         (pk.kind === 'xp' || pk.kind === 'gold' || pk.kind === 'ammo'),
     );
-    // For critical player-initiated drops (mods / swapped weapons), fall back to
-    // opened chests, hp packs, or the oldest unmodded floor weapon.
+    // For critical player-initiated drops (mods / swapped weapons), fall back only to
+    // opened chests, hp packs, or the oldest plain (unmodded, non-golden) floor weapon.
+    // Never evict golden weapons, weapons carrying attached mods, loose mods, or unopened chests.
     if (evictIdx < 0 && (kind === 'mod' || kind === 'weapon')) {
       evictIdx = state.pickups.findIndex(
         (pk) =>
@@ -248,13 +247,6 @@ export function spawnPickup(
             pk.kind === 'weapon' &&
             (!pk.mods || pk.mods.length === 0) &&
             !pk.golden,
-        );
-      }
-      if (evictIdx < 0) {
-        evictIdx = state.pickups.findIndex(
-          (pk) =>
-            pk.id !== opts.excludeEvictId &&
-            pk.kind === 'weapon',
         );
       }
     }
@@ -748,12 +740,12 @@ function handleEnemyDeath(
 
   const activeDef = activeWeapon ? getWeaponDef(activeWeapon.uniqueId) : null;
   const isRapidFire = Boolean(activeDef && activeDef.class === 0 && activeDef.cooldown <= 8);
-  const ticksSinceKillStop = state.tick - (lastKillHitstopTick.get(state) ?? -999);
+  const ticksSinceKillStop = state.tick - (state.lastKillHitstopTick ?? -999);
 
   if (overkill) {
     if (!isRapidFire || ticksSinceKillStop >= 18) {
       triggerHitstop(state, 2);
-      lastKillHitstopTick.set(state, state.tick);
+      state.lastKillHitstopTick = state.tick;
     }
     addCameraTrauma(state, 0.16, dirX, dirY);
     if (chance(state, 0.2)) {
@@ -762,11 +754,11 @@ function handleEnemyDeath(
   } else if (element === 'explosive') {
     if (!isRapidFire || ticksSinceKillStop >= 18) {
       triggerHitstop(state, 2);
-      lastKillHitstopTick.set(state, state.tick);
+      state.lastKillHitstopTick = state.tick;
     }
   } else if (isDirectPlayerKill && !isRapidFire && ticksSinceKillStop >= 14) {
     triggerHitstop(state, 2);
-    lastKillHitstopTick.set(state, state.tick);
+    state.lastKillHitstopTick = state.tick;
   }
 
   // Handle split-on-death enemies (e.g., Draug -> Draug Limbs, Roach Eggs -> Roaches)
@@ -967,8 +959,8 @@ export function applyDamageToPlayer(
   if (p.hp <= 0) {
     // Second Chance skill revives once per run
     const reviveRatio = getSkillEffectValue(state.skillRanks, 'second_chance_ratio', 0);
-    if (reviveRatio > 0 && !secondChanceUsed.has(state)) {
-      secondChanceUsed.add(state);
+    if (reviveRatio > 0 && !p.secondChanceUsed) {
+      p.secondChanceUsed = true;
       p.hp = Math.max(1, Math.round(p.maxHp * reviveRatio));
       p.iframes = 90;
       triggerHitstop(state, 4);
@@ -1169,7 +1161,7 @@ function reflectEnemyProjectilesWithMelee(state: SimState): void {
       ep.maxLifeTicks = Math.max(ep.maxLifeTicks, ep.lifeTicks);
       ep.color = '#7ef9ff';
       ep.spriteKey = 'proj_energy';
-      projectileHitSets.delete(ep);
+      ep.hitEnemyIds = undefined;
 
       state.events.push({
         type: 'projectile_deflected',
@@ -1268,8 +1260,6 @@ export function stepProjectiles(state: SimState): void {
 
     // 2. Continuous swept segment-vs-circle entity intersection
     if (p.owner === 'player') {
-      const hitSet = getHitSet(p);
-
       // Melee cleave also damages destructible crates/walls along its reach
       if (p.isMelee) {
         damageTilesInRadius(state, nx, ny, Math.max(10, p.radius), Math.max(8, p.damage * 0.45));
@@ -1279,7 +1269,7 @@ export function stepProjectiles(state: SimState): void {
       const hits: Array<{ enemy: EnemyState; t: number; hx: number; hy: number }> = [];
       for (let j = 0; j < enemies.length; j++) {
         const e = enemies[j];
-        if (e.hp <= 0 || hitSet.has(e.id)) continue;
+        if (e.hp <= 0 || hasHitEnemy(p, e.id)) continue;
         const hit = sweepSegmentVsCircle(p.x, p.y, nx, ny, e.x, e.y, p.radius + e.radius);
         if (hit && hit.t <= maxEntityT + 1e-6) {
           if (p.isMelee) {
@@ -1307,7 +1297,7 @@ export function stepProjectiles(state: SimState): void {
 
       for (let hIdx = 0; hIdx < hits.length; hIdx++) {
         const h = hits[hIdx];
-        hitSet.add(h.enemy.id);
+        recordHitEnemy(p, h.enemy.id);
 
         state.events.push({
           type: 'projectile_hit',
@@ -1363,7 +1353,7 @@ export function stepProjectiles(state: SimState): void {
           let bestDSq = 145 * 145;
           for (let k = 0; k < enemies.length; k++) {
             const cand = enemies[k];
-            if (cand.hp <= 0 || hitSet.has(cand.id) || cand.id === h.enemy.id) continue;
+            if (cand.hp <= 0 || hasHitEnemy(p, cand.id) || cand.id === h.enemy.id) continue;
             const dSq = (cand.x - h.hx) * (cand.x - h.hx) + (cand.y - h.hy) * (cand.y - h.hy);
             if (dSq < bestDSq) {
               bestDSq = dSq;
@@ -1407,7 +1397,7 @@ export function stepProjectiles(state: SimState): void {
           p.damage = Math.round(p.damage * reflectMult);
           p.lifeTicks = Math.max(p.lifeTicks, 60);
           p.color = '#ff9f1c';
-          projectileHitSets.delete(p);
+          p.hitEnemyIds = undefined;
           state.events.push({
             type: 'projectile_deflected',
             x: hitP.x,
@@ -1956,14 +1946,24 @@ export function stepPickups(state: SimState, input: InputFrame): void {
     ? (findNearestFloorInteractable(state)?.id ?? -1)
     : -1;
 
-  const initialCount = state.pickups.length;
-  let writeIdx = 0;
-  for (let i = 0; i < initialCount; i++) {
-    const pk = state.pickups[i];
+  const initialPickups = state.pickups.slice();
+  const removePickup = (target: PickupState): void => {
+    const idx = state.pickups.indexOf(target);
+    if (idx >= 0) {
+      state.pickups.splice(idx, 1);
+    }
+  };
+
+  for (let i = 0; i < initialPickups.length; i++) {
+    const pk = initialPickups[i];
+    if (!state.pickups.includes(pk)) continue;
     pk.prevX = pk.x;
     pk.prevY = pk.y;
     pk.lifeTicks -= 1;
-    if (pk.lifeTicks <= 0) continue;
+    if (pk.lifeTicks <= 0) {
+      removePickup(pk);
+      continue;
+    }
 
     // Velocity damping + tilemap bounds containment
     if (Math.abs(pk.vx) > 0.05 || Math.abs(pk.vy) > 0.05) {
@@ -1998,25 +1998,26 @@ export function stepPickups(state: SimState, input: InputFrame): void {
       pk.y += (dy / dist) * pull;
     }
 
-    let remove = false;
     if (canAutoCollect && dist <= p.radius + 10) {
-      remove = collectPickupNow(state, pk);
+      if (collectPickupNow(state, pk)) {
+        removePickup(pk);
+      }
     } else if (isChest && !pk.opened && dist <= p.radius + 18) {
       collectPickupNow(state, pk);
-    } else if ((pk.kind === 'weapon' || pk.kind === 'mod') && pk.id === nearestInteractId) {
-      remove = collectPickupNow(state, pk);
-    }
-
-    if (!remove) {
-      state.pickups[writeIdx++] = pk;
+    } else if (pk.kind === 'weapon' && pk.id === nearestInteractId) {
+      // Remove the picked-up weapon first so the swapped-out weapon reclaims its slot
+      // even when MAX_PICKUPS is saturated with golden/modded weapons.
+      const prevIdx = state.pickups.indexOf(pk);
+      if (prevIdx >= 0) state.pickups.splice(prevIdx, 1);
+      if (!collectPickupNow(state, pk) && prevIdx >= 0) {
+        state.pickups.splice(prevIdx, 0, pk);
+      }
+    } else if (pk.kind === 'mod' && pk.id === nearestInteractId) {
+      if (collectPickupNow(state, pk)) {
+        removePickup(pk);
+      }
     }
   }
-
-  // Preserve any pickups spawned mid-pass (e.g. chest loot or swapped-out ground weapon)
-  for (let k = initialCount; k < state.pickups.length; k++) {
-    state.pickups[writeIdx++] = state.pickups[k];
-  }
-  state.pickups.length = writeIdx;
 
   // Process deterministic hold-to-detach ([F]) over ground weapon or active gun
   stepHoldModDetach(state, input);

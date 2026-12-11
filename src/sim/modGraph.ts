@@ -17,28 +17,19 @@ import {
 
 export const BASE_WEAPON_MOD_LIMIT = 4;
 
-// Per-SimState deterministic tracker for absorbed shield damage so swapping weapon
-// slots or detaching/reattaching shield mods cannot infinitely refill a damaged shield.
-const shieldDamageDebtMap = new WeakMap<SimState, number>();
-
 export function recordShieldDamage(state: SimState, absorbed: number): void {
   if (absorbed <= 0) return;
-  const prev = shieldDamageDebtMap.get(state) ?? 0;
-  shieldDamageDebtMap.set(state, prev + absorbed);
+  state.player.shieldDamageDebt = (state.player.shieldDamageDebt ?? 0) + absorbed;
 }
 
 export function recordShieldRegen(state: SimState, gained: number): void {
   if (gained <= 0) return;
-  const prev = shieldDamageDebtMap.get(state) ?? 0;
-  if (prev <= gained) {
-    shieldDamageDebtMap.set(state, 0);
-  } else {
-    shieldDamageDebtMap.set(state, prev - gained);
-  }
+  const prev = state.player.shieldDamageDebt ?? 0;
+  state.player.shieldDamageDebt = prev <= gained ? 0 : prev - gained;
 }
 
 export function resetShieldDamageDebt(state: SimState): void {
-  shieldDamageDebtMap.set(state, 0);
+  state.player.shieldDamageDebt = 0;
 }
 
 export interface EffectiveWeaponStats {
@@ -465,7 +456,7 @@ export function syncPlayerDerivedStats(
   p.armor = Math.max(0, activeStats.armorAdd);
   const nextMaxShield = Math.max(0, activeStats.shieldAdd);
   if (nextMaxShield > p.maxShield) {
-    const debt = shieldDamageDebtMap.get(state) ?? 0;
+    const debt = p.shieldDamageDebt ?? 0;
     const maxAllowed = Math.max(0, nextMaxShield - debt);
     p.shield = Math.min(maxAllowed, p.shield + (nextMaxShield - p.maxShield));
   }

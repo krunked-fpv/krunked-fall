@@ -34,32 +34,31 @@ import { damageTilesInRadius, findNearestWalkablePos } from './tilemap.js';
 export const INPUT_BUFFER_TICKS = 6;
 export const MAX_COMPANIONS = 16;
 
-// Dedicated deterministic per-source contact-hit cooldowns (decoupled from enemy.hitFlashTicks
-// so rapid-fire gunfire never cancels dash impacts and contact powers cannot melt bosses every 4 ticks).
-const contactHitLastTickMap = new WeakMap<SimState, Map<string, number>>();
-
+// Dedicated deterministic per-source contact-hit cooldowns stored on SimState
+// (decoupled from enemy.hitFlashTicks so rapid-fire gunfire never cancels dash
+// impacts and contact powers cannot melt bosses every 4 ticks).
 function canTriggerContactHit(
   state: SimState,
   sourceKey: string,
   enemyId: number,
   cooldownTicks: number,
 ): boolean {
-  let table = contactHitLastTickMap.get(state);
+  let table = state.contactHitLastTicks;
   if (!table) {
-    table = new Map<string, number>();
-    contactHitLastTickMap.set(state, table);
+    table = {};
+    state.contactHitLastTicks = table;
   }
   const key = `${sourceKey}:${enemyId}`;
-  const last = table.get(key);
+  const last = table[key];
   if (last !== undefined && state.tick - last < cooldownTicks) {
     return false;
   }
-  table.set(key, state.tick);
+  table[key] = state.tick;
   return true;
 }
 
 export function resetContactCooldowns(state: SimState): void {
-  contactHitLastTickMap.delete(state);
+  state.contactHitLastTicks = {};
 }
 
 function spawnCompanion(

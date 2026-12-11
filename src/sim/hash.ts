@@ -4,7 +4,7 @@
 // Produces a stable 8-character lowercase hex digest covering all gameplay-
 // relevant fields in SimState while excluding transient `events`.
 
-import type { SimState, WeaponInstance } from '../contracts/index.js';
+import type { ShopOffer, SimState, WeaponInstance } from '../contracts/index.js';
 
 const FNV_OFFSET_BASIS = 0x811c9dc5;
 const FNV_PRIME = 0x01000193;
@@ -72,6 +72,20 @@ function mixWeapon(h: number, w: WeaponInstance | null): number {
   return h;
 }
 
+function mixShopOffers(h: number, offers: readonly ShopOffer[]): number {
+  h = mixU32(h, offers.length);
+  for (let i = 0; i < offers.length; i++) {
+    const o = offers[i];
+    h = mixString(h, o.id);
+    h = mixString(h, o.kind);
+    h = mixU32(h, o.price);
+    h = mixU32(h, o.weaponUniqueId ?? 0);
+    h = mixString(h, o.modId ?? '');
+    h = mixByte(h, o.purchased ? 1 : 0);
+  }
+  return h;
+}
+
 /**
  * Computes a deterministic 32-bit FNV-1a hex digest over all authoritative
  * fields of `SimState` (excluding transient `state.events`).
@@ -100,6 +114,8 @@ export function hashSimState(state: SimState): string {
   h = mixU32(h, state.stageBannerTicks ?? 0);
   h = mixU32(h, state.combatQuietTicks ?? 0);
   h = mixU32(h, state.areaClearBeatTicks ?? 0);
+  h = mixU32(h, state.combatDryTicks ?? 0);
+  h = mixU32(h, (state.lastKillHitstopTick ?? -999) | 0);
   if (state.roomTransition) {
     h = mixByte(h, 1);
     h = mixString(h, state.roomTransition.phase);
@@ -167,6 +183,8 @@ export function hashSimState(state: SimState): string {
   h = mixFloat(h, p.damageDealt);
   h = mixFloat(h, p.shopCritBonus ?? 0);
   h = mixFloat(h, p.shopAmmoCapBonus ?? 0);
+  h = mixFloat(h, p.shieldDamageDebt ?? 0);
+  h = mixByte(h, p.secondChanceUsed ? 1 : 0);
   if (p.modDetach) {
     h = mixByte(h, 1);
     h = mixString(h, p.modDetach.targetKind);
@@ -221,6 +239,15 @@ export function hashSimState(state: SimState): string {
     h = mixU32(h, pr.lifeTicks);
     h = mixU32(h, pr.bouncesLeft);
     h = mixU32(h, pr.pierceLeft);
+    const hitIds = pr.hitEnemyIds;
+    if (hitIds && hitIds.length > 0) {
+      h = mixU32(h, hitIds.length);
+      for (let j = 0; j < hitIds.length; j++) {
+        h = mixU32(h, hitIds[j]);
+      }
+    } else {
+      h = mixU32(h, 0);
+    }
   }
 
   // Pickups
@@ -326,6 +353,37 @@ export function hashSimState(state: SimState): string {
       h = mixFloat(h, bm.angle);
       h = mixU32(h, bm.lifeTicks);
       h = mixByte(h, bm.phase2 ? 1 : 0);
+    }
+  } else {
+    h = mixU32(h, 0);
+  }
+
+  // Shop stock, upgrade history, claimed campfire rewards & contact-hit cooldowns
+  h = mixShopOffers(h, state.shopOffers);
+  if (state.shopStockCache) {
+    h = mixByte(h, 1);
+    h = mixString(h, state.shopStockCache.key);
+    h = mixShopOffers(h, state.shopStockCache.offers);
+  } else {
+    h = mixByte(h, 0);
+  }
+  const buys = state.shopUpgradeBuys;
+  h = mixU32(h, buys?.maxHp ?? 0);
+  h = mixU32(h, buys?.dash ?? 0);
+  h = mixU32(h, buys?.ammoCap ?? 0);
+  h = mixU32(h, buys?.power ?? 0);
+  const claimedCampfires = state.claimedCampfireRewards
+    ? [...state.claimedCampfireRewards].sort()
+    : [];
+  h = mixStringList(h, claimedCampfires);
+  const contactTable = state.contactHitLastTicks;
+  if (contactTable) {
+    const contactKeys = Object.keys(contactTable).sort();
+    h = mixU32(h, contactKeys.length);
+    for (let i = 0; i < contactKeys.length; i++) {
+      const k = contactKeys[i];
+      h = mixString(h, k);
+      h = mixU32(h, contactTable[k] ?? 0);
     }
   } else {
     h = mixU32(h, 0);

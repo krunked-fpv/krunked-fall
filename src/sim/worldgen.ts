@@ -14,6 +14,7 @@ import {
   type BiomeNodeDef,
   type HubInteractable,
   type ShopOffer,
+  type ShopUpgradeCounts,
   type SimState,
   type TileMapState,
 } from '../contracts/index.js';
@@ -1627,12 +1628,7 @@ export function generateNodeMap(rng: RngCarrier, node: BiomeNodeDef): GeneratedW
   }
 }
 
-export interface ShopUpgradeCounts {
-  maxHp: number;
-  dash: number;
-  ammoCap: number;
-  power: number;
-}
+export type { ShopUpgradeCounts };
 
 export const SHOP_MAX_HP_BUY_CAP = 4;
 export const SHOP_MAX_DASH_CHARGES = 5;
