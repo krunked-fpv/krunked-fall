@@ -698,6 +698,9 @@ export class CombatHud {
       this.lokiToastText.textContent = state.lokiToast.text;
     } else {
       this.lokiToastEl.style.display = 'none';
+      if (this.lokiToastText.textContent) {
+        this.lokiToastText.textContent = '';
+      }
     }
 
     // Contextual Interact Pickup / Exit Prompt

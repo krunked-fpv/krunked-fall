@@ -417,6 +417,7 @@ export function enterHub(state: SimState): SimState {
   p.vy = 0;
   p.hp = p.maxHp;
   p.shield = p.maxShield;
+  state.lokiToast = null;
   p.iframes = 0;
   p.dashTicks = 0;
   p.isInvisible = false;
@@ -454,6 +455,7 @@ export function enterOverworld(state: SimState): SimState {
   state.hubPanel = 'none';
   state.paused = false;
   state.activeBossId = null;
+  state.lokiToast = null;
   state.projectiles.length = 0;
   state.companions.length = 0;
   resetFreezeStorm(state);
@@ -483,6 +485,7 @@ export function enterNode(state: SimState, nodeId: string): SimState {
   state.hubPanel = 'none';
   state.paused = false;
   state.activeBossId = null;
+  state.lokiToast = null;
   state.enemies = [];
   state.projectiles = [];
   state.pickups = [];

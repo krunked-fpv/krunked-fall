@@ -2502,6 +2502,24 @@ body {
   gap: 5px;
 }
 
+@media (max-width: 1126px) {
+  .kf-hud-tl {
+    width: 244px;
+    padding: 6px 8px;
+    gap: 4px;
+  }
+  .kf-hud-tc {
+    width: min(390px, calc(100vw - 524px));
+  }
+}
+
+@media (max-width: 900px) {
+  .kf-hud-tc {
+    top: 96px;
+    width: min(440px, calc(100vw - 24px));
+  }
+}
+
 .kf-boss-bar-box {
   position: relative;
   width: 100%;
@@ -3762,14 +3780,16 @@ body {
    GAMEPAD NAVIGATION FOCUS, CONTROLLER TOAST, BADGES & STICK AIM RETICLE
    ========================================================================== */
 
+#game-canvas:focus {
+  outline: none;
+}
+
 .kf-gp-focus {
-  outline: 2px solid var(--kf-cyan) !important;
-  outline-offset: 2px;
-  border-color: var(--kf-amber) !important;
+  outline: 2px dashed var(--kf-amber) !important;
+  outline-offset: 3px;
   box-shadow:
     0 0 0 2px rgba(8, 11, 17, 0.92),
-    0 0 16px rgba(56, 224, 255, 0.8),
-    inset 0 0 10px rgba(56, 224, 255, 0.24) !important;
+    0 0 14px rgba(255, 198, 84, 0.65) !important;
   z-index: 12;
   animation: kf-gp-focus-pulse 1.15s ease-in-out infinite;
 }
@@ -3780,18 +3800,16 @@ input[type='range'].kf-gp-focus {
 
 @keyframes kf-gp-focus-pulse {
   0%, 100% {
-    outline-color: var(--kf-cyan);
-    box-shadow:
-      0 0 0 2px rgba(8, 11, 17, 0.92),
-      0 0 14px rgba(56, 224, 255, 0.72),
-      inset 0 0 8px rgba(56, 224, 255, 0.2);
-  }
-  50% {
     outline-color: var(--kf-amber);
     box-shadow:
       0 0 0 2px rgba(8, 11, 17, 0.92),
-      0 0 20px rgba(255, 210, 87, 0.86),
-      inset 0 0 12px rgba(255, 156, 42, 0.28);
+      0 0 12px rgba(255, 198, 84, 0.58);
+  }
+  50% {
+    outline-color: #fff0a8;
+    box-shadow:
+      0 0 0 2px rgba(8, 11, 17, 0.92),
+      0 0 18px rgba(255, 210, 87, 0.88);
   }
 }
 

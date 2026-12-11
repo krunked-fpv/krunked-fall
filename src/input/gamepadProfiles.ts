@@ -416,11 +416,87 @@ function parseHatSwitchAxis(value: number): { x: -1 | 0 | 1; y: -1 | 0 | 1 } {
   return { x: 0, y: 0 };
 }
 
+const HARD_DENIED_PERIPHERAL_RE =
+  /rog\s*chakram|\bchakram\b|\bmouse\b|\bkeyboard\b|\bkeypad\b|razer\s*(?:tartarus|orbweaver|nostromo|deathadder|viper|basilisk|naga|blackwidow|huntsman)|spacemouse|3dconnexion|stream\s*deck/i;
+const SOFT_DENIED_PERIPHERAL_RE = /\bcorsair\b|\bdongle\b|\breceiver\b/i;
+const KNOWN_GAMEPAD_BRAND_RE =
+  /xbox|xinput|playstation|dualsense|dualshock|wireless controller|nintendo|switch pro|joy-con|steam\s*deck|8bitdo|scuf|gamesir|gulikit|stadia|luna/i;
+
+export const GAMEPAD_BASELINE_DELTA_THRESHOLD = 0.14;
+
+export interface GamepadAxisBaseline {
+  id: string;
+  axes: number[];
+  released: boolean;
+}
+
+export function captureGamepadAxisBaseline(pad: Gamepad): GamepadAxisBaseline {
+  const axes: number[] = [];
+  if (pad.axes) {
+    for (let i = 0; i < pad.axes.length; i++) {
+      const raw = pad.axes[i];
+      axes.push(typeof raw === 'number' && Number.isFinite(raw) ? raw : 0);
+    }
+  }
+  return {
+    id: typeof pad.id === 'string' ? pad.id : '',
+    axes,
+    released: false,
+  };
+}
+
+export function hasAnyGamepadButtonPressed(pad: Gamepad): boolean {
+  if (!pad.buttons) return false;
+  for (let i = 0; i < pad.buttons.length; i++) {
+    if (readButton(pad, i).pressed) return true;
+  }
+  return false;
+}
+
+export function isBaselineSuppressed(
+  pad: Gamepad,
+  baseline: GamepadAxisBaseline | undefined,
+  deltaThreshold = GAMEPAD_BASELINE_DELTA_THRESHOLD,
+  commitRelease = true,
+): boolean {
+  if (!baseline || baseline.released) return false;
+  const padId = typeof pad.id === 'string' ? pad.id : '';
+  if (baseline.id !== padId) return false;
+  if (hasAnyGamepadButtonPressed(pad)) {
+    if (commitRelease) baseline.released = true;
+    return false;
+  }
+  const axisLen = pad.axes ? pad.axes.length : 0;
+  for (let i = 0; i < axisLen; i++) {
+    const raw = pad.axes[i];
+    const cur = typeof raw === 'number' && Number.isFinite(raw) ? raw : 0;
+    const base = i < baseline.axes.length ? baseline.axes[i] : 0;
+    if (Math.abs(cur - base) > deltaThreshold) {
+      if (commitRelease) baseline.released = true;
+      return false;
+    }
+  }
+  return true;
+}
+
 export function isRealGamepad(pad: Gamepad | null | undefined): pad is Gamepad {
   if (!pad || !pad.connected) return false;
   const btnLen = pad.buttons ? pad.buttons.length : 0;
   const axisLen = pad.axes ? pad.axes.length : 0;
-  return btnLen > 0 || axisLen > 0;
+  if (btnLen === 0 && axisLen === 0) return false;
+
+  const id = typeof pad.id === 'string' ? pad.id.trim() : '';
+  if (id) {
+    if (HARD_DENIED_PERIPHERAL_RE.test(id)) return false;
+    if (SOFT_DENIED_PERIPHERAL_RE.test(id)) {
+      const passesStandardDualStick =
+        pad.mapping === 'standard' && btnLen >= 16 && axisLen >= 4;
+      if (!passesStandardDualStick && !KNOWN_GAMEPAD_BRAND_RE.test(id)) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 export function countConnectedGamepads(
@@ -428,26 +504,63 @@ export function countConnectedGamepads(
 ): number {
   if (!pads) return 0;
   let realCount = 0;
-  let totalConnected = 0;
   for (let i = 0; i < pads.length; i++) {
-    const gp = pads[i];
-    if (!gp || !gp.connected) continue;
-    totalConnected++;
-    if (isRealGamepad(gp)) realCount++;
+    if (isRealGamepad(pads[i])) realCount++;
   }
-  return realCount > 0 ? realCount : totalConnected;
+  return realCount;
 }
 
 export function readNormalizedGamepad(
   pad: Gamepad,
   deadzone: number,
   isTeslaBrowser?: boolean,
+  baseline?: GamepadAxisBaseline,
+  commitBaselineRelease = true,
 ): NormalizedGamepadState {
   const id = typeof pad.id === 'string' ? pad.id : '';
   const mapping = typeof pad.mapping === 'string' ? pad.mapping : '';
   const profile = detectGamepadProfile(id, isTeslaBrowser);
   const axisCount = pad.axes ? pad.axes.length : 0;
   const buttonCount = pad.buttons ? pad.buttons.length : 0;
+
+  // Suppress unchanging resting axis drift until a deliberate button press or stick delta > 0.14
+  if (
+    isBaselineSuppressed(
+      pad,
+      baseline,
+      GAMEPAD_BASELINE_DELTA_THRESHOLD,
+      commitBaselineRelease,
+    )
+  ) {
+    return {
+      index: typeof pad.index === 'number' ? pad.index : 0,
+      id,
+      profile,
+      mapping,
+      moveX: 0,
+      moveY: 0,
+      aimX: 0,
+      aimY: 0,
+      aimMagnitude: 0,
+      dpadX: 0,
+      dpadY: 0,
+      fireHeld: false,
+      fireValue: 0,
+      abilityHeld: false,
+      abilityValue: 0,
+      powerHeld: false,
+      swapHeld: false,
+      interactHeld: false,
+      ventHeld: false,
+      confirmHeld: false,
+      cancelHeld: false,
+      tabPrevHeld: false,
+      tabNextHeld: false,
+      workbenchHeld: false,
+      pauseHeld: false,
+      hasActivity: false,
+    };
+  }
 
   // Treat explicit 'standard' mapping, or minimal 4-axis/16-button mocks without mapping, as standard.
   const isStandard =
@@ -643,23 +756,22 @@ export function selectActiveGamepad(
   preferredIndex: number,
   deadzone: number,
   isTeslaBrowser?: boolean,
+  baselines?: ReadonlyMap<number, GamepadAxisBaseline>,
 ): Gamepad | null {
   if (!pads || pads.length === 0) return null;
 
   const realCandidates: Array<{ pad: Gamepad; slot: number }> = [];
-  const allCandidates: Array<{ pad: Gamepad; slot: number }> = [];
 
   for (let i = 0; i < pads.length; i++) {
     const gp = pads[i];
-    if (!gp || !gp.connected) continue;
-    allCandidates.push({ pad: gp, slot: i });
     if (isRealGamepad(gp)) {
       realCandidates.push({ pad: gp, slot: i });
     }
   }
 
-  const pool = realCandidates.length > 0 ? realCandidates : allCandidates;
-  if (pool.length === 0) return null;
+  // NEVER fall back to phantom or denylisted HID peripherals when realCount === 0
+  if (realCandidates.length === 0) return null;
+  const pool = realCandidates;
 
   const matchesPreferred = (entry: { pad: Gamepad; slot: number }): boolean => {
     if (preferredIndex < 0) return false;
@@ -675,7 +787,14 @@ export function selectActiveGamepad(
     const isPref = matchesPreferred(entry);
     if (isPref) preferredEntry = entry;
 
-    const norm = readNormalizedGamepad(entry.pad, deadzone, isTeslaBrowser);
+    const padIdx = typeof entry.pad.index === 'number' ? entry.pad.index : entry.slot;
+    const norm = readNormalizedGamepad(
+      entry.pad,
+      deadzone,
+      isTeslaBrowser,
+      baselines?.get(padIdx),
+      false,
+    );
     if (norm.hasActivity) {
       if (isPref) {
         return entry.pad;

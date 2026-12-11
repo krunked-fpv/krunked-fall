@@ -109,6 +109,8 @@ export class GameApp {
   private prevGamepadConnected = false;
   private prevGamepadCount = 0;
   private prevGamepadToastLabel = '';
+  private cheatInfiniteAmmo = false;
+  private cheatZeroCooldowns = false;
 
   constructor(
     appRoot: HTMLElement,
@@ -134,6 +136,7 @@ export class GameApp {
     // Initialize Dual-Mode Asset Pack Manager & WebGL2 6-Pass Renderer
     this.packManager = new PackManager();
     this.renderer = new WebGL2Renderer(this.canvas, this.packManager);
+    this.renderer.setBloodEnabled(save.renderSettings.bloodEnabled);
     this.renderer.setDataResolvers({
       getWeaponDef: (uid) => WEAPON_BY_UNIQUE_ID.get(uid),
       getEnemyDef: (defId) => ENEMY_BY_ID.get(defId),
@@ -235,6 +238,22 @@ export class GameApp {
         this.updateControllerSettingsInternal(partial),
       onSetPackMode: (mode) => this.setPackModeInternal(mode),
       onLoadCustomPack: (files) => this.loadCustomPackFromFilesInternal(files),
+      onClearCustomPack: () => this.clearCustomPackCacheInternal(),
+      onPlaytestDrawerClosed: () => this.input.resetForGameplayResume(true),
+      getPlaytestAssistFlags: () => ({
+        infiniteAmmo: this.cheatInfiniteAmmo,
+        zeroCooldowns: this.cheatZeroCooldowns,
+      }),
+      onToggleInfiniteAmmo: () => {
+        this.cheatInfiniteAmmo = !this.cheatInfiniteAmmo;
+        if (this.cheatInfiniteAmmo) this.applyPlaytestAssists();
+        return this.cheatInfiniteAmmo;
+      },
+      onToggleZeroCooldowns: () => {
+        this.cheatZeroCooldowns = !this.cheatZeroCooldowns;
+        if (this.cheatZeroCooldowns) this.applyPlaytestAssists();
+        return this.cheatZeroCooldowns;
+      },
       onStartRebind: (action) => this.startKeybindCapture(action),
       onCancelRebind: () => this.input.cancelRebind(),
       onResetKeybinds: () => {
@@ -357,30 +376,37 @@ export class GameApp {
     );
     this.input.setUiBlockingGameplay(this.ui.isBlockingGameplay(this.state));
 
-    // Fixed 60 Hz deterministic simulation accumulator
+    // Fixed 60 Hz deterministic simulation accumulator (cleanly frozen while UI/F9 drawer blocks gameplay)
     const prevScreenMode = this.state.screenMode;
-    this.accumulatorSec += clampedDtSec;
-    let steps = 0;
-    while (this.accumulatorSec >= SIM_DT && steps < MAX_SUBSTEPS_PER_FRAME) {
-      const inputFrame = this.input.sampleInputFrame(this.state);
-      stepSim(this.state, inputFrame);
-      this.accumulatorSec -= SIM_DT;
-      steps++;
-    }
-    if (steps === MAX_SUBSTEPS_PER_FRAME && this.accumulatorSec > SIM_DT) {
+    const blockingGameplay = this.ui.isBlockingGameplay(this.state);
+    if (blockingGameplay) {
       this.accumulatorSec = 0;
+      this.input.clearLatches();
+    } else {
+      this.accumulatorSec += clampedDtSec;
+      let steps = 0;
+      while (this.accumulatorSec >= SIM_DT && steps < MAX_SUBSTEPS_PER_FRAME) {
+        const inputFrame = this.input.sampleInputFrame(this.state);
+        this.applyPlaytestAssists();
+        stepSim(this.state, inputFrame);
+        this.applyPlaytestAssists();
+        this.accumulatorSec -= SIM_DT;
+        steps++;
+      }
+      if (steps === MAX_SUBSTEPS_PER_FRAME && this.accumulatorSec > SIM_DT) {
+        this.accumulatorSec = 0;
+      }
     }
 
     // Drain simulation events into WebGL2Renderer, AudioEngine, Haptics & Save progression
     this.flushSimEvents();
     this.checkRoomTransitionAndRunEnd(prevScreenMode);
 
-    // Frame-paced rendering supporting 30 | 60 | 120 FPS
+    // Frame-paced rendering supporting 30 | 60 | 90 | 120 FPS (real cap at 90 and 120 FPS)
     const renderSettings = this.saveManager.getData().renderSettings;
-    const minIntervalMs =
-      renderSettings.targetFps === 120
-        ? 0
-        : 1000 / renderSettings.targetFps - 1.25;
+    const frameBudgetMs = 1000 / renderSettings.targetFps;
+    const pacingToleranceMs = Math.min(1.25, frameBudgetMs * 0.08);
+    const minIntervalMs = frameBudgetMs - pacingToleranceMs;
 
     const elapsedRenderMs = nowMs - this.lastRenderMs;
     if (elapsedRenderMs >= minIntervalMs) {
@@ -394,19 +420,23 @@ export class GameApp {
         ? 1
         : Math.max(0, Math.min(1, this.accumulatorSec / SIM_DT));
 
+      const controllerStatus = this.input.getControllerStatus();
+      const promptGlyphs = this.input.getPromptGlyphs();
+      const interactGlyph =
+        controllerStatus.activeDevice === 'touch' ? 'USE' : promptGlyphs.interact;
+
       this.renderer.render(
         this.state,
         this.interpAlpha,
         renderSettings,
         nowMs * 0.001,
+        interactGlyph,
       );
 
       const aimPos = this.input.getAimScreenPos(
         this.state,
         (wx, wy, simState) => this.renderer.worldToScreen(wx, wy, simState),
       );
-      const controllerStatus = this.input.getControllerStatus();
-      const promptGlyphs = this.input.getPromptGlyphs();
 
       this.ui.render(
         this.state,
@@ -428,13 +458,33 @@ export class GameApp {
       this.audio.playUi('click');
       this.ui.togglePlaytestDrawer();
     }
-    if (uiActs.toggleWorkbench) {
+    if (uiActs.toggleWorkbench && !this.ui.isPlaytestDrawerOpen()) {
       this.audio.playUi('click');
       this.toggleWorkbench();
     }
     if (uiActs.togglePause) {
       this.audio.playUi('click');
       this.ui.handleEscapeKey(this.state);
+    }
+  }
+
+  private applyPlaytestAssists(): void {
+    const p = this.state.player;
+    if (this.cheatInfiniteAmmo) {
+      for (let a = 1; a <= 5; a++) {
+        const idx = a as AmmoType;
+        p.ammo[idx] = p.maxAmmo[idx];
+      }
+    }
+    if (this.cheatZeroCooldowns) {
+      p.abilityCooldown = 0;
+      p.abilityCharges = p.abilityMaxCharges;
+      for (const w of p.weapons) {
+        if (!w) continue;
+        w.cooldownTicks = 0;
+        w.overheat = 0;
+        w.overheatedLockTicks = 0;
+      }
     }
   }
 
@@ -559,6 +609,14 @@ export class GameApp {
     for (let i = 0; i < events.length; i++) {
       const ev = events[i];
       switch (ev.type) {
+        case 'enemy_hit':
+          if (this.state.screenMode === 'hub' || this.state.screenMode === 'combat') {
+            const hitEnemy = this.state.enemies.find((e) => e.id === ev.enemyId);
+            if (hitEnemy && hitEnemy.defId === 'training_dummy') {
+              this.saveManager.recordDiscoveredEnemy('training_dummy');
+            }
+          }
+          break;
         case 'enemy_death':
           if (ev.defId !== 'training_dummy') {
             save.totalKills += 1;
@@ -611,7 +669,9 @@ export class GameApp {
     if (roomSig !== this.lastRoomSignature) {
       this.lastRoomSignature = roomSig;
       this.renderer.clearRoomDecals();
-      this.recordVisibleEnemiesAndWeapons();
+      if (this.state.screenMode === 'combat') {
+        this.recordVisibleEnemiesAndWeapons();
+      }
     }
 
     // Track run completion / loop record / gameover saves
@@ -666,7 +726,9 @@ export class GameApp {
       );
       syncPlayerDerivedStats(this.state, stats);
     }
-    this.recordEquippedWeapons();
+    if (this.state.screenMode !== 'title') {
+      this.recordEquippedWeapons();
+    }
   }
 
   private startNewRun(): void {
@@ -816,7 +878,12 @@ export class GameApp {
 
   private updateRenderSettingsInternal(partial: Partial<RenderSettings>): void {
     const rs = this.saveManager.getData().renderSettings;
-    if (partial.targetFps === 30 || partial.targetFps === 60 || partial.targetFps === 120) {
+    if (
+      partial.targetFps === 30 ||
+      partial.targetFps === 60 ||
+      partial.targetFps === 90 ||
+      partial.targetFps === 120
+    ) {
       rs.targetFps = partial.targetFps;
     }
     if (typeof partial.pixelSnap60 === 'boolean') {
@@ -830,6 +897,7 @@ export class GameApp {
     }
     if (typeof partial.bloodEnabled === 'boolean') {
       rs.bloodEnabled = partial.bloodEnabled;
+      this.renderer.setBloodEnabled(partial.bloodEnabled);
     }
     if (partial.packMode === 'builtin' || partial.packMode === 'custom') {
       void this.setPackModeInternal(partial.packMode);
@@ -885,6 +953,13 @@ export class GameApp {
     return result;
   }
 
+  private async clearCustomPackCacheInternal(): Promise<void> {
+    await this.packManager.clearCustomPackCache();
+    this.syncAudioPackSource();
+    this.saveManager.getData().renderSettings.packMode = this.packManager.getMode();
+    this.saveManager.save();
+  }
+
   private syncAudioPackSource(): void {
     const mode = this.packManager.getMode();
     this.audio.setPackSource(
@@ -914,9 +989,12 @@ export class GameApp {
   }
 
   private recordVisibleEnemiesAndWeapons(): void {
+    if (this.state.screenMode === 'title') return;
     this.recordEquippedWeapons();
     for (let i = 0; i < this.state.enemies.length; i++) {
-      this.saveManager.recordDiscoveredEnemy(this.state.enemies[i].defId);
+      const defId = this.state.enemies[i].defId;
+      if (defId === 'training_dummy') continue;
+      this.saveManager.recordDiscoveredEnemy(defId);
     }
   }
 
@@ -961,7 +1039,9 @@ export class GameApp {
           pausePressed: false,
         };
         for (let i = 0; i < safeCount; i++) {
+          this.applyPlaytestAssists();
           stepSim(this.state, i === 0 ? merged : holdOnly);
+          this.applyPlaytestAssists();
         }
         this.flushSimEvents();
         return hashSimState(this.state);
@@ -1069,6 +1149,7 @@ export class GameApp {
         this.input.setKeybinds(clean.keybinds);
         this.input.setControllerSettings(clean.controllerSettings);
         this.audio.applySettings(clean.audioSettings);
+        this.renderer.setBloodEnabled(clean.renderSettings.bloodEnabled);
         void this.packManager.setMode('builtin');
         this.syncAudioPackSource();
         this.state = createInitialSimState(1337, clean.selectedOutcast, 'original');

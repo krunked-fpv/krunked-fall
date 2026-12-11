@@ -308,8 +308,8 @@ describe('SaveManager — Persistence, Schema Validation & Corruption Recovery',
     expect(negRender.renderSettings.targetFps).toBe(120);
     expect(negRender.renderSettings.screenshakeScale).toBe(0);
 
-    // Valid targetFps values (30, 60, 120) preserved verbatim
-    for (const validFps of [30, 60, 120] as const) {
+    // Valid targetFps values (30, 60, 90, 120) preserved verbatim
+    for (const validFps of [30, 60, 90, 120] as const) {
       expect(sanitizeSaveData({ renderSettings: { targetFps: validFps } }).renderSettings.targetFps).toBe(
         validFps,
       );

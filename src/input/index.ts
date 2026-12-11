@@ -19,16 +19,21 @@ export {
 
 export {
   DEFAULT_CONTROLLER_SETTINGS,
+  GAMEPAD_BASELINE_DELTA_THRESHOLD,
   detectTeslaBrowser,
   detectGamepadProfile,
   getGamepadGlyphs,
   getDisplayPrompts,
   applyRadialDeadzone,
+  captureGamepadAxisBaseline,
+  hasAnyGamepadButtonPressed,
+  isBaselineSuppressed,
   readNormalizedGamepad,
   selectActiveGamepad,
   countConnectedGamepads,
   isRealGamepad,
   triggerGamepadRumble,
+  type GamepadAxisBaseline,
   type GamepadGlyphSet,
   type NormalizedGamepadState,
 } from './gamepadProfiles.js';

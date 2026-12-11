@@ -209,7 +209,7 @@ export function sanitizeSaveData(raw: unknown): SaveData {
       : {};
   const rawFps = rawRender.targetFps;
   const targetFps: TargetFps =
-    rawFps === 30 || rawFps === 60 || rawFps === 120
+    rawFps === 30 || rawFps === 60 || rawFps === 90 || rawFps === 120
       ? rawFps
       : DEFAULT_RENDER_SETTINGS.targetFps;
   const packMode: AssetPackMode =
@@ -324,7 +324,6 @@ export function sanitizeSaveData(raw: unknown): SaveData {
 
 export class SaveManager {
   private data: SaveData;
-  private existedOnLoad = false;
 
   constructor() {
     this.data = this.load();
@@ -335,12 +334,15 @@ export class SaveManager {
   }
 
   public hasExistingSave(): boolean {
-    return this.existedOnLoad || this.data.totalRuns > 0 || this.data.totalKills > 0;
+    return (
+      this.data.totalRuns > 0 ||
+      this.data.totalKills > 0 ||
+      this.data.discoveredEnemies.length > 0
+    );
   }
 
   public load(): SaveData {
     if (typeof localStorage === 'undefined') {
-      this.existedOnLoad = false;
       this.data = createDefaultSaveData();
       return this.data;
     }
@@ -348,17 +350,14 @@ export class SaveManager {
     try {
       const rawText = localStorage.getItem(SAVE_STORAGE_KEY);
       if (!rawText) {
-        this.existedOnLoad = false;
         this.data = createDefaultSaveData();
         return this.data;
       }
       const parsed: unknown = JSON.parse(rawText);
       this.data = sanitizeSaveData(parsed);
-      this.existedOnLoad = true;
       return this.data;
     } catch {
       // Corrupt JSON or storage failure — recover gracefully to safe defaults
-      this.existedOnLoad = false;
       this.data = createDefaultSaveData();
       this.save();
       return this.data;
@@ -369,7 +368,6 @@ export class SaveManager {
     if (typeof localStorage === 'undefined') return;
     try {
       localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(this.data));
-      this.existedOnLoad = true;
     } catch {
       // Ignore private-mode / quota errors without crashing gameplay
     }
@@ -377,7 +375,6 @@ export class SaveManager {
 
   public reset(): SaveData {
     this.data = createDefaultSaveData();
-    this.existedOnLoad = false;
     if (typeof localStorage !== 'undefined') {
       try {
         localStorage.removeItem(SAVE_STORAGE_KEY);

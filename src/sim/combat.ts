@@ -8,6 +8,7 @@ import {
   TileKind,
   type AmmoType,
   type ElementType,
+  type EnemyDef,
   type EnemyState,
   type InputFrame,
   type PickupState,
@@ -121,6 +122,15 @@ export function markNodeCleared(state: SimState, nodeId: string): void {
       state.unlockedNodeIds.push(connId);
     }
   }
+}
+
+export function resolveEnemyBloodColor(def: EnemyDef): string {
+  if (def.archetype === 'turret' || def.spriteKey === 'enemy_robot') {
+    return '#4cc9f0';
+  }
+  if (def.elementResist === 'acid') return '#70e000';
+  if (def.elementResist === 'freeze') return '#90e0ef';
+  return '#d90429';
 }
 
 export function createEnemyState(
@@ -437,6 +447,7 @@ export function applyDamageToEnemy(
     enemy.status.shockTicks = Math.max(enemy.status.shockTicks, 45 + opts.lightningTier! * 20);
   }
 
+  const hitBloodColor = resolveEnemyBloodColor(def);
   state.events.push({
     type: 'enemy_hit',
     enemyId: enemy.id,
@@ -447,6 +458,7 @@ export function applyDamageToEnemy(
     element,
     dirX,
     dirY,
+    bloodColor: hitBloodColor,
   });
 
   state.events.push({
@@ -525,14 +537,7 @@ function handleEnemyDeath(
 
   state.runStats.score += Math.round(def.scoreValue * runMods.scoreMult * (1 + state.loopCount * 0.35));
 
-  const bloodColor =
-    def.archetype === 'turret' || def.spriteKey === 'enemy_robot'
-      ? '#4cc9f0'
-      : def.elementResist === 'acid'
-        ? '#70e000'
-        : def.elementResist === 'freeze'
-          ? '#90e0ef'
-          : '#d90429';
+  const bloodColor = resolveEnemyBloodColor(def);
 
   state.events.push({
     type: 'enemy_death',

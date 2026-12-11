@@ -371,8 +371,8 @@ export class HubUi {
     rightControls.append(deployBtn, pauseBtn);
     this.topEl.append(leftBadge, rightControls);
 
-    // ---- WALK-UP STATION PROMPT ----
-    if (nearestStation && state.hubPanel === 'none') {
+    // ---- WALK-UP STATION PROMPT (touch only; desktop/gamepad uses single world prompt) ----
+    if (activeDevice === 'touch' && nearestStation && state.hubPanel === 'none') {
       this.promptEl.style.display = 'flex';
       this.promptEl.innerHTML = '';
       const txt = document.createElement('span');
@@ -458,7 +458,7 @@ export class HubUi {
       },
       {
         icon: 'modifiers',
-        label: 'MODS',
+        label: 'MODIFIERS',
         badge: state.activeModifiers.length > 0 ? `${state.activeModifiers.length}` : undefined,
         badgeClass: 'gold',
         extraClass: state.hubPanel === 'modifiers' ? 'active' : '',
@@ -589,49 +589,49 @@ export class HubUi {
       }
     > = {
       loki: {
-        title: "LOKI'S HEAD",
-        sub: 'DECAPITATED MASTERMIND · THREE-ROCK LAB',
+        title: 'LOKI',
+        sub: "LOKI'S HEAD · THREE-ROCK LAB",
         panelClass: 'kf-panel-emerald',
         badgeClass: 'emerald',
         icon: 'loki',
       },
       jotunn_matic: {
-        title: UI_LABELS.jotunnMaticTitle,
-        sub: '8 OUTCAST CLONES · 10 ARMOR SKINS',
+        title: 'CLONES',
+        sub: `${UI_LABELS.jotunnMaticTitle} · 8 OUTCASTS · 10 ARMOR SKINS`,
         panelClass: 'kf-panel-gold',
         badgeClass: 'gold',
         icon: 'clone',
       },
       skill_tree: {
-        title: UI_LABELS.skillTreeTitle,
-        sub: `UNSPENT SKILL POINTS: ${state.player.skillPoints} SP`,
+        title: 'YGGDRASIL',
+        sub: `SKILL TREE · UNSPENT SKILL POINTS: ${state.player.skillPoints} SP`,
         panelClass: 'kf-panel-emerald',
         badgeClass: 'emerald',
         icon: 'tree',
       },
       modifiers: {
-        title: UI_LABELS.modifiersTitle,
-        sub: `${state.activeModifiers.length} ACTIVE MODIFIER${state.activeModifiers.length === 1 ? '' : 'S'}`,
+        title: 'MODIFIERS',
+        sub: `${UI_LABELS.modifiersTitle} · ${state.activeModifiers.length} ACTIVE`,
         panelClass: 'kf-panel-crimson',
         badgeClass: 'crimson',
         icon: 'modifiers',
       },
       weapondex: {
-        title: UI_LABELS.weapondexTitle,
+        title: 'ARSENAL',
         sub: `${save.discoveredWeapons.length} / ${WEAPONS.length} WEAPONS CATALOGUED`,
         panelClass: 'kf-panel-cyan',
         badgeClass: '',
         icon: 'weapondex',
       },
       enemydex: {
-        title: UI_LABELS.enemydexTitle,
+        title: 'BESTIARY',
         sub: `${save.discoveredEnemies.length} / ${ENEMIES.length} ENTRIES · ${save.defeatedBosses.length}/6 BOSSES SLAIN`,
         panelClass: 'kf-panel-crimson',
         badgeClass: 'crimson',
         icon: 'enemydex',
       },
       challenges: {
-        title: UI_LABELS.challengesTitle,
+        title: 'TRIALS',
         sub: `${save.completedChallenges.length} / ${CHALLENGES.length} TRIALS COMPLETED`,
         panelClass: 'kf-panel-gold',
         badgeClass: 'gold',

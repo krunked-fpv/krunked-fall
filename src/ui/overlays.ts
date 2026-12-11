@@ -36,6 +36,7 @@ import {
   type EffectiveWeaponStats,
 } from '../sim/index.js';
 import { svgIcon, type IconName } from './icons.js';
+import type { CustomPackImportResult } from '../render/index.js';
 import {
   getLokiPortraitUrl,
   getOutcastPortraitUrl,
@@ -82,7 +83,7 @@ function formatControllerStatusLabel(status?: ControllerStatus): {
       badgeClass: `kf-controller-badge connected ${mod}`,
     };
   }
-  if (status.touchSensed) {
+  if (status.touchSensed && (status.activeDevice === 'touch' || status.touchControlsVisible)) {
     return {
       text: status.isTeslaBrowser
         ? 'TESLA TOUCH ACTIVE'
@@ -147,6 +148,8 @@ export interface OverlaysCallbacks {
   onUpdateAudioSettings(partial: Partial<AudioSettings>): void;
   onUpdateControllerSettings(partial: Partial<ControllerSettings>): void;
   onSetPackMode(mode: AssetPackMode): Promise<boolean>;
+  onLoadCustomPack?(files: FileList): Promise<CustomPackImportResult>;
+  onClearCustomPack?(): Promise<void>;
   onStartRebind(action: KeybindAction): void;
   onResetKeybinds(): void;
   onPlayUiClick(): void;
@@ -166,8 +169,22 @@ export class Overlays {
   private readonly cb: OverlaysCallbacks;
   private lastKind: ModalOverlayKind = 'none';
   private lastSig = '';
+  private lastOptionsStructSig = '';
   private workbenchSlot: 0 | 1 = 0;
   private previewModId: string | null = null;
+  private packMessage = '';
+  private packMessageIsError = false;
+  private packBusy = false;
+  private draggingSlider = false;
+  private readonly sliderBindings = new Map<
+    string,
+    {
+      slider: HTMLInputElement;
+      label: HTMLElement;
+      format: (v: number) => string;
+      updatePct: (v: number) => void;
+    }
+  >();
 
   constructor(parent: HTMLElement, callbacks: OverlaysCallbacks) {
     this.cb = callbacks;
@@ -215,6 +232,9 @@ export class Overlays {
       if (this.lastKind !== 'none') {
         this.lastKind = 'none';
         this.lastSig = '';
+        this.lastOptionsStructSig = '';
+        this.draggingSlider = false;
+        this.sliderBindings.clear();
         this.backdrop.style.display = 'none';
         this.backdrop.classList.remove('kf-entering');
         this.backdrop.innerHTML = '';
@@ -238,12 +258,41 @@ export class Overlays {
       return;
     }
 
+    if (kind === 'options' && this.lastKind === 'options') {
+      const structSig = this.computeOptionsStructSignature(
+        save,
+        packMode,
+        customPackAvailable,
+        controllerStatus,
+        prompts,
+      );
+      if (this.draggingSlider && structSig === this.lastOptionsStructSig) {
+        this.lastSig = sig;
+        this.syncOptionSliders(save);
+        return;
+      }
+      this.lastOptionsStructSig = structSig;
+    } else if (kind === 'options') {
+      this.lastOptionsStructSig = this.computeOptionsStructSignature(
+        save,
+        packMode,
+        customPackAvailable,
+        controllerStatus,
+        prompts,
+      );
+    } else {
+      this.lastOptionsStructSig = '';
+      this.draggingSlider = false;
+      this.sliderBindings.clear();
+    }
+
     const isFreshOpen = kind !== this.lastKind;
     this.lastKind = kind;
     this.lastSig = sig;
     this.backdrop.classList.toggle('kf-entering', isFreshOpen);
 
     this.backdrop.innerHTML = '';
+    this.sliderBindings.clear();
     switch (kind) {
       case 'workbench':
         this.buildWorkbench(state, isFreshOpen, controllerStatus, prompts);
@@ -289,6 +338,7 @@ export class Overlays {
       controllerStatus?.gamepadProfile ?? 'generic',
       controllerStatus?.gamepadName ?? '',
       controllerStatus?.touchSensed ? '1' : '0',
+      controllerStatus?.touchControlsVisible ? '1' : '0',
       controllerStatus?.isTeslaBrowser ? '1' : '0',
       prompts?.cancel ?? '',
       prompts?.pause ?? '',
@@ -331,13 +381,23 @@ export class Overlays {
           kind,
           save.renderSettings.targetFps,
           save.renderSettings.pixelSnap60 ? '1' : '0',
+          save.renderSettings.screenshakeScale.toFixed(2),
           save.renderSettings.lightingEnabled ? '1' : '0',
           save.renderSettings.bloodEnabled ? '1' : '0',
           save.audioSettings.muted ? '1' : '0',
+          save.audioSettings.masterVolume.toFixed(2),
+          save.audioSettings.musicVolume.toFixed(2),
+          save.audioSettings.sfxVolume.toFixed(2),
+          cs.deadzone.toFixed(2),
           cs.vibrationEnabled ? '1' : '0',
           cs.twinStickAutoFire ? '1' : '0',
+          cs.touchOpacity.toFixed(2),
+          cs.touchScale.toFixed(2),
           packMode,
           customPackAvailable ? '1' : '0',
+          this.packMessage,
+          this.packMessageIsError ? 'e' : 'o',
+          this.packBusy ? 'b' : 'i',
           devKey,
         ].join('|');
       }
@@ -1122,7 +1182,7 @@ export class Overlays {
     const fpsRow = this.makeOptionRow('TARGET FPS', '60 Hz sim · high-FPS pacing');
     const fpsSeg = document.createElement('div');
     fpsSeg.className = 'kf-seg-group';
-    for (const fps of [30, 60, 120] as TargetFps[]) {
+    for (const fps of [30, 60, 90, 120] as TargetFps[]) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = `kf-seg-btn${rs.targetFps === fps ? ' active' : ''}`;
@@ -1157,31 +1217,45 @@ export class Overlays {
       0.1,
       (v) => `${Math.round(v * 100)}%`,
       (v) => this.cb.onUpdateRenderSettings({ screenshakeScale: v }),
+      'opt-screenshake',
+      'screenshakeScale',
     );
 
     // Lighting Toggle
     const lightRow = this.makeOptionRow('2D DYNAMIC LIGHTING', 'Muzzle blooms & point lights');
     lightRow.appendChild(
-      this.makeToggleBtn(rs.lightingEnabled, rs.lightingEnabled ? 'ON' : 'OFF', '', () =>
-        this.cb.onUpdateRenderSettings({ lightingEnabled: !rs.lightingEnabled }),
+      this.makeToggleBtn(
+        rs.lightingEnabled,
+        rs.lightingEnabled ? 'ON' : 'OFF',
+        '',
+        () => this.cb.onUpdateRenderSettings({ lightingEnabled: !rs.lightingEnabled }),
+        'opt-lighting-toggle',
       ),
     );
 
     // Blood Toggle
     const bloodRow = this.makeOptionRow('BLOOD & GORE', 'Persistent decals & overkill gibs');
     bloodRow.appendChild(
-      this.makeToggleBtn(rs.bloodEnabled, rs.bloodEnabled ? 'ON' : 'OFF', '', () =>
-        this.cb.onUpdateRenderSettings({ bloodEnabled: !rs.bloodEnabled }),
+      this.makeToggleBtn(
+        rs.bloodEnabled,
+        rs.bloodEnabled ? 'ON' : 'OFF',
+        '',
+        () => this.cb.onUpdateRenderSettings({ bloodEnabled: !rs.bloodEnabled }),
+        'opt-blood-toggle',
       ),
     );
 
     displayCard.append(fpsRow, snapRow, shakeRow, lightRow, bloodRow);
 
-    // Art Pack Card
+    // Art Pack Card (full parity with Title Screen: switch, browse folder, clear cache, status)
     const packCard = this.makeSectionCard('pack', 'ART & AUDIO PACK');
     const packRow = this.makeOptionRow(
       'ACTIVE ASSET PACK',
-      customPackAvailable ? 'Live zero-restart pack switch' : 'Load folder from Title Screen',
+      packMode === 'custom' && customPackAvailable
+        ? 'Custom Pack active · live zero-restart switch'
+        : customPackAvailable
+          ? 'Custom Pack mounted · live switch ready'
+          : 'Built-In art active · no Custom Pack loaded',
     );
     const packSeg = document.createElement('div');
     packSeg.className = 'kf-seg-group';
@@ -1189,22 +1263,99 @@ export class Overlays {
     biBtn.type = 'button';
     biBtn.className = `kf-seg-btn${packMode === 'builtin' ? ' active' : ''}`;
     biBtn.textContent = 'BUILT-IN';
+    biBtn.disabled = this.packBusy;
+    biBtn.dataset.testid = 'opt-pack-builtin-btn';
     biBtn.addEventListener('click', () => {
       this.cb.onPlayUiClick();
-      void this.cb.onSetPackMode('builtin');
+      void this.handleSwitchPack('builtin');
     });
     const cuBtn = document.createElement('button');
     cuBtn.type = 'button';
     cuBtn.className = `kf-seg-btn${packMode === 'custom' ? ' active gold' : ''}`;
     cuBtn.textContent = 'CUSTOM';
-    cuBtn.disabled = !customPackAvailable;
+    cuBtn.disabled = !customPackAvailable || this.packBusy;
+    cuBtn.title = customPackAvailable
+      ? UI_LABELS.packCustomLabel
+      : 'Load an extracted Custom Pack folder first';
+    cuBtn.dataset.testid = 'opt-pack-custom-btn';
     cuBtn.addEventListener('click', () => {
       this.cb.onPlayUiClick();
-      void this.cb.onSetPackMode('custom');
+      void this.handleSwitchPack('custom');
     });
     packSeg.append(biBtn, cuBtn);
     packRow.appendChild(packSeg);
-    packCard.appendChild(packRow);
+
+    const packActionsRow = document.createElement('div');
+    packActionsRow.className = 'kf-option-row';
+    packActionsRow.style.padding = '7px 10px';
+    packActionsRow.style.gap = '8px';
+
+    const statusEl = document.createElement('div');
+    statusEl.className = 'kf-option-desc';
+    statusEl.style.fontSize = '10.5px';
+    statusEl.style.minWidth = '0';
+    statusEl.style.flex = '1';
+    if (this.packMessageIsError) {
+      statusEl.style.color = 'var(--kf-crimson, #ff5d7a)';
+    }
+    statusEl.dataset.testid = 'opt-pack-status';
+    statusEl.textContent =
+      this.packMessage ||
+      (packMode === 'custom' && customPackAvailable
+        ? 'Status: Custom Pack loaded & active'
+        : customPackAvailable
+          ? 'Status: Custom Pack mounted (Built-In active)'
+          : 'Status: No Custom Pack loaded');
+
+    const packBtnGroup = document.createElement('div');
+    packBtnGroup.style.display = 'flex';
+    packBtnGroup.style.alignItems = 'center';
+    packBtnGroup.style.gap = '6px';
+    packBtnGroup.style.flex = '0 0 auto';
+
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.multiple = true;
+    fileInput.style.display = 'none';
+    fileInput.dataset.testid = 'opt-load-custom-pack-input';
+    fileInput.setAttribute('webkitdirectory', '');
+    fileInput.setAttribute('directory', '');
+    fileInput.addEventListener('change', () => {
+      if (fileInput.files && fileInput.files.length > 0) {
+        void this.handleImportPackFiles(fileInput.files);
+      }
+      fileInput.value = '';
+    });
+
+    const loadPackBtn = document.createElement('button');
+    loadPackBtn.type = 'button';
+    loadPackBtn.className = 'kf-btn kf-btn-sm kf-btn-ghost';
+    loadPackBtn.innerHTML = `${svgIcon('folder', 13)}<span>${this.packBusy ? 'MOUNTING...' : 'LOAD PACK'}</span>`;
+    loadPackBtn.title = UI_LABELS.loadCustomPackLabel;
+    loadPackBtn.disabled = this.packBusy || !this.cb.onLoadCustomPack;
+    loadPackBtn.dataset.testid = 'opt-load-custom-pack-btn';
+    loadPackBtn.addEventListener('click', () => {
+      this.cb.onPlayUiClick();
+      fileInput.click();
+    });
+    packBtnGroup.append(loadPackBtn, fileInput);
+
+    if (this.cb.onClearCustomPack) {
+      const clearPackBtn = document.createElement('button');
+      clearPackBtn.type = 'button';
+      clearPackBtn.className = 'kf-btn kf-btn-sm kf-btn-danger';
+      clearPackBtn.textContent = 'CLEAR CACHE';
+      clearPackBtn.disabled = this.packBusy || !customPackAvailable;
+      clearPackBtn.dataset.testid = 'opt-clear-custom-pack-btn';
+      clearPackBtn.addEventListener('click', () => {
+        this.cb.onPlayUiClick();
+        void this.handleClearCustomPack();
+      });
+      packBtnGroup.appendChild(clearPackBtn);
+    }
+
+    packActionsRow.append(statusEl, packBtnGroup);
+    packCard.append(packRow, packActionsRow);
 
     leftCol.append(displayCard, packCard);
 
@@ -1222,6 +1373,7 @@ export class Overlays {
         as.muted ? 'MUTED' : 'ACTIVE',
         '',
         () => this.cb.onUpdateAudioSettings({ muted: !as.muted }),
+        'opt-audio-mute-toggle',
       ),
     );
     const masterRow = this.makeSliderRow(
@@ -1232,6 +1384,8 @@ export class Overlays {
       0.05,
       (v) => `${Math.round(v * 100)}%`,
       (v) => this.cb.onUpdateAudioSettings({ masterVolume: v }),
+      'opt-master-volume',
+      'masterVolume',
     );
     const musicRow = this.makeSliderRow(
       'MUSIC VOLUME',
@@ -1241,6 +1395,8 @@ export class Overlays {
       0.05,
       (v) => `${Math.round(v * 100)}%`,
       (v) => this.cb.onUpdateAudioSettings({ musicVolume: v }),
+      'opt-music-volume',
+      'musicVolume',
     );
     const sfxRow = this.makeSliderRow(
       'SFX VOLUME',
@@ -1250,6 +1406,8 @@ export class Overlays {
       0.05,
       (v) => `${Math.round(v * 100)}%`,
       (v) => this.cb.onUpdateAudioSettings({ sfxVolume: v }),
+      'opt-sfx-volume',
+      'sfxVolume',
     );
     audioCard.append(muteRow, masterRow, musicRow, sfxRow);
 
@@ -1281,6 +1439,7 @@ export class Overlays {
       (v) => `${Math.round(v * 100)}%`,
       (v) => this.cb.onUpdateControllerSettings({ deadzone: v }),
       'opt-controller-deadzone',
+      'deadzone',
     );
 
     const rumbleRow = this.makeOptionRow('HAPTIC RUMBLE', 'Vibration on fire, hits & bosses');
@@ -1305,26 +1464,9 @@ export class Overlays {
       ),
     );
 
-    const touchOpacityRow = this.makeSliderRow(
-      'TOUCH OPACITY',
-      cs.touchOpacity,
-      0.3,
-      1.0,
-      0.05,
-      (v) => `${Math.round(v * 100)}%`,
-      (v) => this.cb.onUpdateControllerSettings({ touchOpacity: v }),
-      'opt-touch-opacity',
-    );
-
-    const touchScaleRow = this.makeSliderRow(
-      'TOUCH SIZE',
-      cs.touchScale,
-      0.75,
-      1.35,
-      0.05,
-      (v) => `${Math.round(v * 100)}%`,
-      (v) => this.cb.onUpdateControllerSettings({ touchScale: v }),
-      'opt-touch-scale',
+    const showTouchSliders = Boolean(
+      controllerStatus?.activeDevice === 'touch' ||
+        controllerStatus?.touchControlsVisible,
     );
 
     ctrlSection.append(
@@ -1332,15 +1474,145 @@ export class Overlays {
       deadzoneRow,
       rumbleRow,
       autoFireRow,
-      touchOpacityRow,
-      touchScaleRow,
     );
+
+    if (showTouchSliders) {
+      const touchOpacityRow = this.makeSliderRow(
+        'TOUCH OPACITY',
+        cs.touchOpacity,
+        0.3,
+        1.0,
+        0.05,
+        (v) => `${Math.round(v * 100)}%`,
+        (v) => this.cb.onUpdateControllerSettings({ touchOpacity: v }),
+        'opt-touch-opacity',
+        'touchOpacity',
+      );
+
+      const touchScaleRow = this.makeSliderRow(
+        'TOUCH SIZE',
+        cs.touchScale,
+        0.75,
+        1.35,
+        0.05,
+        (v) => `${Math.round(v * 100)}%`,
+        (v) => this.cb.onUpdateControllerSettings({ touchScale: v }),
+        'opt-touch-scale',
+        'touchScale',
+      );
+
+      ctrlSection.append(touchOpacityRow, touchScaleRow);
+    }
 
     rightCol.append(audioCard, ctrlSection);
     cols.append(leftCol, rightCol);
     body.appendChild(cols);
     modal.append(header, body);
     this.backdrop.appendChild(modal);
+  }
+
+  private computeOptionsStructSignature(
+    save: SaveData,
+    packMode: AssetPackMode,
+    customPackAvailable: boolean,
+    controllerStatus?: ControllerStatus,
+    prompts?: GamepadGlyphSet,
+  ): string {
+    const cs = save.controllerSettings ?? DEFAULT_CONTROLLER_SETTINGS;
+    return [
+      save.renderSettings.targetFps,
+      save.renderSettings.pixelSnap60 ? '1' : '0',
+      save.renderSettings.lightingEnabled ? '1' : '0',
+      save.renderSettings.bloodEnabled ? '1' : '0',
+      save.audioSettings.muted ? '1' : '0',
+      cs.vibrationEnabled ? '1' : '0',
+      cs.twinStickAutoFire ? '1' : '0',
+      packMode,
+      customPackAvailable ? '1' : '0',
+      this.packMessage,
+      this.packMessageIsError ? 'e' : 'o',
+      this.packBusy ? 'b' : 'i',
+      controllerStatus?.activeDevice ?? 'keyboard',
+      controllerStatus?.gamepadConnected ? '1' : '0',
+      controllerStatus?.gamepadProfile ?? 'generic',
+      controllerStatus?.gamepadName ?? '',
+      controllerStatus?.touchSensed ? '1' : '0',
+      controllerStatus?.touchControlsVisible ? '1' : '0',
+      controllerStatus?.isTeslaBrowser ? '1' : '0',
+      prompts?.cancel ?? '',
+      prompts?.pause ?? '',
+    ].join('|');
+  }
+
+  private syncOptionSliders(save: SaveData): void {
+    const cs = save.controllerSettings ?? DEFAULT_CONTROLLER_SETTINGS;
+    const values: Record<string, number> = {
+      screenshakeScale: save.renderSettings.screenshakeScale,
+      masterVolume: save.audioSettings.masterVolume,
+      musicVolume: save.audioSettings.musicVolume,
+      sfxVolume: save.audioSettings.sfxVolume,
+      deadzone: cs.deadzone,
+      touchOpacity: cs.touchOpacity,
+      touchScale: cs.touchScale,
+    };
+    for (const [key, binding] of this.sliderBindings.entries()) {
+      const next = values[key];
+      if (typeof next !== 'number') continue;
+      if (Number(binding.slider.value) !== next) {
+        binding.slider.value = String(next);
+      }
+      binding.label.textContent = binding.format(next);
+      binding.updatePct(next);
+    }
+  }
+
+  private async handleSwitchPack(mode: AssetPackMode): Promise<void> {
+    this.packBusy = true;
+    this.lastSig = '';
+    const ok = await this.cb.onSetPackMode(mode);
+    this.packBusy = false;
+    if (ok) {
+      this.packMessage =
+        mode === 'custom'
+          ? 'Switched live to Owned Custom Pack.'
+          : 'Switched live to Built-In Krunked Art.';
+      this.packMessageIsError = false;
+    } else {
+      this.packMessage = 'Custom Pack unavailable. Click LOAD PACK to mount your folder.';
+      this.packMessageIsError = true;
+    }
+    this.lastSig = '';
+  }
+
+  private async handleImportPackFiles(files: FileList): Promise<void> {
+    if (!this.cb.onLoadCustomPack) return;
+    this.packBusy = true;
+    this.packMessage = 'Indexing extracted manifest & texture pages...';
+    this.packMessageIsError = false;
+    this.lastSig = '';
+    const result = await this.cb.onLoadCustomPack(files);
+    this.packBusy = false;
+    if (result.ok) {
+      this.packMessage = `Custom Pack mounted (${result.spriteCount} sprites / ${result.pageCount} pages).`;
+      this.packMessageIsError = false;
+    } else {
+      this.packMessage = result.error ?? 'Failed to load Custom Pack folder.';
+      this.packMessageIsError = true;
+    }
+    this.lastSig = '';
+  }
+
+  private async handleClearCustomPack(): Promise<void> {
+    if (!this.cb.onClearCustomPack) return;
+    this.packBusy = true;
+    this.packMessage = 'Clearing cached Custom Pack...';
+    this.packMessageIsError = false;
+    this.lastSig = '';
+    await this.cb.onClearCustomPack();
+    this.packBusy = false;
+    this.packMessage = 'Cached Custom Pack cleared. Using Built-In art.';
+    this.packMessageIsError = false;
+    this.lastSig = '';
   }
 
   private makeSectionCard(icon: IconName, title: string): HTMLElement {
@@ -1399,6 +1671,7 @@ export class Overlays {
     format: (v: number) => string,
     onChange: (v: number) => void,
     testId?: string,
+    bindingKey?: string,
   ): HTMLElement {
     const row = document.createElement('div');
     row.className = 'kf-option-row';
@@ -1437,12 +1710,30 @@ export class Overlays {
     if (testId) {
       slider.dataset.testid = testId;
     }
+    const endDrag = () => {
+      this.draggingSlider = false;
+    };
+    slider.addEventListener('pointerdown', () => {
+      this.draggingSlider = true;
+    });
+    slider.addEventListener('pointerup', endDrag);
+    slider.addEventListener('pointercancel', endDrag);
+    slider.addEventListener('change', endDrag);
+    slider.addEventListener('blur', endDrag);
     slider.addEventListener('input', () => {
       const v = Number(slider.value);
       valLabel.textContent = format(v);
       updatePct(v);
       onChange(v);
     });
+    if (bindingKey) {
+      this.sliderBindings.set(bindingKey, {
+        slider,
+        label: valLabel,
+        format,
+        updatePct,
+      });
+    }
 
     right.append(slider, valLabel);
     row.append(left, right);

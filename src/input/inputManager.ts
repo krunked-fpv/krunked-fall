@@ -24,12 +24,15 @@ import type {
 } from '../contracts/index.js';
 import {
   DEFAULT_CONTROLLER_SETTINGS,
+  captureGamepadAxisBaseline,
   countConnectedGamepads,
   detectGamepadProfile,
   getDisplayPrompts,
+  isRealGamepad,
   readNormalizedGamepad,
   selectActiveGamepad,
   triggerGamepadRumble,
+  type GamepadAxisBaseline,
   type GamepadGlyphSet,
   type NormalizedGamepadState,
 } from './gamepadProfiles.js';
@@ -282,6 +285,7 @@ export class InputManager {
   private lastPollMs: number | null = null;
   private polledSinceLastSample = false;
   private userSwitchedToNonGamepad = false;
+  private readonly axisBaselines = new Map<number, GamepadAxisBaseline>();
 
   // Status change subscribers
   private readonly controllerListeners = new Set<(status: ControllerStatus) => void>();
@@ -331,6 +335,7 @@ export class InputManager {
     window.addEventListener('keydown', this.handleKeyDown, { passive: false });
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleWindowBlur);
+    window.addEventListener('focus', this.handleWindowFocus);
     window.addEventListener('mousemove', this.handleMouseMove);
     window.addEventListener('mousedown', this.handleMouseDown);
     window.addEventListener('mouseup', this.handleMouseUp);
@@ -353,6 +358,7 @@ export class InputManager {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleWindowBlur);
+    window.removeEventListener('focus', this.handleWindowFocus);
     window.removeEventListener('mousemove', this.handleMouseMove);
     window.removeEventListener('mousedown', this.handleMouseDown);
     window.removeEventListener('mouseup', this.handleMouseUp);
@@ -364,6 +370,60 @@ export class InputManager {
     this.unsubscribeTouchDetector?.();
     this.unsubscribeTouchDetector = null;
     this.touchDetector.detach();
+  }
+
+  public snapshotGamepadBaselines(): void {
+    const pads = getSafeGamepads();
+    this.axisBaselines.clear();
+    if (!pads) return;
+    for (let i = 0; i < pads.length; i++) {
+      const gp = pads[i];
+      if (!isRealGamepad(gp)) continue;
+      const idx = typeof gp.index === 'number' ? gp.index : i;
+      this.axisBaselines.set(idx, captureGamepadAxisBaseline(gp));
+    }
+  }
+
+  /**
+   * Synchronously flushes held latches/keys on drawer/modal close, restores
+   * KBM aiming at the current passive pointer coordinates (centering cleanly
+   * if the mouse has not moved yet), snapshots resting gamepad axis baselines
+   * so stick drift cannot lock aim or fire stray shots, and refocuses canvas.
+   */
+  public resetForGameplayResume(restoreKbmAim = true): void {
+    this.keysDown.clear();
+    this.mousePrimaryDown = false;
+    this.clearLatches();
+    this.clearTouchInput();
+    this.clearUiNavLatches();
+    this.resetUiNavRepeat();
+    this.prevPadState = null;
+    this.prevPadFireHeld = false;
+    this.prevPadAbilityHeld = false;
+    this.prevPadPowerHeld = false;
+    this.polledSinceLastSample = false;
+    this.snapshotGamepadBaselines();
+
+    if (restoreKbmAim) {
+      if (!this.hasMouseMoved) {
+        const rect = this.canvas.getBoundingClientRect();
+        this.mouseClientX = rect.left + rect.width * 0.65;
+        this.mouseClientY = rect.top + rect.height * 0.5;
+      }
+      this.usingGamepadAim = false;
+      this.usingTouchAim = false;
+      this.userSwitchedToNonGamepad = true;
+      this.touchDetector.notifyKeyboardOrMouse(false);
+    }
+
+    if (typeof this.canvas.focus === 'function') {
+      try {
+        this.canvas.focus({ preventScroll: true });
+      } catch {
+        this.canvas.focus();
+      }
+    }
+    this.emitControllerChangeIfNeeded();
   }
 
   public setUiBlockingGameplay(blocking: boolean): void {
@@ -490,6 +550,7 @@ export class InputManager {
       this.activeGamepadIndex,
       this.controllerSettings.deadzone,
       this.touchDetector.isTesla(),
+      this.axisBaselines,
     );
     if (!activePad) return;
     triggerGamepadRumble(activePad, intensity, durationMs, weakScale);
@@ -521,6 +582,22 @@ export class InputManager {
         y: rect.top + rect.height * 0.5 + Math.sin(angle) * GAMEPAD_AIM_DIST,
         visible: true,
         isStickAim: true,
+      };
+    }
+
+    if (!this.hasMouseMoved && state.screenMode === 'combat') {
+      const aimWorldX = state.player.x + Math.cos(state.player.aimAngle) * 80;
+      const aimWorldY = state.player.y + Math.sin(state.player.aimAngle) * 80;
+      if (worldToScreen) {
+        const pt = worldToScreen(aimWorldX, aimWorldY, state);
+        return { x: pt.x, y: pt.y, visible: true, isStickAim: false };
+      }
+      const rect = this.canvas.getBoundingClientRect();
+      return {
+        x: rect.left + rect.width * 0.65,
+        y: rect.top + rect.height * 0.5,
+        visible: true,
+        isStickAim: false,
       };
     }
 
@@ -845,12 +922,33 @@ export class InputManager {
   private pollGamepadInternal(nowMs: number): void {
     const pads = getSafeGamepads();
     const isTesla = this.touchDetector.isTesla();
+    if (pads) {
+      const seen = new Set<number>();
+      for (let i = 0; i < pads.length; i++) {
+        const gp = pads[i];
+        if (!isRealGamepad(gp)) continue;
+        const idx = typeof gp.index === 'number' ? gp.index : i;
+        seen.add(idx);
+        const existing = this.axisBaselines.get(idx);
+        const padId = typeof gp.id === 'string' ? gp.id : '';
+        if (!existing || existing.id !== padId) {
+          this.axisBaselines.set(idx, captureGamepadAxisBaseline(gp));
+        }
+      }
+      for (const idx of this.axisBaselines.keys()) {
+        if (!seen.has(idx)) this.axisBaselines.delete(idx);
+      }
+    } else {
+      this.axisBaselines.clear();
+    }
+
     const count = countConnectedGamepads(pads);
     const activePad = selectActiveGamepad(
       pads,
       this.activeGamepadIndex,
       this.controllerSettings.deadzone,
       isTesla,
+      this.axisBaselines,
     );
 
     if (!activePad) {
@@ -878,10 +976,13 @@ export class InputManager {
     const switchedPad = this.activeGamepadIndex !== -1 && this.activeGamepadIndex !== nextIndex;
     this.activeGamepadIndex = nextIndex;
 
+    const baseline = this.axisBaselines.get(nextIndex);
     const norm = readNormalizedGamepad(
       activePad,
       this.controllerSettings.deadzone,
       isTesla,
+      baseline,
+      true,
     );
 
     this.gamepadConnected = true;
@@ -1106,19 +1207,29 @@ export class InputManager {
   private readonly handleGamepadConnected = (e: Event): void => {
     const gpEvent = e as GamepadEvent;
     const pad = gpEvent.gamepad;
+    if (pad && !isRealGamepad(pad)) {
+      return;
+    }
+
     const isTesla = this.touchDetector.isTesla();
     const pads = getSafeGamepads();
-    const count = Math.max(1, countConnectedGamepads(pads));
+    const realCount = countConnectedGamepads(pads);
+    if (!pad && realCount === 0) {
+      return;
+    }
 
     if (pad) {
-      this.activeGamepadIndex = typeof pad.index === 'number' ? pad.index : 0;
+      const idx = typeof pad.index === 'number' ? pad.index : 0;
+      this.axisBaselines.set(idx, captureGamepadAxisBaseline(pad));
+      if (this.activeGamepadIndex < 0) {
+        this.activeGamepadIndex = idx;
+      }
       this.gamepadName = pad.id || 'Gamepad';
       this.gamepadProfile = detectGamepadProfile(pad.id || '', isTesla);
     }
     this.gamepadConnected = true;
-    this.gamepadCount = count;
-    this.userSwitchedToNonGamepad = false;
-    this.touchDetector.notifyGamepad();
+    this.gamepadCount = Math.max(pad ? 1 : 0, realCount);
+    // Do NOT hijack activeDevice on idle connect; wait for genuine post-baseline input
     this.emitControllerChangeIfNeeded();
   };
 
@@ -1129,7 +1240,11 @@ export class InputManager {
     const isTesla = this.touchDetector.isTesla();
     const remainingCount = countConnectedGamepads(pads);
 
+    if (typeof disconnectedIdx === 'number') {
+      this.axisBaselines.delete(disconnectedIdx);
+    }
     if (remainingCount === 0) {
+      this.axisBaselines.clear();
       this.gamepadConnected = false;
       this.gamepadCount = 0;
       this.gamepadName = '';
@@ -1153,6 +1268,7 @@ export class InputManager {
         this.activeGamepadIndex,
         this.controllerSettings.deadzone,
         isTesla,
+        this.axisBaselines,
       );
       this.gamepadConnected = Boolean(nextPad);
       this.gamepadCount = remainingCount;
@@ -1173,6 +1289,7 @@ export class InputManager {
   private readonly handleKeyDown = (e: KeyboardEvent): void => {
     this.onFirstGesture?.();
     this.userSwitchedToNonGamepad = true;
+    this.usingGamepadAim = false;
     this.usingTouchAim = false;
     this.touchDetector.notifyKeyboardOrMouse(false);
 
@@ -1204,7 +1321,12 @@ export class InputManager {
 
     if (isEditableElement(e.target)) {
       if (e.code === 'Escape') {
-        (e.target as HTMLElement).blur();
+        const el = e.target as HTMLElement;
+        const inDrawer = Boolean(el.closest?.('.kf-playtest-drawer'));
+        el.blur();
+        if (inDrawer) {
+          this.uiTogglePause = true;
+        }
       }
       return;
     }
@@ -1285,6 +1407,10 @@ export class InputManager {
     this.keysDown.clear();
     this.mousePrimaryDown = false;
     this.clearTouchInput();
+  };
+
+  private readonly handleWindowFocus = (): void => {
+    this.snapshotGamepadBaselines();
   };
 
   private readonly handleMouseMove = (e: MouseEvent): void => {

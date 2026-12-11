@@ -36,6 +36,13 @@ function krunkedLocalPackPlugin(): Plugin {
           return;
         }
         if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
+          if (relPath === 'manifest.json') {
+            res.statusCode = 200;
+            res.setHeader('Content-Type', MIME_TYPES['.json']);
+            res.setHeader('Cache-Control', 'no-cache');
+            res.end(JSON.stringify({ available: false }));
+            return;
+          }
           res.statusCode = 404;
           res.end('Not Found');
           return;

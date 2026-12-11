@@ -52,7 +52,7 @@ function formatControllerBadge(status: ControllerStatus | undefined): {
       badgeClass: `kf-controller-badge connected ${profileMod}`,
     };
   }
-  if (status.touchSensed) {
+  if (status.touchSensed && (status.activeDevice === 'touch' || status.touchControlsVisible)) {
     return {
       text: status.isTeslaBrowser
         ? 'TESLA TOUCH CONTROLS READY'
@@ -184,6 +184,7 @@ export class TitleScreen {
       controllerStatus?.gamepadName ?? '',
       controllerStatus?.gamepadCount ?? 0,
       controllerStatus?.touchSensed ? 't1' : 't0',
+      controllerStatus?.touchControlsVisible ? 'tv1' : 'tv0',
       controllerStatus?.isTeslaBrowser ? 'ts1' : 'ts0',
       prompts?.confirm ?? '',
     ].join('|');
@@ -241,10 +242,10 @@ export class TitleScreen {
     const customBtn = document.createElement('button');
     customBtn.type = 'button';
     customBtn.className = `kf-seg-btn gold${packMode === 'custom' ? ' active' : ''}`;
-    customBtn.textContent = customPackAvailable ? 'CUSTOM' : 'CUSTOM';
+    customBtn.textContent = 'CUSTOM';
     customBtn.title = customPackAvailable
       ? UI_LABELS.packCustomLabel
-      : 'Mount a Custom Pack folder first';
+      : 'No Custom Pack loaded — click LOAD PACK to select folder';
     customBtn.disabled = !customPackAvailable || this.busy;
     customBtn.dataset.testid = 'pack-custom-btn';
     customBtn.addEventListener('click', () => {
@@ -270,8 +271,10 @@ export class TitleScreen {
     const loadPackBtn = document.createElement('button');
     loadPackBtn.type = 'button';
     loadPackBtn.className = 'kf-btn kf-btn-sm kf-btn-ghost';
-    loadPackBtn.innerHTML = `${svgIcon('folder', 13)}<span>${this.busy ? 'MOUNTING...' : 'LOAD'}</span>`;
-    loadPackBtn.title = UI_LABELS.loadCustomPackLabel;
+    loadPackBtn.innerHTML = `${svgIcon('folder', 13)}<span>${this.busy ? 'MOUNTING...' : 'LOAD PACK'}</span>`;
+    loadPackBtn.title = customPackAvailable
+      ? 'Custom Pack mounted — click to load another folder'
+      : UI_LABELS.loadCustomPackLabel;
     loadPackBtn.disabled = this.busy;
     loadPackBtn.dataset.testid = 'load-custom-pack-btn';
     loadPackBtn.addEventListener('click', () => {
@@ -279,6 +282,12 @@ export class TitleScreen {
       fileInput.click();
     });
 
+    packPill.dataset.packStatus =
+      packMode === 'custom' && customPackAvailable
+        ? 'custom-active'
+        : customPackAvailable
+          ? 'custom-loaded'
+          : 'unloaded';
     packPill.append(packLabel, segGroup, loadPackBtn, fileInput);
     packDock.appendChild(packPill);
 
@@ -341,7 +350,7 @@ export class TitleScreen {
     const playBtn = document.createElement('button');
     playBtn.type = 'button';
     playBtn.className = 'kf-btn kf-btn-lg kf-btn-primary';
-    playBtn.innerHTML = `${svgIcon('play', 16)}<span>${hasContinue ? 'START NEW RUN' : 'PLAY / NEW RUN'}</span>`;
+    playBtn.innerHTML = `${svgIcon('play', 16)}<span>START NEW RUN</span>`;
     playBtn.dataset.testid = 'title-play-btn';
     if (!hasContinue) {
       playBtn.dataset.gpInitial = 'true';
@@ -410,7 +419,7 @@ export class TitleScreen {
           : 'Switched live to Built-In Krunked Art.';
       this.packMessageIsError = false;
     } else {
-      this.packMessage = 'Custom Pack unavailable. Click LOAD to mount your folder.';
+      this.packMessage = 'Custom Pack unavailable. Click LOAD PACK to mount your folder.';
       this.packMessageIsError = true;
     }
     this.lastSignature = '';

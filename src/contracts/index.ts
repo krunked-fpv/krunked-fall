@@ -96,7 +96,7 @@ export type HubPanel =
   | 'enemydex'
   | 'challenges';
 
-export type TargetFps = 30 | 60 | 120;
+export type TargetFps = 30 | 60 | 90 | 120;
 export type AssetPackMode = 'builtin' | 'custom';
 
 export const enum TileKind {
@@ -743,6 +743,7 @@ export type SimEvent =
       element: ElementType;
       dirX: number;
       dirY: number;
+      bloodColor?: string;
     }
   | {
       type: 'enemy_death';

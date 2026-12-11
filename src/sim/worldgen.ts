@@ -96,10 +96,10 @@ export function generateHubLayout(): GeneratedWorld {
   const height = 24;
   const map = createEmptyTileMap(width, height, 'hub', TileKind.Floor, TILE_SIZE);
 
-  // Architectural alcoves & tactical pillars (destructible practice crates on east range)
+  // Outer courtyard corner pillars kept generously clear of every Hub station & label
   const pillars: Array<[number, number]> = [
-    [10, 6], [10, 17],
-    [24, 6], [24, 17],
+    [3, 5], [3, 19],
+    [31, 5], [31, 19],
   ];
   for (const [px, py] of pillars) {
     setTileAt(map, px, py, TileKind.WallDestructible, 120);
@@ -112,7 +112,7 @@ export function generateHubLayout(): GeneratedWorld {
   }
 
   map.spawnX = tileToWorldCenter(17, TILE_SIZE);
-  map.spawnY = tileToWorldCenter(14, TILE_SIZE);
+  map.spawnY = tileToWorldCenter(13, TILE_SIZE);
   map.exitX = tileToWorldCenter(17, TILE_SIZE);
   map.exitY = tileToWorldCenter(4, TILE_SIZE);
   map.exitUnlocked = true;
@@ -122,56 +122,56 @@ export function generateHubLayout(): GeneratedWorld {
   const hubInteractables: HubInteractable[] = [
     {
       id: 'bifrost',
-      label: 'BIFROST PORTAL',
+      label: 'BIFROST',
       x: tileToWorldCenter(17, TILE_SIZE),
       y: tileToWorldCenter(4, TILE_SIZE),
       radius: 26,
     },
     {
       id: 'loki',
-      label: "LOKI'S HEAD",
-      x: tileToWorldCenter(12, TILE_SIZE),
+      label: 'LOKI',
+      x: tileToWorldCenter(11, TILE_SIZE),
       y: tileToWorldCenter(9, TILE_SIZE),
       radius: 24,
     },
     {
       id: 'jotunn_matic',
-      label: 'JOTUNN-MATIC 3000',
-      x: tileToWorldCenter(6, TILE_SIZE),
-      y: tileToWorldCenter(12, TILE_SIZE),
+      label: 'CLONES',
+      x: tileToWorldCenter(5, TILE_SIZE),
+      y: tileToWorldCenter(13, TILE_SIZE),
       radius: 24,
     },
     {
       id: 'skill_tree',
-      label: 'YGGDRASIL SKILL TREE',
-      x: tileToWorldCenter(22, TILE_SIZE),
+      label: 'YGGDRASIL',
+      x: tileToWorldCenter(23, TILE_SIZE),
       y: tileToWorldCenter(9, TILE_SIZE),
       radius: 26,
     },
     {
       id: 'modifiers',
-      label: 'RUN MODIFIER STONE',
-      x: tileToWorldCenter(12, TILE_SIZE),
+      label: 'MODIFIERS',
+      x: tileToWorldCenter(10, TILE_SIZE),
       y: tileToWorldCenter(18, TILE_SIZE),
       radius: 24,
     },
     {
       id: 'weapondex',
-      label: 'WEAPON DATABASE',
-      x: tileToWorldCenter(22, TILE_SIZE),
+      label: 'ARSENAL',
+      x: tileToWorldCenter(18, TILE_SIZE),
       y: tileToWorldCenter(18, TILE_SIZE),
       radius: 24,
     },
     {
       id: 'enemydex',
-      label: 'ENEMY DATABASE',
+      label: 'BESTIARY',
       x: tileToWorldCenter(26, TILE_SIZE),
       y: tileToWorldCenter(18, TILE_SIZE),
       radius: 24,
     },
     {
       id: 'training_dummy',
-      label: 'TRAINING DUMMY',
+      label: 'DUMMY',
       x: tileToWorldCenter(33, TILE_SIZE),
       y: tileToWorldCenter(12, TILE_SIZE),
       radius: 22,

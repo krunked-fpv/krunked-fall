@@ -28,7 +28,7 @@ import { GamepadNavigator } from './gamepadNav.js';
 import { HubUi } from './hubUi.js';
 import { Overlays, type ModalOverlayKind } from './overlays.js';
 import { OverworldUi } from './overworldUi.js';
-import { PlaytestDrawer } from './playtestDrawer.js';
+import { PlaytestDrawer, type PlaytestAssistFlags } from './playtestDrawer.js';
 import { TitleScreen } from './titleScreen.js';
 import {
   TouchControls,
@@ -65,6 +65,11 @@ export interface UiManagerCallbacks {
   onUpdateControllerSettings(partial: Partial<ControllerSettings>): void;
   onSetPackMode(mode: AssetPackMode): Promise<boolean>;
   onLoadCustomPack(files: FileList): Promise<CustomPackImportResult>;
+  onClearCustomPack?(): Promise<void>;
+  onPlaytestDrawerClosed?(): void;
+  getPlaytestAssistFlags?(): PlaytestAssistFlags;
+  onToggleInfiniteAmmo?(): boolean;
+  onToggleZeroCooldowns?(): boolean;
   onStartRebind(action: KeybindAction): void;
   onCancelRebind(): void;
   onResetKeybinds(): void;
@@ -246,6 +251,8 @@ export class UiManager {
       onUpdateAudioSettings: callbacks.onUpdateAudioSettings,
       onUpdateControllerSettings: callbacks.onUpdateControllerSettings,
       onSetPackMode: callbacks.onSetPackMode,
+      onLoadCustomPack: callbacks.onLoadCustomPack,
+      onClearCustomPack: callbacks.onClearCustomPack,
       onStartRebind: callbacks.onStartRebind,
       onResetKeybinds: callbacks.onResetKeybinds,
       onPlayUiClick: callbacks.onPlayUiClick,
@@ -256,7 +263,11 @@ export class UiManager {
     this.playtestDrawer = new PlaytestDrawer(uiRoot, {
       getBridge: callbacks.getBridge,
       onClose: () => this.playtestDrawer.setOpen(false),
+      onClosed: callbacks.onPlaytestDrawerClosed,
       onPlayUiClick: callbacks.onPlayUiClick,
+      getAssistFlags: callbacks.getPlaytestAssistFlags,
+      onToggleInfiniteAmmo: callbacks.onToggleInfiniteAmmo,
+      onToggleZeroCooldowns: callbacks.onToggleZeroCooldowns,
     });
 
     this.gamepadNav = new GamepadNavigator(uiRoot, {
@@ -280,6 +291,10 @@ export class UiManager {
     this.toastTextEl = document.createElement('span');
     this.toastEl.append(dot, this.toastTextEl);
     uiRoot.appendChild(this.toastEl);
+  }
+
+  public isPlaytestDrawerOpen(): boolean {
+    return this.playtestDrawer.isOpen();
   }
 
   public togglePlaytestDrawer(): void {
@@ -328,6 +343,10 @@ export class UiManager {
   }
 
   public handleEscapeKey(state: SimState): void {
+    if (this.playtestDrawer.isOpen()) {
+      this.playtestDrawer.setOpen(false);
+      return;
+    }
     if (this.systemOverlay !== 'none') {
       this.cb.onCancelRebind();
       this.systemOverlay = 'none';
@@ -390,6 +409,7 @@ export class UiManager {
   }
 
   public isBlockingGameplay(state: SimState): boolean {
+    if (this.playtestDrawer.isOpen()) return true;
     if (this.systemOverlay !== 'none') return true;
     if (state.paused) return true;
     if (state.screenMode === 'hub' && state.hubPanel !== 'none') return true;
@@ -439,7 +459,7 @@ export class UiManager {
     }
 
     const activeOverlay = this.resolveOverlayKind(state);
-    const showCombatHud = mode === 'combat' || mode === 'workbench';
+    const showCombatHud = mode === 'combat';
     this.combatHud.setVisible(showCombatHud);
 
     const activeCrosshair =

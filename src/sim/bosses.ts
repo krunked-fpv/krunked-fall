@@ -123,7 +123,8 @@ export function spawnBossById(state: SimState, bossId: BossId): EnemyState {
   const runMods = computeRunModifiers(state.activeModifiers);
   const loopMult = 1 + state.loopCount * 0.55;
 
-  // Remove any previous active boss instance cleanly
+  // Remove any previous active boss instance and clear stale non-boss bottom toast
+  state.lokiToast = null;
   state.enemies = state.enemies.filter((e) => !e.isBoss);
 
   const arenaMidX = state.map.width * state.map.tileSize * 0.5;

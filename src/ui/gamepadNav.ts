@@ -325,11 +325,21 @@ export class GamepadNavigator {
       if (found) return found.el;
     }
 
-    // 2. First interactive control inside modal body (avoid defaulting to Close [ESC])
+    // 2. First interactive control inside modal body (avoid defaulting to Close [ESC]);
+    //    if it lies inside a segmented button group, prefer the currently active option.
     const body = layer.querySelector?.<HTMLElement>('.kf-modal-body');
     if (body) {
       const inBody = candidates.find((c) => body.contains(c.el));
-      if (inBody) return inBody.el;
+      if (inBody) {
+        const segGroup = inBody.el.closest?.('.kf-seg-group');
+        if (segGroup) {
+          const activeSeg = candidates.find(
+            (c) => segGroup.contains(c.el) && c.el.classList.contains('active'),
+          );
+          if (activeSeg) return activeSeg.el;
+        }
+        return inBody.el;
+      }
     }
 
     // 3. First primary/gold action button inside modal footer (Victory / Game Over)

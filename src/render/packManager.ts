@@ -285,11 +285,18 @@ export class PackManager {
     if (import.meta.env?.DEV && typeof fetch === 'function') {
       try {
         const res = await fetch(`${DEV_PACK_BASE}manifest.json`, { cache: 'no-store' });
-        if (res.ok) {
+        if (res.ok && res.status !== 204) {
           const contentType = res.headers.get('content-type') ?? '';
           if (contentType.includes('json') || contentType === '') {
-            const manifest = (await res.json()) as PackManifest;
-            if (manifest && manifest.sprites && Array.isArray(manifest.pages) && manifest.pages.length > 0) {
+            const payload = (await res.json()) as Partial<PackManifest> & { available?: boolean };
+            if (
+              payload &&
+              payload.available !== false &&
+              payload.sprites &&
+              Array.isArray(payload.pages) &&
+              payload.pages.length > 0
+            ) {
+              const manifest = payload as PackManifest;
               this.clearCustomTextures();
               this.revokeCustomAudioUrls();
               this.customManifest = manifest;

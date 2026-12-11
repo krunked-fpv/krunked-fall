@@ -178,9 +178,19 @@ interface DecalStamp {
   g: number;
   b: number;
   a: number;
-  kind: 'splat' | 'scorch' | 'rubble' | 'casing' | 'step';
+  kind: 'splat' | 'hazard_pool' | 'scorch' | 'rubble' | 'casing' | 'step';
   variant: number;
 }
+
+const MAX_PERSISTENT_NON_BLOOD_DECALS = 256;
+
+// Single source of truth for Hub courtyard brazier tile coordinates (bowls + Pass 5 lights)
+const HUB_BRAZIER_TILES: readonly (readonly [number, number])[] = [
+  [13.8, 4.6],
+  [21.2, 4.6],
+  [6.8, 17.5],
+  [29.5, 17.5],
+];
 
 interface WeatherMote {
   x: number;
@@ -532,6 +542,9 @@ export class WebGL2Renderer {
   private readonly afterimages: AfterimageFx[];
   private readonly tracers: TracerBeamFx[];
   private readonly pendingDecals: DecalStamp[] = [];
+  private readonly persistentNonBloodDecals: DecalStamp[] = [];
+  private bloodEnabled = true;
+  private hubInteractGlyph = '[E]';
   private readonly weather: WeatherMote[];
   private readonly ySortBuffer: YSortItem[] = [];
 
@@ -716,7 +729,7 @@ export class WebGL2Renderer {
     };
   }
 
-  clearRoomDecals(): void {
+  private clearDecalFramebuffers(): void {
     const gl = this.gl;
     if (gl && this.decalFboA && this.decalFboB) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.decalFboA.fbo);
@@ -732,7 +745,35 @@ export class WebGL2Renderer {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
     this.decalActiveIndex = 0;
+  }
+
+  setBloodEnabled(enabled: boolean): void {
+    const next = Boolean(enabled);
+    if (this.bloodEnabled && !next) {
+      this.clearBloodAndGore();
+    }
+    this.bloodEnabled = next;
+  }
+
+  clearBloodAndGore(): void {
+    for (let i = 0; i < this.particles.length; i++) {
+      const p = this.particles[i];
+      if (p.active && (p.kind === 'blood' || p.kind === 'gib')) {
+        p.active = false;
+      }
+    }
+    this.clearDecalFramebuffers();
     this.pendingDecals.length = 0;
+    for (let i = 0; i < this.persistentNonBloodDecals.length; i++) {
+      if (this.pendingDecals.length >= MAX_PENDING_DECALS) break;
+      this.pendingDecals.push({ ...this.persistentNonBloodDecals[i] });
+    }
+  }
+
+  clearRoomDecals(): void {
+    this.clearDecalFramebuffers();
+    this.pendingDecals.length = 0;
+    this.persistentNonBloodDecals.length = 0;
     for (let i = 0; i < this.particles.length; i++) this.particles[i].active = false;
     for (let i = 0; i < this.slashArcs.length; i++) this.slashArcs[i].active = false;
     for (let i = 0; i < this.explosions.length; i++) this.explosions[i].active = false;
@@ -820,48 +861,53 @@ export class WebGL2Renderer {
             ev.isCrit ? 1.35 : 1.0,
             0.65
           );
-          for (let p = 0; p < (ev.isCrit ? 8 : 4); p++) {
-            const a = Math.atan2(ev.dirY, ev.dirX) + (this.nextRand() - 0.5) * 1.1;
-            const spd = 45 + this.nextRand() * 85;
-            this.spawnParticle(
-              ev.x, ev.y, 5,
-              Math.cos(a) * spd, Math.sin(a) * spd, 30 + this.nextRand() * 40,
-              2, 0.35 + this.nextRand() * 0.2,
-              elemCol[0], elemCol[1], elemCol[2], 0.95, 'blood', p < 2
-            );
+          if (this.bloodEnabled) {
+            const hitBlood = parseHexRgb(ev.bloodColor, [0.85, 0.08, 0.16]);
+            for (let p = 0; p < (ev.isCrit ? 8 : 4); p++) {
+              const a = Math.atan2(ev.dirY, ev.dirX) + (this.nextRand() - 0.5) * 1.1;
+              const spd = 45 + this.nextRand() * 85;
+              this.spawnParticle(
+                ev.x, ev.y, 5,
+                Math.cos(a) * spd, Math.sin(a) * spd, 30 + this.nextRand() * 40,
+                2, 0.35 + this.nextRand() * 0.2,
+                hitBlood[0], hitBlood[1], hitBlood[2], 0.95, 'blood', p < 2
+              );
+            }
           }
           break;
         }
         case 'enemy_death': {
-          const blood = parseHexRgb(ev.bloodColor, [0.82, 0.10, 0.16]);
-          const splatCount = ev.isBoss ? 8 : ev.overkill ? 4 : 2;
-          for (let s = 0; s < splatCount; s++) {
-            this.queueDecal(
-              ev.x + (this.nextRand() - 0.5) * (ev.isBoss ? 36 : 16),
-              ev.y + (this.nextRand() - 0.5) * (ev.isBoss ? 28 : 12),
-              (ev.isBoss ? 1.4 : 0.8) + this.nextRand() * 0.65,
-              this.nextRand() * 6.28,
-              blood[0], blood[1], blood[2], 0.88, 'splat',
-              Math.floor(this.nextRand() * 4)
-            );
-          }
-          // Sprite-split overkill gibs! (sh_sprite_split parity)
-          const gibCount = ev.isBoss ? 20 : ev.overkill ? 12 : 4;
-          const baseAng = Math.atan2(ev.dirY, ev.dirX);
-          for (let g = 0; g < gibCount; g++) {
-            const a = ev.overkill
-              ? baseAng + (this.nextRand() - 0.5) * 2.2
-              : this.nextRand() * Math.PI * 2;
-            const spd = (ev.overkill ? 75 : 40) + this.nextRand() * 110;
-            this.spawnParticle(
-              ev.x, ev.y, 6,
-              Math.cos(a) * spd, Math.sin(a) * spd, 55 + this.nextRand() * 75,
-              ev.overkill ? 1.15 : 0.85,
-              0.7 + this.nextRand() * 0.55,
-              blood[0], blood[1], blood[2], 1.0,
-              ev.overkill || ev.isBoss ? 'gib' : 'blood',
-              true
-            );
+          if (this.bloodEnabled) {
+            const blood = parseHexRgb(ev.bloodColor, [0.82, 0.10, 0.16]);
+            const splatCount = ev.isBoss ? 8 : ev.overkill ? 4 : 2;
+            for (let s = 0; s < splatCount; s++) {
+              this.queueDecal(
+                ev.x + (this.nextRand() - 0.5) * (ev.isBoss ? 36 : 16),
+                ev.y + (this.nextRand() - 0.5) * (ev.isBoss ? 28 : 12),
+                (ev.isBoss ? 1.4 : 0.8) + this.nextRand() * 0.65,
+                this.nextRand() * 6.28,
+                blood[0], blood[1], blood[2], 0.88, 'splat',
+                Math.floor(this.nextRand() * 4)
+              );
+            }
+            // Sprite-split overkill gibs! (sh_sprite_split parity)
+            const gibCount = ev.isBoss ? 20 : ev.overkill ? 12 : 4;
+            const baseAng = Math.atan2(ev.dirY, ev.dirX);
+            for (let g = 0; g < gibCount; g++) {
+              const a = ev.overkill
+                ? baseAng + (this.nextRand() - 0.5) * 2.2
+                : this.nextRand() * Math.PI * 2;
+              const spd = (ev.overkill ? 75 : 40) + this.nextRand() * 110;
+              this.spawnParticle(
+                ev.x, ev.y, 6,
+                Math.cos(a) * spd, Math.sin(a) * spd, 55 + this.nextRand() * 75,
+                ev.overkill ? 1.15 : 0.85,
+                0.7 + this.nextRand() * 0.55,
+                blood[0], blood[1], blood[2], 1.0,
+                ev.overkill || ev.isBoss ? 'gib' : 'blood',
+                true
+              );
+            }
           }
           if (ev.overkill) {
             this.spawnShockwave(ev.x, ev.y, 0.12, 0.45, 0.25);
@@ -907,7 +953,7 @@ export class WebGL2Renderer {
           this.spawnFlashLight(ev.x, ev.y, Math.max(108, ev.radius * 3.0), elem[0], elem[1], elem[2], 1.95, 0.30);
           this.queueDecal(ev.x, ev.y, Math.max(0.9, ev.radius / 18), this.nextRand() * 6.28, 1, 1, 1, 0.85, 'scorch', 0);
           if (ev.element === 'acid' || ev.element === 'radioactive') {
-            this.queueDecal(ev.x, ev.y, Math.max(1.1, ev.radius / 16), this.nextRand() * 6.28, elem[0], elem[1], elem[2], 0.72, 'splat', 2);
+            this.queueDecal(ev.x, ev.y, Math.max(1.1, ev.radius / 16), this.nextRand() * 6.28, elem[0], elem[1], elem[2], 0.72, 'hazard_pool', 2);
           }
           for (let p = 0; p < 14; p++) {
             const a = this.nextRand() * Math.PI * 2;
@@ -1241,8 +1287,16 @@ export class WebGL2Renderer {
     r: number, g: number, b: number, a: number,
     kind: DecalStamp['kind'], variant: number
   ): void {
+    if (!this.bloodEnabled && kind === 'splat') return;
+    const stamp: DecalStamp = { x, y, scale, rotation, r, g, b, a, kind, variant };
+    if (kind !== 'splat') {
+      if (this.persistentNonBloodDecals.length >= MAX_PERSISTENT_NON_BLOOD_DECALS) {
+        this.persistentNonBloodDecals.shift();
+      }
+      this.persistentNonBloodDecals.push(stamp);
+    }
     if (this.pendingDecals.length >= MAX_PENDING_DECALS) return;
-    this.pendingDecals.push({ x, y, scale, rotation, r, g, b, a, kind, variant });
+    this.pendingDecals.push(stamp);
   }
 
   // ==========================================================================
@@ -1257,6 +1311,10 @@ export class WebGL2Renderer {
     for (let i = 0; i < this.particles.length; i++) {
       const p = this.particles[i];
       if (!p.active) continue;
+      if (!this.bloodEnabled && (p.kind === 'blood' || p.kind === 'gib')) {
+        p.active = false;
+        continue;
+      }
       p.life -= safeDt;
       if (p.life <= 0) {
         p.active = false;
@@ -1288,7 +1346,7 @@ export class WebGL2Renderer {
               if (p.kind === 'casing') {
                 this.queueDecal(p.x, p.y, 1.0, p.rotation, 1, 1, 1, 0.95, 'casing', 0);
                 p.active = false;
-              } else if (p.kind === 'blood' || p.kind === 'gib') {
+              } else if ((p.kind === 'blood' || p.kind === 'gib') && this.bloodEnabled) {
                 this.queueDecal(p.x, p.y, p.kind === 'gib' ? 0.65 : 0.42, p.rotation, p.r, p.g, p.b, 0.82, 'splat', p.variant);
               }
             }
@@ -1397,7 +1455,19 @@ export class WebGL2Renderer {
   // MAIN 6-PASS RENDER ENTRYPOINT
   // ==========================================================================
 
-  render(state: SimState, interpAlpha: number, settings: RenderSettings, timeSec: number): void {
+  render(
+    state: SimState,
+    interpAlpha: number,
+    settings: RenderSettings,
+    timeSec: number,
+    interactGlyph = '[E]',
+  ): void {
+    this.setBloodEnabled(settings.bloodEnabled);
+    const trimmedGlyph = interactGlyph.trim() || 'E';
+    this.hubInteractGlyph =
+      trimmedGlyph.startsWith('[') && trimmedGlyph.endsWith(']')
+        ? trimmedGlyph
+        : `[${trimmedGlyph}]`;
     const gl = this.gl;
     const shaders = this.shaders;
     const batch = this.batch;
@@ -1496,15 +1566,27 @@ export class WebGL2Renderer {
     let camX = state.camera.prevX + (state.camera.x - state.camera.prevX) * alpha;
     let camY = state.camera.prevY + (state.camera.y - state.camera.prevY) * alpha;
 
-    // Cinematic Boss Framing: gently bias render camera toward active colossal boss (zero sim mutation!)
-    // so the boss's full crown, horns & attacks stay gloriously framed below the Boss HP Bar!
+    const zoom = Math.max(0.65, Math.min(1.6, state.camera.zoom || 1));
+    const viewW = LOGICAL_WIDTH / zoom;
+    const viewH = LOGICAL_HEIGHT / zoom;
+
+    // Cinematic Boss Framing: gently bias render camera toward active boss (zero sim mutation!)
+    // while clamping vertical pull so the player never slips behind bottom HUD chrome.
     if (state.screenMode === 'combat') {
       const boss = state.enemies.find((e) => e.isBoss && e.hp > 0);
       if (boss) {
         const bx = boss.prevX + (boss.x - boss.prevX) * alpha;
-        const by = boss.prevY + (boss.y - boss.prevY) * alpha - 44;
-        camX += Math.max(-72, Math.min(72, (bx - camX) * 0.28));
-        camY += Math.max(-76, Math.min(48, (by - camY) * 0.42));
+        const by = boss.prevY + (boss.y - boss.prevY) * alpha - 28;
+        const py = state.player.prevY + (state.player.y - state.player.prevY) * alpha;
+        camX += Math.max(-64, Math.min(64, (bx - camX) * 0.24));
+        camY += Math.max(-44, Math.min(32, (by - camY) * 0.28));
+        const bottomSafeMargin = 38;
+        const topSafeMargin = 48;
+        const minCamY = py - (viewH * 0.5 - bottomSafeMargin);
+        const maxCamY = py + (viewH * 0.5 - topSafeMargin);
+        if (minCamY <= maxCamY) {
+          camY = Math.max(minCamY, Math.min(maxCamY, camY));
+        }
       }
     }
 
@@ -1527,9 +1609,6 @@ export class WebGL2Renderer {
         ? Math.round((state.camera.shakeDirY * 0.6 + Math.cos(timeSec * 97.0) * 0.4) * shakeMag)
         : 0;
 
-    const zoom = Math.max(0.65, Math.min(1.6, state.camera.zoom || 1));
-    const viewW = LOGICAL_WIDTH / zoom;
-    const viewH = LOGICAL_HEIGHT / zoom;
     const viewLeft = camX - viewW * 0.5;
     const viewTop = camY - viewH * 0.5;
 
@@ -2153,12 +2232,7 @@ export class WebGL2Renderer {
     if ((hasBossActive && state.screenMode === 'combat') || state.screenMode === 'hub') {
       const brazierList: readonly (readonly [number, number])[] =
         state.screenMode === 'hub'
-          ? [
-              [8.5 * ts, 8.2 * ts],
-              [8.5 * ts, 17.8 * ts],
-              [26.5 * ts, 8.2 * ts],
-              [26.5 * ts, 17.8 * ts],
-            ]
+          ? HUB_BRAZIER_TILES.map(([tx, ty]) => [tx * ts, ty * ts] as const)
           : [
               [ts * 5.5, ts * 5.2],
               [map.width * ts - ts * 5.5, ts * 5.2],
@@ -2727,6 +2801,7 @@ export class WebGL2Renderer {
 
     for (let i = 0; i < state.enemies.length; i++) {
       const e = state.enemies[i];
+      if (e.hp <= 0) continue;
       pushSort(this.interpCoord(e.prevY, e.y, alpha, pixelSnap), 'enemy', i);
     }
     for (let i = 0; i < state.pickups.length; i++) {
@@ -2849,6 +2924,7 @@ export class WebGL2Renderer {
     for (let i = 0; i < this.particles.length; i++) {
       const p = this.particles[i];
       if (!p.active) continue;
+      if (!this.bloodEnabled && (p.kind === 'blood' || p.kind === 'gib')) continue;
       const t = Math.max(0, p.life / p.maxLife);
       const drawY = p.y - p.z;
       if (p.kind === 'gib') {
@@ -2926,9 +3002,9 @@ export class WebGL2Renderer {
       const shortHubLabel = (id: string, fallback: string): string => {
         switch (id) {
           case 'loki':
-            return "LOKI'S HEAD";
+            return 'LOKI';
           case 'jotunn_matic':
-            return 'JOTUNN-MATIC';
+            return 'CLONES';
           case 'skill_tree':
             return 'YGGDRASIL';
           case 'bifrost':
@@ -2936,21 +3012,30 @@ export class WebGL2Renderer {
           case 'modifiers':
             return 'MODIFIERS';
           case 'weapondex':
-            return 'WEAPONDEX';
+            return 'ARSENAL';
           case 'enemydex':
-            return 'ENEMYDEX';
+            return 'BESTIARY';
           case 'training_dummy':
             return 'DUMMY';
           default:
             return fallback;
         }
       };
+      let nearestId: string | null = null;
+      let nearestDist = Infinity;
       for (let i = 0; i < state.hubInteractables.length; i++) {
         const item = state.hubInteractables[i];
         const dist = Math.hypot(state.player.x - item.x, state.player.y - item.y);
-        const near = dist <= item.radius + 32;
+        if (dist <= item.radius + state.player.radius + 18 && dist < nearestDist) {
+          nearestDist = dist;
+          nearestId = item.id;
+        }
+      }
+      for (let i = 0; i < state.hubInteractables.length; i++) {
+        const item = state.hubInteractables[i];
+        const near = item.id === nearestId;
         const baseName = shortHubLabel(item.id, item.label);
-        const text = near ? `[E] ${baseName}` : baseName;
+        const text = near ? `${this.hubInteractGlyph} ${baseName}` : baseName;
         // Strict integer scale = 1 so every 5x7 bitmap pixel column renders 100% crisp with zero dropped strokes!
         const scale = 1;
         const heightOffset =
@@ -3388,15 +3473,25 @@ export class WebGL2Renderer {
       fxMode
     );
 
-    // Crisp overhead HP bar for damaged non-boss enemies
-    if (!e.isBoss && e.hp < e.maxHp && e.maxHp > 0) {
+    // Crisp overhead HP bar for living damaged combat enemies (never draw empty 0 px bars on dead/decorative entities)
+    const isCombatTarget =
+      e.defId === 'training_dummy' ||
+      (enemyDef
+        ? enemyDef.contactDamage > 0 ||
+          enemyDef.projectileDamage > 0 ||
+          Boolean(enemyDef.splitsOnDeath)
+        : true);
+    if (!e.isBoss && isCombatTarget && e.hp > 0 && e.hp < e.maxHp && e.maxHp > 0) {
       const white = this.packManager.getWhitePixel();
       const ratio = Math.max(0, Math.min(1, e.hp / e.maxHp));
       const bw = Math.max(14, Math.min(26, e.radius * 2));
-      const bx = Math.round(ex - bw * 0.5);
-      const by = Math.round(ey - sp.height - 2);
-      batch.drawQuad(white.pageTexture, bx - 1, by - 1, bw + 2, 4, white.u0, white.v0, white.u1, white.v1, 0.06, 0.05, 0.09, 0.85);
-      batch.drawQuad(white.pageTexture, bx, by, bw * ratio, 2, white.u0, white.v0, white.u1, white.v1, 0.96, 0.22, 0.28, 1.0);
+      const fillW = Math.round(bw * ratio);
+      if (fillW > 0) {
+        const bx = Math.round(ex - bw * 0.5);
+        const by = Math.round(ey - sp.height - 2);
+        batch.drawQuad(white.pageTexture, bx - 1, by - 1, bw + 2, 4, white.u0, white.v0, white.u1, white.v1, 0.06, 0.05, 0.09, 0.85);
+        batch.drawQuad(white.pageTexture, bx, by, fillW, 2, white.u0, white.v0, white.u1, white.v1, 0.96, 0.22, 0.28, 1.0);
+      }
     }
   }
 
@@ -3799,14 +3894,9 @@ export class WebGL2Renderer {
     // Hub Landmarks ambient neon glows + 4 Hub Courtyard Fire Braziers (synced to exact open-floor bowls!)
     if (state.screenMode === 'hub') {
       const ts = state.map.tileSize || TILE_SIZE;
-      const hubBraziers: readonly (readonly [number, number])[] = [
-        [8.5 * ts, 8.2 * ts - 10],
-        [8.5 * ts, 17.8 * ts - 10],
-        [26.5 * ts, 8.2 * ts - 10],
-        [26.5 * ts, 17.8 * ts - 10],
-      ];
-      for (let b = 0; b < hubBraziers.length; b++) {
-        batch.drawLight(hubBraziers[b][0], hubBraziers[b][1], 108, 1.0, 0.64, 0.24, 0.82, 1.72, b + 0.5);
+      for (let b = 0; b < HUB_BRAZIER_TILES.length; b++) {
+        const [bx, by] = HUB_BRAZIER_TILES[b];
+        batch.drawLight(bx * ts, by * ts - 10, 108, 1.0, 0.64, 0.24, 0.82, 1.72, b + 0.5);
       }
 
       for (let i = 0; i < state.hubInteractables.length; i++) {
