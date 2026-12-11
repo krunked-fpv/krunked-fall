@@ -149,6 +149,17 @@ export function hashSimState(state: SimState): string {
   h = mixU32(h, p.shotsFired);
   h = mixU32(h, p.shotsHit);
   h = mixFloat(h, p.damageDealt);
+  h = mixFloat(h, p.shopCritBonus ?? 0);
+  h = mixFloat(h, p.shopAmmoCapBonus ?? 0);
+  if (p.modDetach) {
+    h = mixByte(h, 1);
+    h = mixString(h, p.modDetach.targetKind);
+    h = mixU32(h, p.modDetach.pickupId ?? 0);
+    h = mixString(h, p.modDetach.modId);
+    h = mixU32(h, p.modDetach.ticksHeld);
+  } else {
+    h = mixByte(h, 0);
+  }
 
   // Enemies
   const enemies = state.enemies;
@@ -204,6 +215,12 @@ export function hashSimState(state: SimState): string {
     h = mixFloat(h, pk.y);
     h = mixU32(h, pk.value);
     h = mixByte(h, pk.opened ? 1 : 0);
+    h = mixByte(h, pk.golden ? 1 : 0);
+    if (pk.mods && pk.mods.length > 0) {
+      h = mixStringList(h, pk.mods);
+    } else {
+      h = mixU32(h, 0);
+    }
   }
 
   // Companions

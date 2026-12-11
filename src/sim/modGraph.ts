@@ -370,3 +370,167 @@ export function syncPlayerDerivedStats(
     p.shield = p.maxShield;
   }
 }
+
+export interface StatComparisonRow {
+  key: 'damage' | 'cooldown' | 'spread' | 'projectiles' | 'ammoCost' | 'burst' | 'speed' | 'overheat' | 'pierce';
+  label: string;
+  current: number;
+  candidate: number;
+  delta: number;
+  currentText: string;
+  candidateText: string;
+  deltaText: string;
+  sentiment: 'pos' | 'neg' | 'neutral';
+}
+
+export interface ModAttachPreview {
+  modId: string;
+  current: EffectiveWeaponStats;
+  next: EffectiveWeaponStats;
+  rows: StatComparisonRow[];
+  highlights: string[];
+}
+
+function makeComparisonRow(
+  key: StatComparisonRow['key'],
+  label: string,
+  current: number,
+  candidate: number,
+  decimals: number,
+  higherIsBetter: boolean,
+  suffix = '',
+): StatComparisonRow {
+  const delta = candidate - current;
+  const eps = decimals === 0 ? 0.5 : Math.pow(10, -decimals) * 0.5;
+  const changed = Math.abs(delta) >= eps;
+  const sentiment: StatComparisonRow['sentiment'] = !changed
+    ? 'neutral'
+    : (higherIsBetter ? delta > 0 : delta < 0)
+      ? 'pos'
+      : 'neg';
+  const sign = delta > 0 ? '+' : '';
+  return {
+    key,
+    label,
+    current,
+    candidate,
+    delta,
+    currentText: `${current.toFixed(decimals)}${suffix}`,
+    candidateText: `${candidate.toFixed(decimals)}${suffix}`,
+    deltaText: changed ? `${sign}${delta.toFixed(decimals)}${suffix}` : '0',
+    sentiment,
+  };
+}
+
+/**
+ * Computes deterministic, side-by-side stat comparison rows between a candidate
+ * weapon (ground drop or shop item) and the player's currently equipped weapon.
+ */
+export function computeWeaponComparison(
+  candidateDef: WeaponDef,
+  candidateMods: readonly string[],
+  candidateGolden: boolean,
+  equippedDef: WeaponDef,
+  equippedMods: readonly string[],
+  equippedGolden: boolean,
+  skillRanks: Record<string, number> = {},
+): {
+  equipped: EffectiveWeaponStats;
+  candidate: EffectiveWeaponStats;
+  rows: StatComparisonRow[];
+} {
+  const equipped = computeEffectiveWeaponStats(equippedDef, equippedMods, equippedGolden, skillRanks);
+  const candidate = computeEffectiveWeaponStats(candidateDef, candidateMods, candidateGolden, skillRanks);
+
+  const rows: StatComparisonRow[] = [
+    makeComparisonRow('damage', 'DAMAGE', equipped.damage, candidate.damage, 0, true),
+    makeComparisonRow('cooldown', 'COOLDOWN', equipped.cooldown / 60, candidate.cooldown / 60, 2, false, 's'),
+    makeComparisonRow('spread', 'SPREAD', equipped.projectileSpread, candidate.projectileSpread, 0, false, '°'),
+    makeComparisonRow('projectiles', 'PROJ', equipped.projectileAmount, candidate.projectileAmount, 0, true),
+  ];
+
+  if (equipped.ammoCost !== candidate.ammoCost) {
+    rows.push(
+      makeComparisonRow('ammoCost', 'AMMO COST', equipped.ammoCost, candidate.ammoCost, 0, false),
+    );
+  }
+
+  return { equipped, candidate, rows };
+}
+
+/**
+ * Computes exact before -> after stat delta rows for attaching a single loose
+ * mod (ground pickup or shop offer) directly onto a weapon instance.
+ */
+export function computeModAttachPreview(
+  weaponDef: WeaponDef,
+  currentMods: readonly string[],
+  golden: boolean,
+  modId: string,
+  skillRanks: Record<string, number> = {},
+): ModAttachPreview {
+  const current = computeEffectiveWeaponStats(weaponDef, currentMods, golden, skillRanks);
+  const next = computeEffectiveWeaponStats(weaponDef, [...currentMods, modId], golden, skillRanks);
+
+  const allRows: StatComparisonRow[] = [
+    makeComparisonRow('projectiles', 'PROJECTILES', current.projectileAmount, next.projectileAmount, 0, true),
+    makeComparisonRow('ammoCost', 'AMMO COST', current.ammoCost, next.ammoCost, 0, false),
+    makeComparisonRow('damage', 'DAMAGE', current.damage, next.damage, 0, true),
+    makeComparisonRow('cooldown', 'COOLDOWN', current.cooldown / 60, next.cooldown / 60, 2, false, 's'),
+    makeComparisonRow('spread', 'SPREAD', current.projectileSpread, next.projectileSpread, 0, false, '°'),
+    makeComparisonRow('burst', 'BURST', current.burstCount, next.burstCount, 0, true),
+    makeComparisonRow('speed', 'VELOCITY', current.projectileSpeed, next.projectileSpeed, 1, true),
+    makeComparisonRow('overheat', 'HEAT', current.overheatPerShot * 100, next.overheatPerShot * 100, 0, false, '%'),
+    makeComparisonRow(
+      'pierce',
+      'BOUNCE/PIERCE',
+      current.extraBounces + current.pierce,
+      next.extraBounces + next.pierce,
+      0,
+      true,
+    ),
+  ];
+
+  const changedRows = allRows.filter((r) => r.sentiment !== 'neutral');
+  const highlights: string[] = [];
+  const mod = MOD_BY_ID.get(modId);
+  if (mod) {
+    const d = mod.modifiers;
+    if (d.burnTierAdd) highlights.push(`+BURN ${d.burnTierAdd}`);
+    if (d.freezeTierAdd) highlights.push(`+CRYO ${d.freezeTierAdd}`);
+    if (d.acidTierAdd) highlights.push(`+ACID ${d.acidTierAdd}`);
+    if (d.explosiveTierAdd) highlights.push(`+BLAST ${d.explosiveTierAdd}`);
+    if (d.radioactiveTierAdd) highlights.push(`+RAD ${d.radioactiveTierAdd}`);
+    if (d.lightningTierAdd) highlights.push(`+SHOCK ${d.lightningTierAdd}`);
+    if (d.lifestealAdd) highlights.push(`+${Math.round(d.lifestealAdd * 100)}% LIFESTEAL`);
+    if (d.refundChanceAdd) highlights.push(`+${Math.round(d.refundChanceAdd * 100)}% AMMO REFUND`);
+    if (d.heatseekingAdd) highlights.push(`+HOMING`);
+    if (d.chainJump) highlights.push('CHAIN LIGHTNING');
+    if (d.laserSight) highlights.push('LASER SIGHT');
+    if (d.magnetPull) highlights.push('MAGNET PULL');
+    if (d.sentientTurret) highlights.push('GUN DRONE');
+    if (d.meleeExtraAttack) highlights.push('EXTRA SLASH');
+    if (d.meleeAutoAttack) highlights.push('AUTO MELEE');
+    if (d.selfDamageImmune) highlights.push('BLAST IMMUNE');
+    if (d.elementImmune) highlights.push(`${d.elementImmune.toUpperCase()} IMMUNE`);
+    if (d.armorAdd) highlights.push(`+${d.armorAdd} ARMOR`);
+    if (d.shieldAdd) highlights.push(`+${d.shieldAdd} SHIELD`);
+    if (d.speedMult && d.speedMult !== 1) {
+      const pct = Math.round((d.speedMult - 1) * 100);
+      highlights.push(`${pct > 0 ? '+' : ''}${pct}% MOVE SPD`);
+    }
+    if (d.passiveAmmoRegen) highlights.push('AMMO REGEN');
+    if (d.goldBullet) highlights.push('+GOLD DROPS');
+    if (d.teleportShot) highlights.push('WARP SHOTS');
+    if (d.etherealShot) highlights.push('WALL PHASE');
+    if (d.ragnarokNova) highlights.push('RAGNAROK NOVA');
+  }
+
+  return {
+    modId,
+    current,
+    next,
+    rows: changedRows,
+    highlights,
+  };
+}

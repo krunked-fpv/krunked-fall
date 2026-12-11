@@ -47,6 +47,7 @@ export type KeybindAction =
   | 'power'
   | 'swapWeapon'
   | 'interact'
+  | 'detachMod'
   | 'reloadOrVent'
   | 'workbench'
   | 'pause';
@@ -63,9 +64,10 @@ export const KEYBIND_ACTIONS: readonly KeybindMeta[] = [
   { action: 'moveLeft', label: 'MOVE LEFT', secondaryHint: 'ArrowLeft' },
   { action: 'moveRight', label: 'MOVE RIGHT', secondaryHint: 'ArrowRight' },
   { action: 'ability', label: 'ABILITY', secondaryHint: 'Shift / RMB / LT' },
-  { action: 'power', label: 'POWER', secondaryHint: 'F / RB / Y' },
+  { action: 'power', label: 'POWER', secondaryHint: 'RB / Y' },
   { action: 'swapWeapon', label: 'SWAP WEAPON', secondaryHint: 'Wheel / 1 / 2 / X' },
   { action: 'interact', label: 'INTERACT', secondaryHint: 'R / A' },
+  { action: 'detachMod', label: 'DETACH MOD (HOLD)', secondaryHint: 'F / Hold X' },
   { action: 'reloadOrVent', label: 'VENT / RELOAD', secondaryHint: 'R / B' },
   { action: 'workbench', label: 'WORKBENCH', secondaryHint: 'Tab / Select' },
   { action: 'pause', label: 'PAUSE / BACK', secondaryHint: 'Esc / Start' },
@@ -80,6 +82,7 @@ export const DEFAULT_KEYBINDS: Readonly<Record<KeybindAction, string>> = {
   power: 'KeyQ',
   swapWeapon: 'KeyE',
   interact: 'KeyE',
+  detachMod: 'KeyF',
   reloadOrVent: 'KeyR',
   workbench: 'Tab',
   pause: 'Escape',
@@ -906,6 +909,9 @@ export class InputManager {
       powerPressed: !this.uiBlockingGameplay && this.latchPowerPressed,
       swapWeaponPressed: !this.uiBlockingGameplay && swapWeaponPressed,
       interactPressed: !this.uiBlockingGameplay && interactPressed,
+      detachModHeld:
+        !this.uiBlockingGameplay &&
+        (this.keysDown.has(this.keybinds.detachMod) || Boolean(norm?.swapHeld)),
       reloadOrVentPressed: !this.uiBlockingGameplay && this.latchReloadOrVentPressed,
       pausePressed: this.latchPausePressed,
     };
@@ -1188,10 +1194,13 @@ export class InputManager {
           return true;
         }
       }
-      // Weapon ground pickup
+      // Weapon or loose mod ground pickup
       for (let i = 0; i < state.pickups.length; i++) {
         const pk = state.pickups[i];
-        if (pk.kind === 'weapon' && Math.hypot(pk.x - p.x, pk.y - p.y) <= p.radius + 18) {
+        if (
+          (pk.kind === 'weapon' || pk.kind === 'mod') &&
+          Math.hypot(pk.x - p.x, pk.y - p.y) <= p.radius + 24
+        ) {
           return true;
         }
       }
@@ -1368,7 +1377,7 @@ export class InputManager {
     ) {
       this.latchAbilityPressed = true;
     }
-    if (e.code === this.keybinds.power || e.code === 'KeyF') {
+    if (e.code === this.keybinds.power) {
       this.latchPowerPressed = true;
     }
 

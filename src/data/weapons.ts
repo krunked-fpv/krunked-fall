@@ -70,6 +70,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": false,
     "soundFire": {
       "soundId": 469,
       "soundKey": "sfx_wep_1000_fire",
@@ -153,6 +154,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": true,
     "soundFire": {
       "soundId": 467,
       "soundKey": "sfx_wep_1001_fire",
@@ -236,6 +238,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": true,
     "soundFire": {
       "soundId": 467,
       "soundKey": "sfx_wep_1002_fire",
@@ -319,6 +322,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": true,
     "soundFire": {
       "soundId": 498,
       "soundKey": "sfx_wep_1003_fire",
@@ -402,6 +406,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": true,
     "soundFire": {
       "soundId": 467,
       "soundKey": "sfx_wep_1004_fire",
@@ -485,6 +490,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": true,
     "soundFire": {
       "soundId": 496,
       "soundKey": "sfx_wep_1005_fire",
@@ -568,6 +574,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": true,
     "soundFire": {
       "soundId": 496,
       "soundKey": "sfx_wep_1006_fire",
@@ -651,6 +658,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": 14000,
+    "reflectsProjectiles": true,
     "soundFire": {
       "soundId": 496,
       "soundKey": "sfx_wep_1007_fire",
@@ -734,6 +742,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": 300,
+    "reflectsProjectiles": true,
     "soundFire": {
       "soundId": 463,
       "soundKey": "sfx_wep_1008_fire",
@@ -817,6 +826,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": true,
     "soundFire": {
       "soundId": 463,
       "soundKey": "sfx_wep_1009_fire",
@@ -900,6 +910,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": false,
     "soundFire": {
       "soundId": 453,
       "soundKey": "sfx_wep_1010_fire",
@@ -983,6 +994,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": 3000,
+    "reflectsProjectiles": false,
     "soundFire": {
       "soundId": 453,
       "soundKey": "sfx_wep_1011_fire",
@@ -1066,6 +1078,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": false,
     "soundFire": {
       "soundId": 453,
       "soundKey": "sfx_wep_1012_fire",
@@ -1149,6 +1162,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": false,
     "soundFire": {
       "soundId": 471,
       "soundKey": "sfx_wep_1013_fire",
@@ -1232,6 +1246,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": false,
     "soundFire": {
       "soundId": 494,
       "soundKey": "sfx_wep_1014_fire",
@@ -10362,6 +10377,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": false,
     "soundFire": {
       "soundId": 469,
       "soundKey": "sfx_wep_1134_fire",
@@ -10611,6 +10627,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": 30000,
+    "reflectsProjectiles": true,
     "soundFire": {
       "soundId": 469,
       "soundKey": "sfx_wep_1137_fire",
@@ -10777,6 +10794,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": true,
     "soundFire": {
       "soundId": 463,
       "soundKey": "sfx_wep_1139_fire",
@@ -12603,6 +12621,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": false,
     "soundFire": {
       "soundId": 469,
       "soundKey": "sfx_wep_1165_fire",
@@ -13184,6 +13203,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": false,
     "soundFire": {
       "soundId": 469,
       "soundKey": "sfx_wep_1174_fire",
@@ -13682,6 +13702,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": false,
     "soundFire": {
       "soundId": 463,
       "soundKey": "sfx_wep_1186_fire",
@@ -13848,6 +13869,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": 18000,
+    "reflectsProjectiles": true,
     "soundFire": {
       "soundId": 463,
       "soundKey": "sfx_wep_1188_fire",
@@ -13931,6 +13953,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": true,
     "soundFire": {
       "soundId": 463,
       "soundKey": "sfx_wep_1189_fire",
@@ -14097,6 +14120,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": 2000,
+    "reflectsProjectiles": true,
     "soundFire": {
       "soundId": 463,
       "soundKey": "sfx_wep_1193_fire",
@@ -14346,6 +14370,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": false,
     "soundFire": {
       "soundId": 469,
       "soundKey": "sfx_wep_1204_fire",
@@ -14429,6 +14454,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": true,
     "soundFire": {
       "soundId": 467,
       "soundKey": "sfx_wep_1205_fire",
@@ -16421,6 +16447,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": true,
     "soundFire": {
       "soundId": 377,
       "soundKey": "sfx_wep_1229_fire",
@@ -16504,6 +16531,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": true,
     "soundFire": {
       "soundId": 377,
       "soundKey": "sfx_wep_1230_fire",
@@ -16587,6 +16615,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": true,
     "soundFire": {
       "soundId": 467,
       "soundKey": "sfx_wep_1232_fire",
@@ -16753,6 +16782,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": true,
     "soundFire": {
       "soundId": 496,
       "soundKey": "sfx_wep_1233_fire",
@@ -16836,6 +16866,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": false,
     "soundFire": {
       "soundId": 496,
       "soundKey": "sfx_wep_1234_fire",
@@ -17583,6 +17614,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": true,
     "soundFire": {
       "soundId": 453,
       "soundKey": "sfx_wep_1243_fire",
@@ -17666,6 +17698,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": false,
     "soundFire": {
       "soundId": 453,
       "soundKey": "sfx_wep_1244_fire",
@@ -18164,6 +18197,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": false,
     "soundFire": {
       "soundId": 469,
       "soundKey": "sfx_wep_1250_fire",
@@ -18330,6 +18364,7 @@ export const WEAPONS: readonly WeaponDef[] = [
     },
     "isLocked": false,
     "killsUnlock": -1,
+    "reflectsProjectiles": true,
     "soundFire": {
       "soundId": 377,
       "soundKey": "sfx_wep_1252_fire",
@@ -18359,6 +18394,10 @@ const DEFAULT_WEAPON: WeaponDef = WEAPON_BY_UNIQUE_ID.get(1015) ?? WEAPONS[0];
 
 export function getWeaponDef(uniqueId: number): WeaponDef {
   return WEAPON_BY_UNIQUE_ID.get(uniqueId) ?? DEFAULT_WEAPON;
+}
+
+export function weaponReflectsProjectiles(def: WeaponDef): boolean {
+  return Boolean(def.reflectsProjectiles ?? (def.class === 1 && def.firingAnimationStyle === 1));
 }
 
 export function getWeaponsByTier(tier: WeaponTier): WeaponDef[] {

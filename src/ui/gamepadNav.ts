@@ -401,6 +401,9 @@ export class GamepadNavigator {
     this.focusedEl = el;
     el.classList.add(FOCUS_CLASS);
     this.lastFocusTestId = el.dataset?.testid ?? '';
+    if (typeof CustomEvent === 'function' && typeof el.dispatchEvent === 'function') {
+      el.dispatchEvent(new CustomEvent('kf-gp-focus', { bubbles: true }));
+    }
 
     const r = getElementRect(el);
     if (r.width > 0 && r.height > 0) {

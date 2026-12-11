@@ -17,7 +17,7 @@ import {
   type SimState,
   type TileMapState,
 } from '../contracts/index.js';
-import { getModDef, getWeaponDef } from '../data/index.js';
+import { MODS, WEAPONS, getModDef, getWeaponDef, weaponReflectsProjectiles } from '../data/index.js';
 import { pickRandomModForNode, pickRandomWeaponForNode } from './combat.js';
 import { chance, nextInt, type RngCarrier } from './rng.js';
 import {
@@ -724,69 +724,135 @@ export function generateNodeMap(rng: RngCarrier, node: BiomeNodeDef): GeneratedW
 }
 
 /**
- * Generates deterministic Weapon Shop offers scaled to current Act & Loop.
+ * Generates deterministic 3-stall Mid-Run Shop offers scaled to current Act & Loop:
+ *   - Left Stall (`weapons`): 6 unique weapons (including at least 1 reflecting melee option)
+ *   - Center Stall (`upgrades`): 3 run-upgrade cards
+ *   - Right Stall (`mods`): 3 unique loose weapon mods
  */
 export function generateShopOffers(state: SimState): ShopOffer[] {
-  const wep1Id = pickRandomWeaponForNode(state);
-  let wep2Id = pickRandomWeaponForNode(state);
-  if (wep2Id === wep1Id) {
-    wep2Id = pickRandomWeaponForNode(state);
+  const offers: ShopOffer[] = [];
+
+  // 1. Left Stall: 6 unique weapons
+  const pickedWeaponIds = new Set<number>();
+  const weaponIds: number[] = [];
+  for (let attempt = 0; attempt < 36 && weaponIds.length < 5; attempt++) {
+    const uid = pickRandomWeaponForNode(state);
+    if (!pickedWeaponIds.has(uid)) {
+      pickedWeaponIds.add(uid);
+      weaponIds.push(uid);
+    }
   }
-  const modId = pickRandomModForNode(state);
+  const hasReflectMelee = weaponIds.some((uid) => weaponReflectsProjectiles(getWeaponDef(uid)));
+  if (!hasReflectMelee) {
+    const maxTier = Math.max(2, Math.min(6, state.act + 2 + state.loopCount));
+    const meleePool = WEAPONS.filter(
+      (w) => weaponReflectsProjectiles(w) && w.weaponTier <= maxTier && !pickedWeaponIds.has(w.uniqueId),
+    );
+    if (meleePool.length > 0) {
+      const chosenMelee = meleePool[nextInt(state, 0, meleePool.length - 1)];
+      pickedWeaponIds.add(chosenMelee.uniqueId);
+      weaponIds.push(chosenMelee.uniqueId);
+    }
+  }
+  for (let attempt = 0; attempt < 24 && weaponIds.length < 6; attempt++) {
+    const uid = pickRandomWeaponForNode(state);
+    if (!pickedWeaponIds.has(uid)) {
+      pickedWeaponIds.add(uid);
+      weaponIds.push(uid);
+    }
+  }
+  for (let i = 0; i < WEAPONS.length && weaponIds.length < 6; i++) {
+    if (!pickedWeaponIds.has(WEAPONS[i].uniqueId)) {
+      pickedWeaponIds.add(WEAPONS[i].uniqueId);
+      weaponIds.push(WEAPONS[i].uniqueId);
+    }
+  }
 
-  const w1 = getWeaponDef(wep1Id);
-  const w2 = getWeaponDef(wep2Id);
-  const mod = getModDef(modId);
-
-  const activeWeapon = state.player.weapons[state.player.activeSlot];
-  const activeDef = activeWeapon ? getWeaponDef(activeWeapon.uniqueId) : w1;
-  const goldenPrice = Math.max(180, (activeDef.goldenCost || 4) * 55);
-
-  return [
-    {
-      id: `shop_wep_${w1.uniqueId}`,
+  for (let i = 0; i < weaponIds.length; i++) {
+    const w = getWeaponDef(weaponIds[i]);
+    offers.push({
+      id: `shop_wep_${w.uniqueId}`,
       kind: 'weapon',
-      name: w1.name,
-      price: Math.max(80, w1.price),
-      weaponUniqueId: w1.uniqueId,
+      stall: 'weapons',
+      name: w.name,
+      price: Math.max(70, w.price),
+      weaponUniqueId: w.uniqueId,
+      purchased: false,
+    });
+  }
+
+  // 2. Center Stall: 3 run-upgrade cards
+  const thirdRoll = nextInt(state, 0, 1);
+  offers.push(
+    {
+      id: 'shop_upg_max_hp',
+      kind: 'upgrade_max_hp',
+      stall: 'upgrades',
+      name: 'VALKYRIE HEART',
+      description: 'Gain +25 MAX HP and restore 25 vitality immediately.',
+      price: 85 + state.act * 25,
       purchased: false,
     },
     {
-      id: `shop_wep_${w2.uniqueId}_2`,
-      kind: 'weapon',
-      name: w2.name,
-      price: Math.max(80, w2.price),
-      weaponUniqueId: w2.uniqueId,
+      id: 'shop_upg_dash',
+      kind: 'upgrade_dash',
+      stall: 'upgrades',
+      name: 'SLEIPNIR CHARGE',
+      description: 'Gain +1 Ability / Dash charge and reset cooldown instantly.',
+      price: 120 + state.act * 35,
       purchased: false,
     },
-    {
+    thirdRoll === 0
+      ? {
+          id: 'shop_upg_ammo_cap',
+          kind: 'upgrade_ammo_cap',
+          stall: 'upgrades',
+          name: 'WARBAND BANDOLIER',
+          description: 'Expand all ammo capacities by +30% and refill every reserve.',
+          price: 75 + state.act * 20,
+          purchased: false,
+        }
+      : {
+          id: 'shop_upg_power',
+          kind: 'upgrade_power',
+          stall: 'upgrades',
+          name: 'BERSERKER CORE',
+          description: 'Gain +10% critical strike chance and charge Power to 100%.',
+          price: 110 + state.act * 30,
+          purchased: false,
+        },
+  );
+
+  // 3. Right Stall: 3 unique loose weapon mods
+  const pickedModIds = new Set<string>();
+  const modIds: string[] = [];
+  for (let attempt = 0; attempt < 24 && modIds.length < 3; attempt++) {
+    const mid = pickRandomModForNode(state);
+    if (!pickedModIds.has(mid)) {
+      pickedModIds.add(mid);
+      modIds.push(mid);
+    }
+  }
+  for (let i = 0; i < MODS.length && modIds.length < 3; i++) {
+    if (!pickedModIds.has(MODS[i].id)) {
+      pickedModIds.add(MODS[i].id);
+      modIds.push(MODS[i].id);
+    }
+  }
+
+  for (let i = 0; i < modIds.length; i++) {
+    const mod = getModDef(modIds[i]);
+    offers.push({
       id: `shop_mod_${mod.id}`,
       kind: 'mod',
+      stall: 'mods',
       name: mod.name,
-      price: Math.max(100, mod.price),
+      description: mod.description,
+      price: Math.max(95, mod.price),
       modId: mod.id,
       purchased: false,
-    },
-    {
-      id: 'shop_heal',
-      kind: 'heal',
-      name: 'FULL MEDKIT REPAIR',
-      price: 60 + state.act * 20,
-      purchased: false,
-    },
-    {
-      id: 'shop_ammo',
-      kind: 'ammo',
-      name: 'FULL AMMO CRATE',
-      price: 50 + state.act * 15,
-      purchased: false,
-    },
-    {
-      id: 'shop_golden',
-      kind: 'golden_upgrade',
-      name: `GOLDEN UPGRADE (${activeDef.name})`,
-      price: goldenPrice,
-      purchased: Boolean(activeWeapon?.golden),
-    },
-  ];
+    });
+  }
+
+  return offers;
 }

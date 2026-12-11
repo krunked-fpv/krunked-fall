@@ -181,6 +181,7 @@ export interface WeaponDef {
   stashedOffset: { x: number; y: number };
   isLocked: boolean;
   killsUnlock: number;
+  reflectsProjectiles?: boolean;
   soundFire: WeaponSoundRef;
   soundEquip: WeaponSoundRef;
   soundReload: WeaponSoundRef;
@@ -423,8 +424,19 @@ export interface InputFrame {
   powerPressed: boolean;
   swapWeaponPressed: boolean;
   interactPressed: boolean;
+  detachModHeld?: boolean;
   reloadOrVentPressed: boolean;
   pausePressed: boolean;
+}
+
+export interface ModDetachProgress {
+  targetKind: 'ground_weapon' | 'active_weapon';
+  pickupId?: number;
+  modId: string;
+  ticksHeld: number;
+  requiredTicks: number;
+  x: number;
+  y: number;
 }
 
 export interface WeaponInstance {
@@ -440,6 +452,8 @@ export interface WeaponInstance {
   burstTicks: number;
   recoilOffset: number;
   recoilAngle: number;
+  prevRecoilOffset?: number;
+  prevRecoilAngle?: number;
   flashTicks: number;
   kills: number;
 }
@@ -490,6 +504,7 @@ export interface PlayerState {
   vx: number;
   vy: number;
   aimAngle: number;
+  prevAimAngle?: number;
   facing: -1 | 1;
   radius: number;
   hp: number;
@@ -537,6 +552,9 @@ export interface PlayerState {
   animFrame: number;
   animTimer: number;
   stepTimer: number;
+  modDetach?: ModDetachProgress | null;
+  shopCritBonus?: number;
+  shopAmmoCapBonus?: number;
 }
 
 export interface EnemyState {
@@ -591,6 +609,8 @@ export interface ProjectileState {
   heatseekingRate: number;
   isMelee: boolean;
   meleeArc?: number;
+  meleeAngle?: number;
+  canReflect?: boolean;
   burnTier: number;
   freezeTier: number;
   acidTier: number;
@@ -621,11 +641,15 @@ export interface PickupState {
     | 'chest_gold';
   x: number;
   y: number;
+  prevX?: number;
+  prevY?: number;
   vx: number;
   vy: number;
   value: number;
   ammoType?: AmmoType;
   weaponUniqueId?: number;
+  golden?: boolean;
+  mods?: string[];
   modId?: string;
   opened?: boolean;
   lifeTicks: number;
@@ -680,10 +704,23 @@ export interface HubInteractable {
   radius: number;
 }
 
+export type ShopStallKind = 'weapons' | 'upgrades' | 'mods';
+
 export interface ShopOffer {
   id: string;
-  kind: 'weapon' | 'mod' | 'heal' | 'ammo' | 'golden_upgrade';
+  kind:
+    | 'weapon'
+    | 'mod'
+    | 'heal'
+    | 'ammo'
+    | 'golden_upgrade'
+    | 'upgrade_max_hp'
+    | 'upgrade_dash'
+    | 'upgrade_ammo_cap'
+    | 'upgrade_power';
+  stall?: ShopStallKind;
   name: string;
+  description?: string;
   price: number;
   weaponUniqueId?: number;
   modId?: string;
@@ -803,6 +840,8 @@ export type SimEvent =
       stem?: 'intro' | 'a' | 'b' | 'outro';
       ambienceKey?: string;
     }
+  | { type: 'mod_detached'; x: number; y: number; modId: string; color: string }
+  | { type: 'projectile_deflected'; x: number; y: number; angle: number; byMelee: boolean; color: string }
   | { type: 'screen_shake'; trauma: number; dirX: number; dirY: number }
   | { type: 'hitstop'; ticks: number };
 
@@ -984,10 +1023,49 @@ export interface RuntimeMetrics {
   stateHash: string;
 }
 
+export interface RenderTelemetry {
+  tick: number;
+  interpAlpha: number;
+  pixelSnap60: boolean;
+  sceneFboWidth: number;
+  sceneFboHeight: number;
+  cameraX: number;
+  cameraY: number;
+  subpixelOffsetX: number;
+  subpixelOffsetY: number;
+  playerX: number;
+  playerY: number;
+  aimAngle: number;
+  recoilOffset: number;
+  recoilAngle: number;
+  projectile: {
+    id: number;
+    x: number;
+    y: number;
+    shadowX: number;
+    shadowY: number;
+    lightX: number;
+    lightY: number;
+  } | null;
+  enemyLight: {
+    id: number;
+    x: number;
+    y: number;
+  } | null;
+  pickup: {
+    id: number;
+    x: number;
+    y: number;
+    shadowX: number;
+    shadowY: number;
+  } | null;
+}
+
 export interface DebugBridge {
   getState(): SimState;
   getHash(): string;
   getMetrics(): RuntimeMetrics;
+  getRenderTelemetry?(): RenderTelemetry;
   stepTicks(count: number, input?: Partial<InputFrame>): string;
   warpToNode(nodeId: string): void;
   spawnBoss(bossId: BossId): void;

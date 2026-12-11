@@ -18,10 +18,12 @@ import {
 } from '../contracts/index.js';
 import {
   ENEMY_BY_ID,
+  MOD_BY_ID,
   MODS,
   WEAPONS,
   getEnemyDef,
   getLokiComment,
+  getModDef,
   getOverworldNode,
   getWeaponDef,
   type LokiCommentTrigger,
@@ -35,6 +37,8 @@ import {
   computeEffectiveWeaponStats,
   computeRunModifiers,
   getSkillEffectValue,
+  getWeaponModLimit,
+  syncPlayerDerivedStats,
 } from './modGraph.js';
 import { chance, nextInt, nextRange, pick } from './rng.js';
 import {
@@ -47,6 +51,8 @@ import { onBossDefeated, transitionBossToPhase2 } from './bosses.js';
 export const MAX_PROJECTILES = 300;
 export const MAX_ENEMIES = 64;
 export const MAX_PICKUPS = 96;
+export const FLOOR_INTERACT_RADIUS = 24;
+export const MOD_DETACH_HOLD_TICKS = 27; // 0.45s at 60 Hz
 
 // Pure per-instance tracking (GC'd automatically, deterministic per run)
 const projectileHitSets = new WeakMap<ProjectileState, Set<number>>();
@@ -188,6 +194,8 @@ export function spawnPickup(
     value?: number;
     ammoType?: AmmoType;
     weaponUniqueId?: number;
+    golden?: boolean;
+    mods?: string[];
     modId?: string;
     vx?: number;
     vy?: number;
@@ -215,11 +223,15 @@ export function spawnPickup(
     kind,
     x: safe.x,
     y: safe.y,
+    prevX: safe.x,
+    prevY: safe.y,
     vx: opts.vx ?? Math.cos(angle) * burst,
     vy: opts.vy ?? Math.sin(angle) * burst,
     value: opts.value ?? 10,
     ammoType: opts.ammoType,
     weaponUniqueId: opts.weaponUniqueId,
+    golden: opts.golden,
+    mods: opts.mods ? [...opts.mods] : undefined,
     modId: opts.modId,
     opened: false,
     lifeTicks:
@@ -359,7 +371,10 @@ export function applyDamageToEnemy(
     critMult = Math.max(4.0, 4.0 * (shadowSkill > 1 ? shadowSkill * 0.55 : 1));
     p.isInvisible = false; // Shadow strike breaks stealth on huge hit
   } else if (!isCrit) {
-    const baseCrit = 0.05 + (opts.critChanceBonus ?? getSkillEffectValue(state.skillRanks, 'crit_chance_add', 0));
+    const baseCrit =
+      0.05 +
+      (p.shopCritBonus ?? 0) +
+      (opts.critChanceBonus ?? getSkillEffectValue(state.skillRanks, 'crit_chance_add', 0));
     if (chance(state, baseCrit)) {
       isCrit = true;
     }
@@ -828,6 +843,98 @@ export function triggerExplosion(
   }
 }
 
+function normalizeAngleDiff(a: number, b: number): number {
+  let diff = a - b;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
+}
+
+function reflectEnemyProjectilesWithMelee(state: SimState): void {
+  const projs = state.projectiles;
+  const player = state.player;
+
+  for (let i = 0; i < projs.length; i++) {
+    const slash = projs[i];
+    if (slash.owner !== 'player' || !slash.isMelee || !slash.canReflect || slash.lifeTicks <= 0) {
+      continue;
+    }
+    const slashAngle = slash.meleeAngle ?? Math.atan2(slash.vy, slash.vx);
+    const halfArc = (slash.meleeArc ?? 1.55) * 0.5 + 0.35;
+    const deflectRadius = slash.radius + 4;
+    const slashReach = Math.hypot(slash.x - player.x, slash.y - player.y) + deflectRadius;
+
+    for (let j = 0; j < projs.length; j++) {
+      if (i === j) continue;
+      const ep = projs[j];
+      if ((ep.owner !== 'enemy' && ep.owner !== 'frost') || ep.isMelee || ep.lifeTicks <= 0) {
+        continue;
+      }
+      const nextX = ep.x + ep.vx;
+      const nextY = ep.y + ep.vy;
+      let hit = sweepSegmentVsCircle(ep.x, ep.y, nextX, nextY, slash.x, slash.y, deflectRadius + ep.radius);
+      if (!hit) {
+        const closeHit = sweepSegmentVsCircle(ep.x, ep.y, nextX, nextY, player.x, player.y, slashReach + ep.radius);
+        if (closeHit) {
+          const angFromPlayer = Math.atan2(closeHit.y - player.y, closeHit.x - player.x);
+          if (Math.abs(normalizeAngleDiff(angFromPlayer, slashAngle)) <= halfArc) {
+            hit = closeHit;
+          }
+        }
+      } else {
+        const distFromPlayer = Math.hypot(hit.x - player.x, hit.y - player.y);
+        if (distFromPlayer > 12) {
+          const angFromPlayer = Math.atan2(hit.y - player.y, hit.x - player.x);
+          if (Math.abs(normalizeAngleDiff(angFromPlayer, slashAngle)) > halfArc + 0.25) {
+            hit = null;
+          }
+        }
+      }
+      if (!hit) continue;
+
+      const redirectAngle = player.aimAngle;
+      const cosR = Math.cos(redirectAngle);
+      const sinR = Math.sin(redirectAngle);
+      const curSpeed = Math.hypot(ep.vx, ep.vy) || ep.speed || 4;
+      const nextSpeed = Math.max(7.5, Math.min(22, curSpeed * 1.45));
+
+      ep.owner = 'player';
+      ep.speed = nextSpeed;
+      ep.vx = cosR * nextSpeed;
+      ep.vy = sinR * nextSpeed;
+      ep.x = hit.x + cosR * 3;
+      ep.y = hit.y + sinR * 3;
+      ep.prevX = hit.x;
+      ep.prevY = hit.y;
+      ep.damage = Math.max(18, Math.round(ep.damage * 1.65));
+      ep.lifeTicks = Math.max(ep.lifeTicks, 75);
+      ep.maxLifeTicks = Math.max(ep.maxLifeTicks, ep.lifeTicks);
+      ep.color = '#7ef9ff';
+      ep.spriteKey = 'proj_energy';
+      projectileHitSets.delete(ep);
+
+      state.events.push({
+        type: 'projectile_deflected',
+        x: hit.x,
+        y: hit.y,
+        angle: redirectAngle,
+        byMelee: true,
+        color: '#7ef9ff',
+      });
+      state.events.push({
+        type: 'floating_text',
+        x: hit.x,
+        y: hit.y - 10,
+        text: 'DEFLECT!',
+        color: '#7ef9ff',
+        scale: 0.95,
+      });
+      triggerHitstop(state, 2);
+      addCameraTrauma(state, 0.12, cosR, sinR);
+    }
+  }
+}
+
 export function stepProjectiles(state: SimState): void {
   const projs = state.projectiles;
   const enemies = state.enemies;
@@ -837,6 +944,9 @@ export function stepProjectiles(state: SimState): void {
   if (projs.length > MAX_PROJECTILES) {
     projs.splice(0, projs.length - MAX_PROJECTILES);
   }
+
+  // Reflect incoming enemy/frost projectiles during active melee swing arcs before player hit tests
+  reflectEnemyProjectilesWithMelee(state);
 
   let writeIdx = 0;
 
@@ -1026,6 +1136,15 @@ export function stepProjectiles(state: SimState): void {
           p.damage = Math.round(p.damage * reflectMult);
           p.lifeTicks = Math.max(p.lifeTicks, 60);
           p.color = '#ff9f1c';
+          projectileHitSets.delete(p);
+          state.events.push({
+            type: 'projectile_deflected',
+            x: hitP.x,
+            y: hitP.y,
+            angle: Math.atan2(p.vy, p.vx),
+            byMelee: false,
+            color: '#ff9f1c',
+          });
           state.events.push({
             type: 'floating_text',
             x: player.x,
@@ -1228,21 +1347,45 @@ export function collectPickupNow(state: SimState, pk: PickupState): boolean {
       return true;
     }
     case 'mod': {
-      const modId = pk.modId ?? pickRandomModForNode(state);
-      p.backpackMods.push(modId);
-      state.events.push({ type: 'pickup_collect', kind: 'mod', x: pk.x, y: pk.y, label: 'MOD ACQUIRED' });
-      state.events.push({ type: 'floating_text', x: pk.x, y: pk.y - 10, text: '+MOD', color: '#c77dff' });
-      return true;
+      const modId = pk.modId && MOD_BY_ID.has(pk.modId) ? pk.modId : pickRandomModForNode(state);
+      const mDef = getModDef(modId);
+      const activeWeapon = p.weapons[p.activeSlot];
+      const modLimit = getWeaponModLimit(state.skillRanks);
+      if (activeWeapon && activeWeapon.mods.length < modLimit) {
+        activeWeapon.mods.push(modId);
+        state.runStats.modsAttached += 1;
+        const stats = computeEffectiveWeaponStats(
+          getWeaponDef(activeWeapon.uniqueId),
+          activeWeapon.mods,
+          activeWeapon.golden,
+          state.skillRanks,
+        );
+        syncPlayerDerivedStats(state, stats);
+        state.events.push({ type: 'pickup_collect', kind: 'mod', x: pk.x, y: pk.y, label: `+${mDef.name}` });
+        state.events.push({ type: 'floating_text', x: pk.x, y: pk.y - 10, text: `+${mDef.name}`, color: mDef.accentColor });
+        emitLokiComment(state, 'mod_attach');
+        return true;
+      }
+      state.events.push({
+        type: 'floating_text',
+        x: pk.x,
+        y: pk.y - 12,
+        text: 'SOCKETS FULL!',
+        color: '#ff9c2a',
+        scale: 0.9,
+      });
+      return false;
     }
     case 'weapon': {
       const uniqueId = pk.weaponUniqueId ?? pickRandomWeaponForNode(state);
       const def = getWeaponDef(uniqueId);
       const targetSlot: 0 | 1 = p.weapons[1] === null ? 1 : p.activeSlot;
+      const replaced = p.weapons[targetSlot];
       p.weapons[targetSlot] = {
         instanceId: state.nextEntityId++,
         uniqueId: def.uniqueId,
-        golden: false,
-        mods: [],
+        golden: Boolean(pk.golden),
+        mods: pk.mods ? [...pk.mods] : [],
         overheat: 0,
         overheatedLockTicks: 0,
         windup: 0,
@@ -1251,11 +1394,33 @@ export function collectPickupNow(state: SimState, pk: PickupState): boolean {
         burstTicks: 0,
         recoilOffset: 0,
         recoilAngle: 0,
+        prevRecoilOffset: 0,
+        prevRecoilAngle: 0,
         flashTicks: 0,
         kills: 0,
       };
+      if (replaced) {
+        spawnPickup(state, 'weapon', pk.x, pk.y, {
+          weaponUniqueId: replaced.uniqueId,
+          golden: replaced.golden,
+          mods: [...replaced.mods],
+          vx: 0,
+          vy: 0,
+          lifeTicks: 36000,
+        });
+      }
       if (def.ammoType !== 0) {
         p.ammo[def.ammoType] = Math.min(p.maxAmmo[def.ammoType], p.ammo[def.ammoType] + 24);
+      }
+      const nextActive = p.weapons[p.activeSlot];
+      if (nextActive) {
+        const stats = computeEffectiveWeaponStats(
+          getWeaponDef(nextActive.uniqueId),
+          nextActive.mods,
+          nextActive.golden,
+          state.skillRanks,
+        );
+        syncPlayerDerivedStats(state, stats);
       }
       state.events.push({ type: 'pickup_collect', kind: 'weapon', x: pk.x, y: pk.y, label: def.name });
       state.events.push({ type: 'floating_text', x: pk.x, y: pk.y - 12, text: def.name, color: '#00f5d4' });
@@ -1294,6 +1459,186 @@ export function collectPickupNow(state: SimState, pk: PickupState): boolean {
   }
 }
 
+/**
+ * Returns the closest interactive loose floor weapon or mod pickup within
+ * reach (`player.radius + FLOOR_INTERACT_RADIUS`), tie-breaking by lowest `id`.
+ */
+export function findNearestFloorInteractable(
+  state: SimState,
+  extraRadius = FLOOR_INTERACT_RADIUS,
+): PickupState | null {
+  const p = state.player;
+  const maxDist = p.radius + extraRadius;
+  let best: PickupState | null = null;
+  let bestDist = Infinity;
+
+  for (let i = 0; i < state.pickups.length; i++) {
+    const pk = state.pickups[i];
+    if (pk.kind !== 'weapon' && pk.kind !== 'mod') continue;
+    if (pk.kind === 'weapon' && pk.weaponUniqueId === undefined) continue;
+    if (pk.kind === 'mod' && !pk.modId) continue;
+    const d = Math.hypot(pk.x - p.x, pk.y - p.y);
+    if (d <= maxDist && (d < bestDist - 1e-6 || (Math.abs(d - bestDist) <= 1e-6 && best !== null && pk.id < best.id))) {
+      bestDist = d;
+      best = pk;
+    }
+  }
+  return best;
+}
+
+export interface ModDetachTarget {
+  targetKind: 'ground_weapon' | 'active_weapon';
+  pickupId?: number;
+  modId: string;
+  x: number;
+  y: number;
+}
+
+/**
+ * Resolves the deterministic hold-to-detach (`[F]`) target: prefers the closest
+ * dropped floor weapon carrying attached mods; otherwise targets the player's
+ * currently equipped active weapon if modded.
+ */
+export function findModDetachTarget(state: SimState): ModDetachTarget | null {
+  const p = state.player;
+  const maxDist = p.radius + FLOOR_INTERACT_RADIUS;
+  let bestGround: PickupState | null = null;
+  let bestDist = Infinity;
+
+  for (let i = 0; i < state.pickups.length; i++) {
+    const pk = state.pickups[i];
+    if (pk.kind !== 'weapon' || !pk.mods || pk.mods.length === 0) continue;
+    const d = Math.hypot(pk.x - p.x, pk.y - p.y);
+    if (d <= maxDist && (d < bestDist - 1e-6 || (Math.abs(d - bestDist) <= 1e-6 && bestGround !== null && pk.id < bestGround.id))) {
+      bestDist = d;
+      bestGround = pk;
+    }
+  }
+
+  if (bestGround && bestGround.mods && bestGround.mods.length > 0) {
+    return {
+      targetKind: 'ground_weapon',
+      pickupId: bestGround.id,
+      modId: bestGround.mods[bestGround.mods.length - 1],
+      x: bestGround.x,
+      y: bestGround.y,
+    };
+  }
+
+  const active = p.weapons[p.activeSlot];
+  if (active && active.mods.length > 0) {
+    return {
+      targetKind: 'active_weapon',
+      modId: active.mods[active.mods.length - 1],
+      x: p.x,
+      y: p.y,
+    };
+  }
+
+  return null;
+}
+
+function stepHoldModDetach(state: SimState, input: InputFrame): void {
+  const p = state.player;
+  if (!input.detachModHeld) {
+    p.modDetach = null;
+    return;
+  }
+
+  const target = findModDetachTarget(state);
+  if (!target) {
+    p.modDetach = null;
+    return;
+  }
+
+  const cur = p.modDetach;
+  if (
+    cur &&
+    cur.targetKind === target.targetKind &&
+    cur.pickupId === target.pickupId &&
+    cur.modId === target.modId
+  ) {
+    cur.ticksHeld += 1;
+    cur.x = target.x;
+    cur.y = target.y;
+  } else {
+    p.modDetach = {
+      targetKind: target.targetKind,
+      pickupId: target.pickupId,
+      modId: target.modId,
+      ticksHeld: 1,
+      requiredTicks: MOD_DETACH_HOLD_TICKS,
+      x: target.x,
+      y: target.y,
+    };
+  }
+
+  const activeDetach = p.modDetach;
+  if (!activeDetach || activeDetach.ticksHeld < activeDetach.requiredTicks) {
+    return;
+  }
+
+  // Pop mod cleanly onto the floor as a live interactive mod pickup
+  let detachedModId: string | undefined;
+  let originX = target.x;
+  let originY = target.y;
+
+  if (target.targetKind === 'ground_weapon' && target.pickupId !== undefined) {
+    const pk = state.pickups.find((item) => item.id === target.pickupId);
+    if (pk && pk.mods && pk.mods.length > 0) {
+      detachedModId = pk.mods.pop();
+      originX = pk.x;
+      originY = pk.y;
+    }
+  } else {
+    const active = p.weapons[p.activeSlot];
+    if (active && active.mods.length > 0) {
+      detachedModId = active.mods.pop();
+      originX = p.x;
+      originY = p.y;
+      const stats = computeEffectiveWeaponStats(
+        getWeaponDef(active.uniqueId),
+        active.mods,
+        active.golden,
+        state.skillRanks,
+      );
+      syncPlayerDerivedStats(state, stats);
+    }
+  }
+
+  p.modDetach = null;
+  if (!detachedModId) return;
+
+  const mDef = getModDef(detachedModId);
+  const popAngle = nextRange(state, 0, Math.PI * 2);
+  const popX = originX + Math.cos(popAngle) * 16;
+  const popY = originY + Math.sin(popAngle) * 14;
+  const spawned = spawnPickup(state, 'mod', popX, popY, {
+    modId: detachedModId,
+    vx: Math.cos(popAngle) * 0.9,
+    vy: Math.sin(popAngle) * 0.9,
+    lifeTicks: 36000,
+  });
+
+  const fxX = spawned ? spawned.x : originX;
+  const fxY = spawned ? spawned.y : originY;
+  state.events.push({
+    type: 'mod_detached',
+    x: fxX,
+    y: fxY,
+    modId: detachedModId,
+    color: mDef.accentColor,
+  });
+  state.events.push({
+    type: 'floating_text',
+    x: fxX,
+    y: fxY - 14,
+    text: `DETACHED ${mDef.name}`,
+    color: mDef.accentColor,
+    scale: 0.9,
+  });
+}
+
 export function stepPickups(state: SimState, input: InputFrame): void {
   const p = state.player;
   const activeWeapon = p.weapons[p.activeSlot];
@@ -1304,9 +1649,16 @@ export function stepPickups(state: SimState, input: InputFrame): void {
   const skillRange = getSkillEffectValue(state.skillRanks, 'pickup_range_mult', 1);
   const magnetRadius = 56 * skillRange * (activeStats?.pickupRangeMult ?? 1);
 
+  const nearestInteractId = input.interactPressed
+    ? (findNearestFloorInteractable(state)?.id ?? -1)
+    : -1;
+
+  const initialCount = state.pickups.length;
   let writeIdx = 0;
-  for (let i = 0; i < state.pickups.length; i++) {
+  for (let i = 0; i < initialCount; i++) {
     const pk = state.pickups[i];
+    pk.prevX = pk.x;
+    pk.prevY = pk.y;
     pk.lifeTicks -= 1;
     if (pk.lifeTicks <= 0) continue;
 
@@ -1324,9 +1676,9 @@ export function stepPickups(state: SimState, input: InputFrame): void {
     const dist = Math.hypot(dx, dy);
 
     const isChest = pk.kind.startsWith('chest_');
-    const isAutoCollect = pk.kind === 'gold' || pk.kind === 'xp' || pk.kind === 'hp' || pk.kind === 'ammo' || pk.kind === 'mod';
+    const isAutoCollect = pk.kind === 'gold' || pk.kind === 'xp' || pk.kind === 'hp' || pk.kind === 'ammo';
 
-    // Magnet pull toward player for resources & mods (extended scavenger radius when low on ammo)
+    // Magnet pull toward player for consumable/currency pickups (loose weapons & mods rest on floor for inline comparison)
     const pkAmmoType = pk.kind === 'ammo' ? (pk.ammoType ?? 1) : 0;
     const isUrgentAmmo =
       pk.kind === 'ammo' &&
@@ -1344,7 +1696,7 @@ export function stepPickups(state: SimState, input: InputFrame): void {
       remove = collectPickupNow(state, pk);
     } else if (isChest && !pk.opened && dist <= p.radius + 18) {
       collectPickupNow(state, pk);
-    } else if (pk.kind === 'weapon' && dist <= p.radius + 16 && (input.interactPressed || p.weapons[1] === null)) {
+    } else if ((pk.kind === 'weapon' || pk.kind === 'mod') && pk.id === nearestInteractId) {
       remove = collectPickupNow(state, pk);
     }
 
@@ -1353,7 +1705,14 @@ export function stepPickups(state: SimState, input: InputFrame): void {
     }
   }
 
+  // Preserve any pickups spawned mid-pass (e.g. chest loot or swapped-out ground weapon)
+  for (let k = initialCount; k < state.pickups.length; k++) {
+    state.pickups[writeIdx++] = state.pickups[k];
+  }
   state.pickups.length = writeIdx;
+
+  // Process deterministic hold-to-detach ([F]) over ground weapon or active gun
+  stepHoldModDetach(state, input);
 }
 
 export function checkPlayerLavaHazard(state: SimState): void {

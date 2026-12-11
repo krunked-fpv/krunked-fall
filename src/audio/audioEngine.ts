@@ -671,6 +671,38 @@ export class AudioEngine {
           break;
         }
 
+        case 'mod_detached': {
+          if (!this.checkCooldown('mod_detached', 35)) break;
+          this.dispatchSfx({
+            key: 'mod_detached',
+            customKeys: ['sfx_mod_detach', 'sfx_pickup_mod'],
+            priority: 3,
+            eventX: ev.x,
+            listenerX,
+            volume: 0.88,
+            pitch: this.nextPitchMult(0.06),
+            synth: (dest, vol, pitch) =>
+              this.synthSfx.playModDetach(dest, { volume: vol, pitch }),
+          });
+          break;
+        }
+
+        case 'projectile_deflected': {
+          if (!this.checkCooldown('projectile_deflected', 28)) break;
+          this.dispatchSfx({
+            key: 'projectile_deflected',
+            customKeys: ['sfx_melee_deflect', 'sfx_enemy_crit'],
+            priority: 4,
+            eventX: ev.x,
+            listenerX,
+            volume: ev.byMelee ? 0.96 : 0.88,
+            pitch: this.nextPitchMult(0.08),
+            synth: (dest, vol, pitch) =>
+              this.synthSfx.playDeflect(dest, { volume: vol, pitch }),
+          });
+          break;
+        }
+
         case 'floating_text':
         case 'loki_comment':
         case 'screen_shake':

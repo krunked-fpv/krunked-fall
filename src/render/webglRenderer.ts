@@ -32,6 +32,7 @@ import {
   type EnemyState,
   type PickupState,
   type RenderSettings,
+  type RenderTelemetry,
   type SimEvent,
   type SimState,
   type SkinDef,
@@ -194,6 +195,40 @@ const HUB_BRAZIER_TILES: readonly (readonly [number, number])[] = [
   [6.8, 17.5],
   [29.5, 17.5],
 ];
+
+/**
+ * Single source of truth for Boss Arena corner fire brazier world coordinates
+ * (shared by Pass 1 animated bowls and Pass 5 additive flame lights).
+ * Upper braziers sit inward & slightly downward so the upper-left bowl clears
+ * the top-left HUD HP/ammo cluster on initial boss arena framing.
+ */
+export function getBossArenaBrazierCoords(
+  mapWidth: number,
+  mapHeight: number,
+  tileSize = TILE_SIZE,
+): readonly (readonly [number, number])[] {
+  const arenaW = mapWidth * tileSize;
+  const arenaH = mapHeight * tileSize;
+  const insetX = tileSize * 8.2;
+  const upperInsetY = tileSize * 7.6;
+  const lowerInsetY = tileSize * 5.2;
+  return [
+    [insetX, upperInsetY],
+    [arenaW - insetX, upperInsetY],
+    [insetX, arenaH - lowerInsetY],
+    [arenaW - insetX, arenaH - lowerInsetY],
+  ];
+}
+
+/**
+ * Shortest-arc angular interpolation for smooth 90/120 Hz weapon rotation.
+ */
+export function lerpAngleShortest(prev: number, curr: number, alpha: number): number {
+  let diff = curr - prev;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return prev + diff * alpha;
+}
 
 export const MIN_RUSTED_CAR_MANHATTAN_TILES = 6;
 
@@ -378,6 +413,20 @@ interface TracerBeamFx {
   maxLife: number;
 }
 
+interface PulseRingFx {
+  active: boolean;
+  x: number;
+  y: number;
+  startRadius: number;
+  endRadius: number;
+  thickness: number;
+  r: number;
+  g: number;
+  b: number;
+  life: number;
+  maxLife: number;
+}
+
 const DECAL_FBO_SIZE = 1024;
 const MAX_PARTICLES = 640;
 const MAX_SLASHES = 32;
@@ -388,6 +437,7 @@ const MAX_FLASH_LIGHTS = 56;
 const MAX_PENDING_DECALS = 320;
 const MAX_AFTERIMAGES = 24;
 const MAX_TRACERS = 48;
+const MAX_PULSE_RINGS = 16;
 const WEATHER_COUNT = 110;
 
 // ============================================================================
@@ -781,10 +831,31 @@ export class WebGL2Renderer {
   private readonly flashLights: FlashLightFx[];
   private readonly afterimages: AfterimageFx[];
   private readonly tracers: TracerBeamFx[];
+  private readonly pulseRings: PulseRingFx[];
   private readonly pendingDecals: DecalStamp[] = [];
   private readonly persistentNonBloodDecals: DecalStamp[] = [];
   private bloodEnabled = true;
   private lastPixelSnap = false;
+  private lastInterpAlpha = 1;
+  private lastRenderTelemetry: RenderTelemetry = {
+    tick: 0,
+    interpAlpha: 1,
+    pixelSnap60: false,
+    sceneFboWidth: LOGICAL_WIDTH,
+    sceneFboHeight: LOGICAL_HEIGHT,
+    cameraX: 0,
+    cameraY: 0,
+    subpixelOffsetX: 0,
+    subpixelOffsetY: 0,
+    playerX: 0,
+    playerY: 0,
+    aimAngle: 0,
+    recoilOffset: 0,
+    recoilAngle: 0,
+    projectile: null,
+    enemyLight: null,
+    pickup: null,
+  };
   private hubInteractGlyph = '[E]';
   private readonly weather: WeatherMote[];
   private readonly ySortBuffer: YSortItem[] = [];
@@ -825,6 +896,9 @@ export class WebGL2Renderer {
     }));
     this.tracers = Array.from({ length: MAX_TRACERS }, () => ({
       active: false, x0: 0, y0: 0, x1: 0, y1: 0, width: 2, r: 1, g: 0.94, b: 0.72, life: 0, maxLife: 0.08,
+    }));
+    this.pulseRings = Array.from({ length: MAX_PULSE_RINGS }, () => ({
+      active: false, x: 0, y: 0, startRadius: 4, endRadius: 24, thickness: 2, r: 0.5, g: 0.96, b: 1, life: 0, maxLife: 0.25,
     }));
     makeOrthoMatrix(0, LOGICAL_WIDTH, LOGICAL_HEIGHT, 0, this.titleProj);
     this.weather = Array.from({ length: WEATHER_COUNT }, (_, i) => ({
@@ -940,6 +1014,15 @@ export class WebGL2Renderer {
     return { ...this.cssViewport };
   }
 
+  getLastRenderTelemetry(): RenderTelemetry {
+    return {
+      ...this.lastRenderTelemetry,
+      projectile: this.lastRenderTelemetry.projectile ? { ...this.lastRenderTelemetry.projectile } : null,
+      enemyLight: this.lastRenderTelemetry.enemyLight ? { ...this.lastRenderTelemetry.enemyLight } : null,
+      pickup: this.lastRenderTelemetry.pickup ? { ...this.lastRenderTelemetry.pickup } : null,
+    };
+  }
+
   screenToWorld(clientX: number, clientY: number, state: SimState): { x: number; y: number } {
     const rect = this.canvas.getBoundingClientRect();
     const vp = this.cssViewport;
@@ -949,7 +1032,7 @@ export class WebGL2Renderer {
     const normY = vp.height > 0 ? localY / vp.height : 0.5;
     const logicalX = normX * LOGICAL_WIDTH;
     const logicalY = normY * LOGICAL_HEIGHT;
-    const cam = computeRenderCamera(state, 1, this.lastPixelSnap);
+    const cam = computeRenderCamera(state, this.lastInterpAlpha, this.lastPixelSnap);
     return {
       x: cam.x + (logicalX - LOGICAL_WIDTH * 0.5) / cam.zoom,
       y: cam.y + (logicalY - LOGICAL_HEIGHT * 0.5) / cam.zoom,
@@ -959,7 +1042,7 @@ export class WebGL2Renderer {
   worldToScreen(worldX: number, worldY: number, state: SimState): { x: number; y: number } {
     const rect = this.canvas.getBoundingClientRect();
     const vp = this.cssViewport;
-    const cam = computeRenderCamera(state, 1, this.lastPixelSnap);
+    const cam = computeRenderCamera(state, this.lastInterpAlpha, this.lastPixelSnap);
     const logicalX = (worldX - cam.x) * cam.zoom + LOGICAL_WIDTH * 0.5;
     const logicalY = (worldY - cam.y) * cam.zoom + LOGICAL_HEIGHT * 0.5;
     const normX = logicalX / LOGICAL_WIDTH;
@@ -1064,6 +1147,53 @@ export class WebGL2Renderer {
               muzzleX, muzzleY, 5,
               Math.cos(spread) * spd, Math.sin(spread) * spd, 14,
               2.2, 0.22, 0.78, 0.76, 0.80, 0.58, 'smoke', false,
+            );
+          }
+          break;
+        }
+        case 'mod_detached': {
+          const rgb = parseHexRgb(ev.color, [0.76, 0.47, 1.0]);
+          this.spawnPulseRing(ev.x, ev.y, 4, 26, 2.2, rgb[0], rgb[1], rgb[2], 0.28);
+          this.spawnFlashLight(ev.x, ev.y, 52, rgb[0], rgb[1], rgb[2], 1.05, 0.18);
+          for (let p = 0; p < 10; p++) {
+            const a = (p / 10) * Math.PI * 2 + this.nextRand() * 0.25;
+            const spd = 28 + this.nextRand() * 48;
+            this.spawnParticle(
+              ev.x, ev.y, 5,
+              Math.cos(a) * spd, Math.sin(a) * spd, 24 + this.nextRand() * 24,
+              2.0, 0.28 + this.nextRand() * 0.14,
+              rgb[0], rgb[1], rgb[2], 1.0, 'rune', false,
+            );
+          }
+          break;
+        }
+        case 'projectile_deflected': {
+          const rgb = parseHexRgb(ev.color, [0.49, 0.98, 1.0]);
+          this.spawnPulseRing(ev.x, ev.y, 3, 22, 2.5, 0.92, 1.0, 1.0, 0.18);
+          this.spawnFlashLight(ev.x, ev.y, 64, rgb[0], rgb[1], rgb[2], 1.45, 0.13);
+          this.spawnTracer(
+            ev.x,
+            ev.y,
+            ev.x + Math.cos(ev.angle) * 44,
+            ev.y + Math.sin(ev.angle) * 44,
+            2.6,
+            0.94,
+            1.0,
+            1.0,
+            0.09,
+          );
+          for (let p = 0; p < 12; p++) {
+            const a = ev.angle + (this.nextRand() - 0.5) * 2.1;
+            const spd = 55 + this.nextRand() * 115;
+            const whiteMix = p % 2 === 0 ? 0.85 : 0.2;
+            this.spawnParticle(
+              ev.x, ev.y, 5,
+              Math.cos(a) * spd, Math.sin(a) * spd, 22 + this.nextRand() * 38,
+              2.2, 0.18 + this.nextRand() * 0.14,
+              rgb[0] + (1 - rgb[0]) * whiteMix,
+              rgb[1] + (1 - rgb[1]) * whiteMix,
+              rgb[2] + (1 - rgb[2]) * whiteMix,
+              1.0, 'spark', false,
             );
           }
           break;
@@ -1596,6 +1726,14 @@ export class WebGL2Renderer {
       }
     }
 
+    // Pulse rings (mod detach & melee deflect ripples)
+    for (let i = 0; i < this.pulseRings.length; i++) {
+      const pr = this.pulseRings[i];
+      if (!pr.active) continue;
+      pr.life -= safeDt;
+      if (pr.life <= 0) pr.active = false;
+    }
+
     // Slash arcs
     for (let i = 0; i < this.slashArcs.length; i++) {
       const s = this.slashArcs[i];
@@ -1802,32 +1940,101 @@ export class WebGL2Renderer {
       );
     }
 
-    // Smooth camera (120 FPS interpolation OR Classic 60 FPS Native Pixel-Snap)
-    const alpha = settings.pixelSnap60 ? 1.0 : Math.max(0, Math.min(1, interpAlpha));
-    this.lastPixelSnap = settings.pixelSnap60;
-    const renderCam = computeRenderCamera(state, alpha, settings.pixelSnap60);
+    // Smooth camera (90/120 Hz sub-tick interpolation OR Classic 60 Hz Native Pixel-Snap)
+    const pixelSnap = settings.pixelSnap60;
+    const alpha = pixelSnap ? 1.0 : Math.max(0, Math.min(1, interpAlpha));
+    this.lastPixelSnap = pixelSnap;
+    this.lastInterpAlpha = alpha;
+    const renderCam = computeRenderCamera(state, alpha, pixelSnap);
     const camX = renderCam.x;
     const camY = renderCam.y;
     const zoom = renderCam.zoom;
     const viewW = LOGICAL_WIDTH / zoom;
     const viewH = LOGICAL_HEIGHT / zoom;
 
+    const projCamX = Math.round(camX);
+    const projCamY = Math.round(camY);
+    const subpixelOffsetX = pixelSnap ? 0 : Math.max(-0.5, Math.min(0.5, (camX - projCamX) * zoom));
+    const subpixelOffsetY = pixelSnap ? 0 : Math.max(-0.5, Math.min(0.5, (camY - projCamY) * zoom));
+
     const shakeMag =
       Math.max(0, state.camera.shakeTrauma) *
       Math.max(0, state.camera.shakeTrauma) *
       9.0 *
       Math.max(0, settings.screenshakeScale);
-    const shakeX =
+    const rawShakeX =
       shakeMag > 0.05
-        ? Math.round((state.camera.shakeDirX * 0.6 + Math.sin(timeSec * 83.0) * 0.4) * shakeMag)
+        ? (state.camera.shakeDirX * 0.6 + Math.sin(timeSec * 83.0) * 0.4) * shakeMag
         : 0;
-    const shakeY =
+    const rawShakeY =
       shakeMag > 0.05
-        ? Math.round((state.camera.shakeDirY * 0.6 + Math.cos(timeSec * 97.0) * 0.4) * shakeMag)
+        ? (state.camera.shakeDirY * 0.6 + Math.cos(timeSec * 97.0) * 0.4) * shakeMag
         : 0;
+    const shakeX = pixelSnap ? Math.round(rawShakeX) : rawShakeX;
+    const shakeY = pixelSnap ? Math.round(rawShakeY) : rawShakeY;
 
-    const viewLeft = camX - viewW * 0.5;
-    const viewTop = camY - viewH * 0.5;
+    const viewLeft = projCamX - viewW * 0.5;
+    const viewTop = projCamY - viewH * 0.5;
+
+    // Record exact interpolated transforms rendered on this frame for diagnostics & sub-tick QA
+    const activeWep = state.player.weapons[state.player.activeSlot] ?? state.player.weapons[0];
+    const samplePlayerX = this.interpCoord(state.player.prevX, state.player.x, alpha, pixelSnap);
+    const samplePlayerY = this.interpCoord(state.player.prevY, state.player.y, alpha, pixelSnap);
+    const sampleAimAngle = pixelSnap
+      ? state.player.aimAngle
+      : lerpAngleShortest(state.player.prevAimAngle ?? state.player.aimAngle, state.player.aimAngle, alpha);
+    const sampleRecoilOff = activeWep
+      ? this.interpCoord(activeWep.prevRecoilOffset ?? activeWep.recoilOffset, activeWep.recoilOffset, alpha, pixelSnap)
+      : 0;
+    const sampleRecoilAng = activeWep
+      ? this.interpCoord(activeWep.prevRecoilAngle ?? activeWep.recoilAngle, activeWep.recoilAngle, alpha, pixelSnap)
+      : 0;
+    const firstProj = state.projectiles.find((pr) => !pr.isMelee) ?? null;
+    const firstEnemy = state.enemies.find((e) => e.hp > 0 && e.defId !== 'training_dummy') ?? state.enemies[0] ?? null;
+    const firstPickup = state.pickups[0] ?? null;
+    this.lastRenderTelemetry = {
+      tick: state.tick,
+      interpAlpha: alpha,
+      pixelSnap60: pixelSnap,
+      sceneFboWidth: this.sceneFbo?.width ?? LOGICAL_WIDTH,
+      sceneFboHeight: this.sceneFbo?.height ?? LOGICAL_HEIGHT,
+      cameraX: camX,
+      cameraY: camY,
+      subpixelOffsetX,
+      subpixelOffsetY,
+      playerX: samplePlayerX,
+      playerY: samplePlayerY,
+      aimAngle: sampleAimAngle,
+      recoilOffset: sampleRecoilOff,
+      recoilAngle: sampleRecoilAng,
+      projectile: firstProj
+        ? {
+            id: firstProj.id,
+            x: this.interpCoord(firstProj.prevX, firstProj.x, alpha, pixelSnap),
+            y: this.interpCoord(firstProj.prevY, firstProj.y, alpha, pixelSnap),
+            shadowX: this.interpCoord(firstProj.prevX, firstProj.x, alpha, pixelSnap),
+            shadowY: this.interpCoord(firstProj.prevY, firstProj.y, alpha, pixelSnap) + 6,
+            lightX: this.interpCoord(firstProj.prevX, firstProj.x, alpha, pixelSnap),
+            lightY: this.interpCoord(firstProj.prevY, firstProj.y, alpha, pixelSnap),
+          }
+        : null,
+      enemyLight: firstEnemy
+        ? {
+            id: firstEnemy.id,
+            x: this.interpCoord(firstEnemy.prevX, firstEnemy.x, alpha, pixelSnap),
+            y: this.interpCoord(firstEnemy.prevY, firstEnemy.y, alpha, pixelSnap) - (firstEnemy.isBoss ? 14 : 10),
+          }
+        : null,
+      pickup: firstPickup
+        ? {
+            id: firstPickup.id,
+            x: this.interpCoord(firstPickup.prevX ?? firstPickup.x, firstPickup.x, alpha, pixelSnap),
+            y: this.interpCoord(firstPickup.prevY ?? firstPickup.y, firstPickup.y, alpha, pixelSnap),
+            shadowX: this.interpCoord(firstPickup.prevX ?? firstPickup.x, firstPickup.x, alpha, pixelSnap),
+            shadowY: this.interpCoord(firstPickup.prevY ?? firstPickup.y, firstPickup.y, alpha, pixelSnap) + 3,
+          }
+        : null,
+    };
 
     makeOrthoMatrix(viewLeft, viewLeft + viewW, viewTop + viewH, viewTop, this.worldProj);
     makeOrthoMatrix(0, this.decalWorldW, this.decalWorldH, 0, this.decalProj);
@@ -1882,7 +2089,9 @@ export class WebGL2Renderer {
       frostIntensity,
       snowIntensity,
       lowHpPulse,
-      powerGlow
+      powerGlow,
+      subpixelOffsetX,
+      subpixelOffsetY
     );
   }
 
@@ -2247,12 +2456,7 @@ export class WebGL2Renderer {
       const brazierList: readonly (readonly [number, number])[] =
         state.screenMode === 'hub'
           ? HUB_BRAZIER_TILES.map(([tx, ty]) => [tx * ts, ty * ts] as const)
-          : [
-              [ts * 5.5, ts * 5.2],
-              [map.width * ts - ts * 5.5, ts * 5.2],
-              [ts * 5.5, map.height * ts - ts * 5.2],
-              [map.width * ts - ts * 5.5, map.height * ts - ts * 5.2],
-            ];
+          : getBossArenaBrazierCoords(map.width, map.height, ts);
       for (let b = 0; b < brazierList.length; b++) {
         const [bx, by] = brazierList[b];
         const bsp = this.packManager.resolveBuiltinSprite('prop_brazier', (animFrame4 + b) % 4);
@@ -2715,10 +2919,12 @@ export class WebGL2Renderer {
       }
     }
 
-    // Pickups, Companions, Frost Crystals, Projectiles
+    // Pickups, Companions, Frost Crystals, Projectiles (fully sub-tick interpolated)
     for (let i = 0; i < state.pickups.length; i++) {
       const p = state.pickups[i];
-      drawOvalShadow(p.x, p.y + 3, 0.62, 0.52);
+      const pkx = this.interpCoord(p.prevX ?? p.x, p.x, alpha, pixelSnap);
+      const pky = this.interpCoord(p.prevY ?? p.y, p.y, alpha, pixelSnap);
+      drawOvalShadow(pkx, pky + 3, 0.62, 0.52);
     }
     for (let i = 0; i < state.companions.length; i++) {
       const c = state.companions[i];
@@ -2733,7 +2939,9 @@ export class WebGL2Renderer {
     for (let i = 0; i < state.projectiles.length; i++) {
       const pr = state.projectiles[i];
       if (!pr.isMelee) {
-        drawOvalShadow(pr.x, pr.y + 6, 0.42 * pr.scale, 0.32 * pr.scale);
+        const prx = this.interpCoord(pr.prevX, pr.x, alpha, pixelSnap);
+        const pry = this.interpCoord(pr.prevY, pr.y, alpha, pixelSnap);
+        drawOvalShadow(prx, pry + 6, 0.42 * pr.scale, 0.32 * pr.scale);
       }
     }
 
@@ -2901,7 +3109,8 @@ export class WebGL2Renderer {
       pushSort(this.interpCoord(e.prevY, e.y, alpha, pixelSnap), 'enemy', i);
     }
     for (let i = 0; i < state.pickups.length; i++) {
-      pushSort(state.pickups[i].y, 'pickup', i);
+      const pk = state.pickups[i];
+      pushSort(this.interpCoord(pk.prevY ?? pk.y, pk.y, alpha, pixelSnap), 'pickup', i);
     }
     for (let i = 0; i < state.companions.length; i++) {
       const c = state.companions[i];
@@ -2970,7 +3179,7 @@ export class WebGL2Renderer {
           prop.alpha,
         );
       } else if (item.kind === 'pickup') {
-        this.drawPickup(batch, state.pickups[item.index], timeSec);
+        this.drawPickup(batch, state.pickups[item.index], alpha, pixelSnap, timeSec);
       } else if (item.kind === 'companion') {
         this.drawCompanion(batch, state.companions[item.index], state, alpha, pixelSnap, timeSec);
       } else if (item.kind === 'crystal') {
@@ -3067,6 +3276,21 @@ export class WebGL2Renderer {
         10,
         1, 1, 1, t * 0.85,
         true
+      );
+    }
+    for (let i = 0; i < this.pulseRings.length; i++) {
+      const pr = this.pulseRings[i];
+      if (!pr.active) continue;
+      const t = Math.max(0, pr.life / pr.maxLife);
+      const prog = 1 - t;
+      const radius = pr.startRadius + (pr.endRadius - pr.startRadius) * (1 - (1 - prog) * (1 - prog));
+      const inner = Math.max(0.5, radius - pr.thickness * (0.45 + 0.55 * t));
+      batch.drawArcRibbon(
+        white.pageTexture, wu, wv,
+        pr.x, pr.y,
+        inner, radius,
+        0, Math.PI * 2, 20,
+        pr.r, pr.g, pr.b, t * 0.92,
       );
     }
     batch.setBlend('normal');
@@ -3713,7 +3937,15 @@ export class WebGL2Renderer {
     }
   }
 
-  private drawPickup(batch: SpriteBatch, p: PickupState, timeSec: number): void {
+  private drawPickup(
+    batch: SpriteBatch,
+    p: PickupState,
+    alpha: number,
+    pixelSnap: boolean,
+    timeSec: number,
+  ): void {
+    const px = this.interpCoord(p.prevX ?? p.x, p.x, alpha, pixelSnap);
+    const py = this.interpCoord(p.prevY ?? p.y, p.y, alpha, pixelSnap);
     const bob = Math.sin(timeSec * 5 + p.id * 1.7) * 2.0;
 
     // Ground rarity aura ring under high-value loot (Weapons, Mods, Unopened Chests)
@@ -3727,13 +3959,13 @@ export class WebGL2Renderer {
       const rCol =
         p.kind === 'mod' || p.kind === 'chest_mod'
           ? ([0.78, 0.48, 1.0] as const)
-          : isChest
+          : isChest || p.golden
             ? ([1.0, 0.80, 0.26] as const)
             : ([0.24, 0.88, 1.0] as const);
       const rad = isChest ? 14 : 11;
       batch.drawArcRibbon(
         white.pageTexture, wu, wv,
-        p.x, p.y + 3,
+        px, py + 3,
         rad - 1.5, rad,
         0, Math.PI * 2, 16,
         rCol[0], rCol[1], rCol[2], 0.58 * pulse
@@ -3742,23 +3974,33 @@ export class WebGL2Renderer {
 
     let key = 'pickup_gold';
     let frame = 0;
+    let customSpriteId: number | undefined;
     if (p.kind === 'hp') key = 'pickup_hp';
     else if (p.kind === 'ammo') key = 'pickup_ammo';
     else if (p.kind === 'gold') key = 'pickup_gold';
     else if (p.kind === 'xp') key = 'pickup_xp';
-    else if (p.kind === 'weapon') key = p.weaponUniqueId ? `wep_${p.weaponUniqueId}` : 'pickup_weapon';
-    else if (p.kind === 'mod') key = 'pickup_mod';
+    else if (p.kind === 'weapon') {
+      const wDef = p.weaponUniqueId !== undefined ? this.resolvers.getWeaponDef?.(p.weaponUniqueId) : undefined;
+      if (this.packManager.getMode() === 'custom' && wDef) {
+        key = wDef.spriteKey;
+        customSpriteId = wDef.spriteId;
+      } else if (wDef) {
+        key = selectWeaponArchetypeKey(wDef.ammoType, wDef.class, wDef.uniqueId, Boolean(p.golden));
+      } else {
+        key = p.weaponUniqueId ? `wep_${p.weaponUniqueId}` : 'pickup_weapon';
+      }
+    } else if (p.kind === 'mod') key = 'pickup_mod';
     else {
       key = 'pickup_chest';
       frame = p.opened ? 1 : 0;
     }
-    const sp = this.packManager.resolveSprite(key, frame);
+    const sp = this.packManager.resolveSprite(key, frame, customSpriteId);
     // Strict integer 1.0 scale for all floor pickups including weapons (zero mixels)
     const scale = 1.0;
     batch.drawSprite(
       sp.pageTexture,
-      p.x,
-      p.y + (key === 'pickup_chest' ? 0 : bob),
+      px,
+      py + (key === 'pickup_chest' ? 0 : bob),
       sp.width,
       sp.height,
       sp.originX,
@@ -3770,7 +4012,9 @@ export class WebGL2Renderer {
       sp.v0,
       sp.u1,
       sp.v1,
-      1, 1, 1, 1
+      1, 1, 1, 1,
+      0,
+      p.golden ? FX_MODE_GOLDEN : FX_MODE_NORMAL
     );
   }
 
@@ -4006,19 +4250,33 @@ export class WebGL2Renderer {
       );
     }
 
-    // 3. Active Held Weapon (chunky hand mount at py - 11, recoil kick, laser sight & muzzle flash)
-    const handX = px + Math.cos(p.aimAngle) * 5;
-    const handY = py - 11 + Math.sin(p.aimAngle) * 3;
-    const aimLeft = Math.cos(p.aimAngle) < 0;
-    const kick = activeWeapon.recoilOffset || 0;
-    const recAng = (activeWeapon.recoilAngle || 0) * (aimLeft ? 1 : -1) * (Math.PI / 180);
-    const drawAngle = p.aimAngle + recAng;
-    const wx = handX - Math.cos(p.aimAngle) * kick;
-    const wy = handY - Math.sin(p.aimAngle) * kick;
+    // 3. Active Held Weapon (chunky hand mount at py - 11, sub-tick interpolated aim & recoil kick)
+    const drawAim = pixelSnap
+      ? p.aimAngle
+      : lerpAngleShortest(p.prevAimAngle ?? p.aimAngle, p.aimAngle, alpha);
+    const handX = px + Math.cos(drawAim) * 5;
+    const handY = py - 11 + Math.sin(drawAim) * 3;
+    const aimLeft = Math.cos(drawAim) < 0;
+    const kick = this.interpCoord(
+      activeWeapon.prevRecoilOffset ?? activeWeapon.recoilOffset ?? 0,
+      activeWeapon.recoilOffset || 0,
+      alpha,
+      pixelSnap,
+    );
+    const interpRecAngDeg = this.interpCoord(
+      activeWeapon.prevRecoilAngle ?? activeWeapon.recoilAngle ?? 0,
+      activeWeapon.recoilAngle || 0,
+      alpha,
+      pixelSnap,
+    );
+    const recAng = interpRecAngDeg * (aimLeft ? 1 : -1) * (Math.PI / 180);
+    const drawAngle = drawAim + recAng;
+    const wx = handX - Math.cos(drawAim) * kick;
+    const wy = handY - Math.sin(drawAim) * kick;
 
     // Laser Sight beam when enabled on weapon or mod
     if (activeDef?.laserSight) {
-      const hit = this.raycastLaser(state, wx, wy, p.aimAngle, 260);
+      const hit = this.raycastLaser(state, wx, wy, drawAim, 260);
       batch.drawLine(white.pageTexture, wu, wv, wx, wy, hit.x, hit.y, 1.0, 1.0, 0.14, 0.22, 0.62);
       batch.drawQuad(white.pageTexture, hit.x - 1.5, hit.y - 1.5, 3, 3, white.u0, white.v0, white.u1, white.v1, 1.0, 0.45, 0.5, 0.95);
     }
@@ -4242,41 +4500,45 @@ export class WebGL2Renderer {
       batch.drawLight(px, py - 10, 132, 1.0, 0.82, 0.28, 0.82, 1.55, 2.2);
     }
 
-    // Active projectiles vivid colored additive glow pools on floors & nearby walls
+    // Active projectiles vivid colored additive glow pools on floors & nearby walls (sub-tick interpolated)
     for (let i = 0; i < state.projectiles.length; i++) {
       const pr = state.projectiles[i];
+      const prx = this.interpCoord(pr.prevX, pr.x, alpha, settings.pixelSnap60);
+      const pry = this.interpCoord(pr.prevY, pr.y, alpha, settings.pixelSnap60);
       const col = parseHexRgb(pr.color, pr.owner === 'enemy' ? [1.0, 0.34, 0.26] : [1.0, 0.84, 0.36]);
       const rad = pr.owner === 'enemy' ? 44 : pr.explosiveTier > 0 ? 68 : 48;
       const intensity = pr.owner === 'enemy' ? 0.78 : 0.72;
-      batch.drawLight(pr.x, pr.y, rad, col[0], col[1], col[2], intensity, 1.72, pr.id * 0.37);
+      batch.drawLight(prx, pry, rad, col[0], col[1], col[2], intensity, 1.72, pr.id * 0.37);
     }
 
-    // Glowing Enemy accents & Boss core reactors (Meltdown Fenrir P2 casts molten lava glow!)
+    // Glowing Enemy accents & Boss core reactors (sub-tick interpolated)
     for (let i = 0; i < state.enemies.length; i++) {
       const e = state.enemies[i];
+      const ex = this.interpCoord(e.prevX, e.x, alpha, settings.pixelSnap60);
+      const ey = this.interpCoord(e.prevY, e.y, alpha, settings.pixelSnap60);
       if (e.isBoss) {
         hasBoss = true;
         const isP2 = e.bossPhase === 2;
         if (e.bossId === 'fenrir' && isP2) {
-          batch.drawLight(e.x, e.y - 12, 196, 1.0, 0.44, 0.08, 1.18, 1.42, e.id + 0.3);
-          batch.drawLight(e.x, e.y - 20, 86, 1.0, 0.84, 0.28, 0.82, 1.75, e.id + 1.1);
+          batch.drawLight(ex, ey - 12, 196, 1.0, 0.44, 0.08, 1.18, 1.42, e.id + 0.3);
+          batch.drawLight(ex, ey - 20, 86, 1.0, 0.84, 0.28, 0.82, 1.75, e.id + 1.1);
         } else {
           const bDef = e.bossId ? this.resolvers.getBossDef?.(e.bossId) : undefined;
           const bc = parseHexRgb(
             isP2 ? bDef?.phase2Color : bDef?.accentColor,
             isP2 ? [1.0, 0.40, 0.18] : [0.36, 0.94, 0.82],
           );
-          batch.drawLight(e.x, e.y - 14, isP2 ? 156 : 124, bc[0], bc[1], bc[2], isP2 ? 0.86 : 0.64, 1.6, e.id);
-          batch.drawLight(e.x, e.y - 24, 48, 1.0, Math.min(1, bc[1] + 0.35), Math.min(1, bc[2] + 0.3), 0.48, 1.9, e.id + 1);
+          batch.drawLight(ex, ey - 14, isP2 ? 156 : 124, bc[0], bc[1], bc[2], isP2 ? 0.86 : 0.64, 1.6, e.id);
+          batch.drawLight(ex, ey - 24, 48, 1.0, Math.min(1, bc[1] + 0.35), Math.min(1, bc[2] + 0.3), 0.48, 1.9, e.id + 1);
         }
       } else {
         if (e.defId !== 'training_dummy') {
-          batch.drawLight(e.x, e.y - 10, 26, 1.0, 0.42, 0.28, 0.28, 2.2, e.id * 0.5);
+          batch.drawLight(ex, ey - 10, 26, 1.0, 0.42, 0.28, 0.28, 2.2, e.id * 0.5);
         }
-        if (e.status.burnTicks > 0) batch.drawLight(e.x, e.y - 6, 46, 1.0, 0.48, 0.14, 0.68, 1.8, e.id);
-        if (e.status.freezeTicks > 0) batch.drawLight(e.x, e.y - 6, 42, 0.36, 0.92, 1.0, 0.62, 1.8, 0);
+        if (e.status.burnTicks > 0) batch.drawLight(ex, ey - 6, 46, 1.0, 0.48, 0.14, 0.68, 1.8, e.id);
+        if (e.status.freezeTicks > 0) batch.drawLight(ex, ey - 6, 42, 0.36, 0.92, 1.0, 0.62, 1.8, 0);
         if (e.status.acidTicks > 0 || e.status.radTicks > 0) {
-          batch.drawLight(e.x, e.y - 6, 42, 0.56, 1.0, 0.24, 0.60, 1.8, 0);
+          batch.drawLight(ex, ey - 6, 42, 0.56, 1.0, 0.24, 0.60, 1.8, 0);
         }
       }
     }
@@ -4284,29 +4546,22 @@ export class WebGL2Renderer {
     // Warm flame-lit Boss Arena corner braziers (matches animated fire bowls!)
     if (hasBoss && state.screenMode === 'combat') {
       const ts = state.map.tileSize || TILE_SIZE;
-      const arenaW = state.map.width * ts;
-      const arenaH = state.map.height * ts;
       const acc = biome.accentGlow;
       const brR = 1.0 * 0.78 + acc[0] * 0.22;
       const brG = 0.54 * 0.78 + acc[1] * 0.22;
       const brB = 0.16 * 0.78 + acc[2] * 0.22;
-      const insetX = ts * 5.5;
-      const insetY = ts * 5.2;
-      const braziers: readonly (readonly [number, number])[] = [
-        [insetX, insetY - 10],
-        [arenaW - insetX, insetY - 10],
-        [insetX, arenaH - insetY - 10],
-        [arenaW - insetX, arenaH - insetY - 10],
-      ];
+      const braziers = getBossArenaBrazierCoords(state.map.width, state.map.height, ts);
       for (let b = 0; b < braziers.length; b++) {
         const [bx, by] = braziers[b];
-        batch.drawLight(bx, by, 148, brR, brG, brB, 0.94, 1.48, b * 1.3 + 0.7);
+        batch.drawLight(bx, by - 10, 148, brR, brG, brB, 0.94, 1.48, b * 1.3 + 0.7);
       }
     }
 
-    // Pickups & Chests warm glint pools
+    // Pickups & Chests warm glint pools (sub-tick interpolated)
     for (let i = 0; i < state.pickups.length; i++) {
       const pk = state.pickups[i];
+      const pkx = this.interpCoord(pk.prevX ?? pk.x, pk.x, alpha, settings.pixelSnap60);
+      const pky = this.interpCoord(pk.prevY ?? pk.y, pk.y, alpha, settings.pixelSnap60);
       const isChest = pk.kind === 'chest_weapon' || pk.kind === 'chest_mod' || pk.kind === 'chest_gold';
       const c =
         pk.kind === 'hp'
@@ -4316,7 +4571,7 @@ export class WebGL2Renderer {
             : pk.kind === 'xp'
               ? ([0.28, 0.92, 1.0] as const)
               : ([0.78, 0.46, 1.0] as const);
-      batch.drawLight(pk.x, pk.y, isChest ? 44 : 28, c[0], c[1], c[2], isChest ? 0.44 : 0.36, 2.0, pk.id * 0.4);
+      batch.drawLight(pkx, pky, isChest ? 44 : 28, c[0], c[1], c[2], isChest ? 0.44 : 0.36, 2.0, pk.id * 0.4);
     }
 
     // Frost Crystals icy glare
@@ -4422,7 +4677,7 @@ export class WebGL2Renderer {
 
   private renderPass6PostFx(
     _state: SimState,
-    _settings: RenderSettings,
+    settings: RenderSettings,
     timeSec: number,
     viewLeft: number,
     viewTop: number,
@@ -4433,7 +4688,9 @@ export class WebGL2Renderer {
     frostIntensity: number,
     snowIntensity: number,
     lowHpPulse = 0,
-    powerGlow = 0
+    powerGlow = 0,
+    subpixelOffsetX = 0,
+    subpixelOffsetY = 0
   ): void {
     const gl = this.gl!;
     const shaders = this.shaders!;
@@ -4456,6 +4713,8 @@ export class WebGL2Renderer {
     gl.uniform2f(shaders.postFx.uniforms.uResolution, LOGICAL_WIDTH, LOGICAL_HEIGHT);
     gl.uniform1f(shaders.postFx.uniforms.uTime, timeSec);
     gl.uniform2f(shaders.postFx.uniforms.uShakeOffset, shakeX, shakeY);
+    gl.uniform1f(shaders.postFx.uniforms.uPixelSnap, settings.pixelSnap60 ? 1.0 : 0.0);
+    gl.uniform2f(shaders.postFx.uniforms.uSubpixelOffset, subpixelOffsetX, subpixelOffsetY);
     gl.uniform1f(shaders.postFx.uniforms.uFrostIntensity, frostIntensity);
     gl.uniform1f(shaders.postFx.uniforms.uSnowIntensity, snowIntensity);
     gl.uniform1f(shaders.postFx.uniforms.uDamageFlash, this.damageFlash);
@@ -4483,6 +4742,36 @@ export class WebGL2Renderer {
     gl.bindVertexArray(this.emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
+  }
+
+  private spawnPulseRing(
+    x: number,
+    y: number,
+    startRadius: number,
+    endRadius: number,
+    thickness: number,
+    r: number,
+    g: number,
+    b: number,
+    maxLife: number,
+  ): void {
+    for (let i = 0; i < this.pulseRings.length; i++) {
+      const pr = this.pulseRings[i];
+      if (!pr.active) {
+        pr.active = true;
+        pr.x = x;
+        pr.y = y;
+        pr.startRadius = startRadius;
+        pr.endRadius = endRadius;
+        pr.thickness = thickness;
+        pr.r = r;
+        pr.g = g;
+        pr.b = b;
+        pr.life = maxLife;
+        pr.maxLife = maxLife;
+        return;
+      }
+    }
   }
 
   private interpCoord(prev: number, curr: number, alpha: number, pixelSnap: boolean): number {

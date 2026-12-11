@@ -123,6 +123,7 @@ export function createNeutralInput(): InputFrame {
     powerPressed: false,
     swapWeaponPressed: false,
     interactPressed: false,
+    detachModHeld: false,
     reloadOrVentPressed: false,
     pausePressed: false,
   };
@@ -130,8 +131,9 @@ export function createNeutralInput(): InputFrame {
 
 function buildMaxAmmoTuple(
   skillRanks: Record<string, number>,
+  shopAmmoCapBonus = 0,
 ): [number, number, number, number, number, number] {
-  const mult = getSkillEffectValue(skillRanks, 'max_ammo_mult', 1);
+  const mult = getSkillEffectValue(skillRanks, 'max_ammo_mult', 1) * (1 + Math.max(0, shopAmmoCapBonus));
   return [
     0,
     Math.round(BASE_MAX_AMMO[1] * mult),
@@ -237,6 +239,8 @@ export function createInitialSimState(
     burstTicks: 0,
     recoilOffset: 0,
     recoilAngle: 0,
+    prevRecoilOffset: 0,
+    prevRecoilAngle: 0,
     flashTicks: 0,
     kills: 0,
   };
@@ -256,6 +260,8 @@ export function createInitialSimState(
           burstTicks: 0,
           recoilOffset: 0,
           recoilAngle: 0,
+          prevRecoilOffset: 0,
+          prevRecoilAngle: 0,
           flashTicks: 0,
           kills: 0,
         }
@@ -269,6 +275,7 @@ export function createInitialSimState(
     vx: 0,
     vy: 0,
     aimAngle: 0,
+    prevAimAngle: 0,
     facing: 1,
     radius: 6.5,
     hp: outcast.maxHp,
@@ -316,6 +323,9 @@ export function createInitialSimState(
     animFrame: 0,
     animTimer: 0,
     stepTimer: 0,
+    modDetach: null,
+    shopCritBonus: 0,
+    shopAmmoCapBonus: 0,
   };
 
   const state: SimState = {
@@ -415,6 +425,8 @@ export function enterHub(state: SimState): SimState {
   p.prevY = p.y;
   p.vx = 0;
   p.vy = 0;
+  p.prevAimAngle = p.aimAngle;
+  p.modDetach = null;
   p.hp = p.maxHp;
   p.shield = p.maxShield;
   state.lokiToast = null;
@@ -456,6 +468,7 @@ export function enterOverworld(state: SimState): SimState {
   state.paused = false;
   state.activeBossId = null;
   state.lokiToast = null;
+  state.player.modDetach = null;
   state.projectiles.length = 0;
   state.companions.length = 0;
   resetFreezeStorm(state);
@@ -508,6 +521,8 @@ export function enterNode(state: SimState, nodeId: string): SimState {
   p.prevY = p.y;
   p.vx = 0;
   p.vy = 0;
+  p.prevAimAngle = p.aimAngle;
+  p.modDetach = null;
   p.dashTicks = 0;
   p.iframes = 30;
   p.isInvisible = false;
@@ -706,6 +721,7 @@ export function attachModToWeapon(
   state: SimState,
   modId: string,
   slot: 0 | 1 = state.player.activeSlot,
+  consumeBackpack = true,
 ): boolean {
   if (!MOD_BY_ID.has(modId)) return false;
   const weapon = state.player.weapons[slot];
@@ -714,9 +730,11 @@ export function attachModToWeapon(
   const limit = getWeaponModLimit(state.skillRanks);
   if (weapon.mods.length >= limit) return false;
 
-  const bpIdx = state.player.backpackMods.indexOf(modId);
-  if (bpIdx >= 0) {
-    state.player.backpackMods.splice(bpIdx, 1);
+  if (consumeBackpack) {
+    const bpIdx = state.player.backpackMods.indexOf(modId);
+    if (bpIdx >= 0) {
+      state.player.backpackMods.splice(bpIdx, 1);
+    }
   }
 
   weapon.mods.push(modId);
@@ -840,9 +858,42 @@ export function buyShopOffer(state: SimState, offerId: string): boolean {
     }
     case 'mod': {
       if (offer.modId) {
-        p.backpackMods.push(offer.modId);
+        const attached = attachModToWeapon(state, offer.modId, p.activeSlot, false);
+        if (!attached) {
+          p.backpackMods.push(offer.modId);
+        }
       }
       state.events.push({ type: 'pickup_collect', kind: 'mod', x: p.x, y: p.y, label: offer.name });
+      break;
+    }
+    case 'upgrade_max_hp': {
+      p.maxHp += 25;
+      p.hp = Math.min(p.maxHp, p.hp + 25);
+      state.events.push({ type: 'pickup_collect', kind: 'hp', x: p.x, y: p.y, label: '+25 MAX HP' });
+      break;
+    }
+    case 'upgrade_dash': {
+      p.abilityMaxCharges = Math.min(6, p.abilityMaxCharges + 1);
+      p.abilityCharges = p.abilityMaxCharges;
+      p.abilityCooldown = 0;
+      state.events.push({ type: 'pickup_collect', kind: 'xp', x: p.x, y: p.y, label: '+1 DASH CHARGE' });
+      break;
+    }
+    case 'upgrade_ammo_cap': {
+      p.shopAmmoCapBonus = (p.shopAmmoCapBonus ?? 0) + 0.3;
+      const upgradedCaps = buildMaxAmmoTuple(state.skillRanks, p.shopAmmoCapBonus);
+      for (let a = 1; a <= 5; a++) {
+        const idx = a as AmmoType;
+        p.maxAmmo[idx] = upgradedCaps[idx];
+        p.ammo[idx] = upgradedCaps[idx];
+      }
+      state.events.push({ type: 'pickup_collect', kind: 'ammo', x: p.x, y: p.y, label: '+30% AMMO CAP' });
+      break;
+    }
+    case 'upgrade_power': {
+      p.shopCritBonus = (p.shopCritBonus ?? 0) + 0.1;
+      p.powerCharge = p.powerChargeRequired;
+      state.events.push({ type: 'pickup_collect', kind: 'gold', x: p.x, y: p.y, label: '+10% CRIT · FULL PWR' });
       break;
     }
     case 'heal': {
@@ -994,7 +1045,7 @@ export function allocateSkillNode(state: SimState, nodeId: string): boolean {
     p.hp = Math.min(p.maxHp, p.hp + diff);
   }
 
-  const nextMaxAmmo = buildMaxAmmoTuple(state.skillRanks);
+  const nextMaxAmmo = buildMaxAmmoTuple(state.skillRanks, p.shopAmmoCapBonus ?? 0);
   for (let a = 1; a <= 5; a++) {
     const idx = a as AmmoType;
     const diff = nextMaxAmmo[idx] - prevMaxAmmo[idx];
@@ -1268,6 +1319,7 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
   const p = state.player;
   p.prevX = p.x;
   p.prevY = p.y;
+  p.prevAimAngle = p.aimAngle;
 
   // 1. Update 6-tick input buffers and status timers
   updateInputBuffers(state, input);

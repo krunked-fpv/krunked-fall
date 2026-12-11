@@ -27,11 +27,19 @@ import {
   getOutcastDef,
   getOverworldNode,
   getWeaponDef,
+  weaponReflectsProjectiles,
 } from '../data/index.js';
-import type { GamepadGlyphSet } from '../input/index.js';
+import type { GamepadGlyphSet, WorldToScreenFn } from '../input/index.js';
+import {
+  computeModAttachPreview,
+  computeWeaponComparison,
+  findNearestFloorInteractable,
+  getWeaponModLimit,
+} from '../sim/index.js';
 import {
   getLokiPortraitUrl,
   getOutcastPortraitUrl,
+  getPickupSpriteUrl,
   getSpritePreviewVersion,
   getWeaponThumbUrl,
 } from './spritePreview.js';
@@ -134,6 +142,11 @@ export class CombatHud {
   private readonly lokiToastImg: HTMLImageElement | null;
   private readonly lokiToastText: HTMLElement;
   private readonly promptEl: HTMLElement;
+  private readonly groundCardEl: HTMLElement;
+  private readonly detachBarEl: HTMLElement;
+  private readonly detachLabelEl: HTMLElement;
+  private readonly detachFillEl: HTMLElement;
+  private lastGroundCardSig = '';
   private lastLokiPreviewVersion = -1;
 
   // Change-detection caches
@@ -478,6 +491,26 @@ export class CombatHud {
 
     bc.append(this.lokiToastEl, this.promptEl);
 
+    // World-anchored inline ground weapon / loose mod comparison card
+    this.groundCardEl = document.createElement('div');
+    this.groundCardEl.className = 'kf-ground-card';
+    this.groundCardEl.dataset.testid = 'ground-pickup-card';
+    this.groundCardEl.style.display = 'none';
+
+    // Overhead hold-to-detach ([F]) progress bar
+    this.detachBarEl = document.createElement('div');
+    this.detachBarEl.className = 'kf-detach-bar';
+    this.detachBarEl.dataset.testid = 'mod-detach-bar';
+    this.detachBarEl.style.display = 'none';
+    this.detachLabelEl = document.createElement('div');
+    this.detachLabelEl.className = 'kf-detach-label';
+    const detachTrack = document.createElement('div');
+    detachTrack.className = 'kf-detach-track';
+    this.detachFillEl = document.createElement('div');
+    this.detachFillEl.className = 'kf-detach-fill';
+    detachTrack.appendChild(this.detachFillEl);
+    this.detachBarEl.append(this.detachLabelEl, detachTrack);
+
     // Dynamic Crosshair
     this.crosshairEl = document.createElement('div');
     this.crosshairEl.className = 'kf-crosshair';
@@ -485,7 +518,7 @@ export class CombatHud {
     core.className = 'kf-crosshair-core';
     this.crosshairEl.appendChild(core);
 
-    this.root.append(tl, tr, tc, bl, bc);
+    this.root.append(tl, tr, tc, bl, bc, this.groundCardEl, this.detachBarEl);
     parent.append(this.root, this.crosshairEl);
   }
 
@@ -496,6 +529,9 @@ export class CombatHud {
     if (!visible) {
       this.crosshairEl.classList.remove('visible');
       this.crosshairEl.classList.remove('hit');
+      this.groundCardEl.style.display = 'none';
+      this.detachBarEl.style.display = 'none';
+      this.lastGroundCardSig = '';
     }
   }
 
@@ -505,6 +541,7 @@ export class CombatHud {
     showCrosshair: boolean,
     prompts?: GamepadGlyphSet,
     controllerStatus?: ControllerStatus,
+    worldToScreen?: WorldToScreenFn,
   ): void {
     if (!this.visible) return;
 
@@ -538,6 +575,18 @@ export class CombatHud {
         : prompts
           ? formatPromptTag(prompts.interact)
           : '[E]';
+    const detachTag =
+      activeDevice === 'touch'
+        ? '[DETACH]'
+        : activeDevice === 'gamepad' && prompts
+          ? formatPromptTag(prompts.detachMod)
+          : `HOLD ${prompts ? formatPromptTag(prompts.detachMod) : '[F]'}`;
+    const benchTag =
+      activeDevice === 'touch'
+        ? '[BENCH]'
+        : prompts
+          ? formatPromptTag(prompts.workbench)
+          : '[TAB]';
 
     const p = state.player;
     const outcast = getOutcastDef(p.outcastId);
@@ -717,20 +766,32 @@ export class CombatHud {
       }
     }
 
-    // Contextual Interact Pickup / Exit Prompt
+    // Inline World-Anchored Ground Weapon / Loose Mod Comparison Card
+    const nearestFloor = findNearestFloorInteractable(state);
+    const showingGroundCard = this.updateGroundComparisonCard(
+      state,
+      nearestFloor,
+      interactTag,
+      detachTag,
+      benchTag,
+      previewVer,
+      worldToScreen,
+    );
+
+    // Overhead Hold-to-Detach ([F]) Progress Bar
+    this.updateDetachProgressBar(state, worldToScreen);
+
+    // Contextual Exit Prompt (suppressed while inline loot card is anchored above a pickup)
     let promptText = '';
     if (state.map.exitUnlocked && Math.hypot(p.x - state.map.exitX, p.y - state.map.exitY) <= 44) {
       promptText = `${interactTag} ENTER BIFROST → OVERWORLD`;
-    } else {
-      for (let i = 0; i < state.pickups.length; i++) {
-        const pk = state.pickups[i];
-        if (pk.kind === 'weapon' && pk.weaponUniqueId !== undefined) {
-          if (Math.hypot(pk.x - p.x, pk.y - p.y) <= p.radius + 24) {
-            const wDef = getWeaponDef(pk.weaponUniqueId);
-            promptText = `${interactTag} EQUIP ${wDef.name} (T${wDef.weaponTier})`;
-            break;
-          }
-        }
+    } else if (!showingGroundCard && nearestFloor) {
+      if (nearestFloor.kind === 'weapon' && nearestFloor.weaponUniqueId !== undefined) {
+        const wDef = getWeaponDef(nearestFloor.weaponUniqueId);
+        promptText = `${interactTag} SWAP ${wDef.name} (T${wDef.weaponTier})`;
+      } else if (nearestFloor.kind === 'mod' && nearestFloor.modId) {
+        const mDef = getModDef(nearestFloor.modId);
+        promptText = `${interactTag} ATTACH ${mDef.name}`;
       }
     }
 
@@ -769,6 +830,277 @@ export class CombatHud {
       this.crosshairEl.classList.remove('kf-crosshair-stick');
       this.crosshairEl.classList.remove('hit');
     }
+  }
+
+  private clampToViewport(
+    anchorX: number,
+    anchorY: number,
+    width: number,
+    height: number,
+  ): { left: number; top: number } {
+    const vw =
+      (this.root.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1280)) || 1280;
+    const vh =
+      (this.root.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 720)) || 720;
+    const pad = 12;
+    const left = Math.max(pad, Math.min(vw - width - pad, anchorX - width * 0.5));
+    const top = Math.max(pad, Math.min(vh - height - pad, anchorY - height));
+    return { left, top };
+  }
+
+  private updateGroundComparisonCard(
+    state: SimState,
+    pk: ReturnType<typeof findNearestFloorInteractable>,
+    interactTag: string,
+    detachTag: string,
+    benchTag: string,
+    previewVer: number,
+    worldToScreen?: WorldToScreenFn,
+  ): boolean {
+    if (!pk || !worldToScreen) {
+      if (this.lastGroundCardSig !== '') {
+        this.lastGroundCardSig = '';
+        this.groundCardEl.style.display = 'none';
+      }
+      return false;
+    }
+
+    const p = state.player;
+    const activeWep = p.weapons[p.activeSlot] ?? p.weapons[0];
+    const activeDef = activeWep ? getWeaponDef(activeWep.uniqueId) : null;
+    const modLimit = getWeaponModLimit(state.skillRanks);
+
+    if (pk.kind === 'weapon' && pk.weaponUniqueId !== undefined) {
+      const wDef = getWeaponDef(pk.weaponUniqueId);
+      const pkMods = pk.mods ?? [];
+      const pkGolden = Boolean(pk.golden);
+      const sig = [
+        'w',
+        previewVer,
+        pk.id,
+        pk.weaponUniqueId,
+        pkGolden ? 1 : 0,
+        pkMods.join(','),
+        activeWep?.uniqueId ?? -1,
+        activeWep?.golden ? 1 : 0,
+        activeWep?.mods.join(',') ?? '',
+        p.weapons[1] ? 1 : 0,
+        modLimit,
+        interactTag,
+        detachTag,
+      ].join('|');
+
+      if (sig !== this.lastGroundCardSig) {
+        this.lastGroundCardSig = sig;
+        const tierCol = pkGolden ? '#ffd257' : (TIER_COLORS[wDef.weaponTier] ?? '#eef4fc');
+        const stars = '★'.repeat(Math.max(1, Math.min(6, wDef.weaponTier)));
+        const reflects = weaponReflectsProjectiles(wDef);
+        const thumbUrl = getWeaponThumbUrl(
+          wDef.ammoType,
+          wDef.class,
+          wDef.uniqueId,
+          pkGolden,
+          56,
+          28,
+          wDef.spriteKey,
+          wDef.spriteId,
+        );
+
+        const cmpRows = activeDef && activeWep
+          ? computeWeaponComparison(
+              wDef,
+              pkMods,
+              pkGolden,
+              activeDef,
+              activeWep.mods,
+              activeWep.golden,
+              state.skillRanks,
+            ).rows
+          : [];
+
+        const statsHtml = cmpRows
+          .map((row) => {
+            const cls =
+              row.sentiment === 'pos'
+                ? 'kf-delta-pos'
+                : row.sentiment === 'neg'
+                  ? 'kf-delta-neg'
+                  : 'kf-delta-flat';
+            const arrow =
+              row.sentiment === 'neutral'
+                ? ''
+                : row.delta > 0
+                  ? ' ▲'
+                  : ' ▼';
+            const deltaSpan =
+              row.sentiment === 'neutral'
+                ? '<span class="kf-delta-flat">—</span>'
+                : `<span class="${cls}">${row.deltaText}${arrow}</span>`;
+            return `<div class="kf-gc-stat"><span class="kf-gc-stat-lbl">${row.label}</span><span class="kf-gc-stat-val">${row.candidateText} ${deltaSpan}</span></div>`;
+          })
+          .join('');
+
+        let pipsHtml = '';
+        for (let i = 0; i < modLimit; i++) {
+          const mid = pkMods[i];
+          if (mid) {
+            const mCol = getModDef(mid).accentColor;
+            pipsHtml += `<span class="kf-gc-pip filled" style="background:${mCol};box-shadow:0 0 5px ${mCol}88;"></span>`;
+          } else {
+            pipsHtml += '<span class="kf-gc-pip"></span>';
+          }
+        }
+        const topModName = pkMods.length > 0 ? getModDef(pkMods[pkMods.length - 1]).name : '';
+        const actionVerb = p.weapons[1] === null ? 'EQUIP' : 'SWAP';
+
+        this.groundCardEl.dataset.cardKind = 'weapon';
+        this.groundCardEl.style.borderColor = `${tierCol}aa`;
+        this.groundCardEl.innerHTML = `
+          <div class="kf-gc-head">
+            ${thumbUrl ? `<div class="kf-gc-thumb"><img class="kf-pixel-img" src="${thumbUrl}" width="52" height="26" alt=""></div>` : ''}
+            <div class="kf-gc-title-col">
+              <div class="kf-gc-name" style="color:${tierCol};">${pkGolden ? '★ ' : ''}${wDef.name}</div>
+              <div class="kf-gc-meta">
+                <span class="kf-gc-stars" style="color:${tierCol};">${stars}</span>
+                <span class="kf-gc-tag">T${wDef.weaponTier} · ${AMMO_SHORT[wDef.ammoType]}</span>
+                ${reflects ? '<span class="kf-gc-tag reflect">REFLECTS SHOTS</span>' : ''}
+              </div>
+            </div>
+          </div>
+          <div class="kf-gc-sockets">
+            <span class="kf-gc-sock-lbl">MODS ${pkMods.length}/${modLimit}</span>
+            <div class="kf-gc-pips">${pipsHtml}</div>
+            ${topModName ? `<span class="kf-gc-top-mod">${topModName}</span>` : ''}
+          </div>
+          <div class="kf-gc-stats">${statsHtml}</div>
+          <div class="kf-gc-actions">
+            <span class="kf-gc-prompt primary"><em>${interactTag}</em> ${actionVerb}</span>
+            ${topModName ? `<span class="kf-gc-prompt detach"><em>${detachTag}</em> DETACH</span>` : ''}
+          </div>
+        `;
+      }
+
+      this.groundCardEl.style.display = 'block';
+      const screen = worldToScreen(pk.x, pk.y - 28, state);
+      const cw = this.groundCardEl.offsetWidth || 296;
+      const ch = this.groundCardEl.offsetHeight || 128;
+      const pos = this.clampToViewport(screen.x, screen.y - 12, cw, ch);
+      this.groundCardEl.style.transform = `translate3d(${Math.round(pos.left)}px, ${Math.round(pos.top)}px, 0)`;
+      return true;
+    }
+
+    if (pk.kind === 'mod' && pk.modId && activeDef && activeWep) {
+      const mDef = getModDef(pk.modId);
+      const hasOpenSocket = activeWep.mods.length < modLimit;
+      const sig = [
+        'm',
+        previewVer,
+        pk.id,
+        pk.modId,
+        activeWep.uniqueId,
+        activeWep.golden ? 1 : 0,
+        activeWep.mods.join(','),
+        modLimit,
+        interactTag,
+        detachTag,
+        benchTag,
+      ].join('|');
+
+      if (sig !== this.lastGroundCardSig) {
+        this.lastGroundCardSig = sig;
+        const preview = computeModAttachPreview(
+          activeDef,
+          activeWep.mods,
+          activeWep.golden,
+          pk.modId,
+          state.skillRanks,
+        );
+        const modUrl = getPickupSpriteUrl('pickup_mod', 26, mDef.accentColor);
+
+        const rowsHtml = preview.rows
+          .slice(0, 5)
+          .map((row) => {
+            const cls = row.sentiment === 'pos' ? 'kf-delta-pos' : 'kf-delta-neg';
+            const arrow = row.delta > 0 ? '▲' : '▼';
+            return `<div class="kf-gc-mod-row"><span>${row.label}</span><span class="${cls}">${row.currentText} → ${row.candidateText} ${arrow}</span></div>`;
+          })
+          .join('');
+        const chipsHtml = preview.highlights
+          .slice(0, 3)
+          .map((h) => `<span class="kf-gc-tag rune">${h}</span>`)
+          .join('');
+
+        const footerHtml = hasOpenSocket
+          ? `<span class="kf-gc-prompt attach"><em>${interactTag}</em> ATTACH TO ${activeDef.name} (${activeWep.mods.length}/${modLimit})</span>`
+          : `<span class="kf-gc-prompt full">SOCKETS FULL · <em>${detachTag}</em> TO DETACH · <em>${benchTag}</em> BENCH</span>`;
+
+        this.groundCardEl.dataset.cardKind = 'mod';
+        this.groundCardEl.style.borderColor = `${mDef.accentColor}cc`;
+        this.groundCardEl.innerHTML = `
+          <div class="kf-gc-head">
+            ${modUrl ? `<div class="kf-gc-thumb mod"><img class="kf-pixel-img" src="${modUrl}" width="24" height="24" alt=""></div>` : ''}
+            <div class="kf-gc-title-col">
+              <div class="kf-gc-name" style="color:${mDef.accentColor};">ADD ${mDef.name}?</div>
+              <div class="kf-gc-meta">
+                <span class="kf-gc-tag">${mDef.category.toUpperCase()} · T${mDef.tier}</span>
+                ${chipsHtml}
+              </div>
+            </div>
+          </div>
+          ${rowsHtml ? `<div class="kf-gc-mod-list">${rowsHtml}</div>` : `<div class="kf-gc-desc">${mDef.description}</div>`}
+          <div class="kf-gc-actions">${footerHtml}</div>
+        `;
+      }
+
+      this.groundCardEl.style.display = 'block';
+      const screen = worldToScreen(pk.x, pk.y - 26, state);
+      const cw = this.groundCardEl.offsetWidth || 296;
+      const ch = this.groundCardEl.offsetHeight || 106;
+      const pos = this.clampToViewport(screen.x, screen.y - 12, cw, ch);
+      this.groundCardEl.style.transform = `translate3d(${Math.round(pos.left)}px, ${Math.round(pos.top)}px, 0)`;
+      return true;
+    }
+
+    if (this.lastGroundCardSig !== '') {
+      this.lastGroundCardSig = '';
+      this.groundCardEl.style.display = 'none';
+    }
+    return false;
+  }
+
+  private updateDetachProgressBar(
+    state: SimState,
+    worldToScreen?: WorldToScreenFn,
+  ): void {
+    const md = state.player.modDetach;
+    if (!md || md.ticksHeld <= 0 || !worldToScreen) {
+      if (this.detachBarEl.style.display !== 'none') {
+        this.detachBarEl.style.display = 'none';
+      }
+      return;
+    }
+    const mDef = getModDef(md.modId);
+    const pct = Math.max(0, Math.min(100, (md.ticksHeld / Math.max(1, md.requiredTicks)) * 100));
+    const label = `DETACHING ${mDef.name}`;
+    if (this.detachLabelEl.textContent !== label) {
+      this.detachLabelEl.textContent = label;
+    }
+    this.detachFillEl.style.width = `${pct.toFixed(1)}%`;
+    this.detachFillEl.style.background = mDef.accentColor;
+    this.detachBarEl.style.borderColor = `${mDef.accentColor}cc`;
+    this.detachBarEl.style.display = 'flex';
+    const screen = worldToScreen(md.x, md.y - 26, state);
+    const bw = this.detachBarEl.offsetWidth || 168;
+    const bh = this.detachBarEl.offsetHeight || 28;
+    let anchorY = screen.y - 8;
+    if (md.targetKind === 'ground_weapon' && this.groundCardEl.style.display !== 'none') {
+      const cardRect = this.groundCardEl.getBoundingClientRect();
+      if (cardRect.height > 0 && cardRect.top > bh + 18) {
+        anchorY = cardRect.top - 6;
+      }
+    }
+    const pos = this.clampToViewport(screen.x, anchorY, bw, bh);
+    this.detachBarEl.style.transform = `translate3d(${Math.round(pos.left)}px, ${Math.round(pos.top)}px, 0)`;
   }
 
   private updateWeaponChip(

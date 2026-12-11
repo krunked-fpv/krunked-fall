@@ -1628,4 +1628,80 @@ export class SynthSfxEngine {
         return this.playLevelUp(dest, opts);
     }
   }
+
+  public playDeflect(dest: AudioNode, opts: SfxPlayOptions = {}): number {
+    const ctx = this.ctx;
+    if (!ctx) return 0;
+    const now = ctx.currentTime;
+    const pitch = clamp(opts.pitch ?? 1, 0.7, 1.5);
+    const vol = clamp(opts.volume ?? 0.92, 0.05, 1.5);
+
+    // Bright resonant steel parry ping (inharmonic metallic pair)
+    const freqs = [1480, 2245];
+    freqs.forEach((hz, idx) => {
+      const osc = ctx.createOscillator();
+      osc.type = idx === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(hz * pitch, now);
+      osc.frequency.exponentialRampToValueAtTime(hz * 1.18 * pitch, now + 0.09);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime((idx === 0 ? 0.34 : 0.24) * vol, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+      osc.connect(g);
+      g.connect(dest);
+      osc.start(now);
+      osc.stop(now + 0.21);
+    });
+
+    // Crisp transient blade clang spark
+    const clang = this.createNoiseSource(ctx, false);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.setValueAtTime(5.2, now);
+    bp.frequency.setValueAtTime(3800 * pitch, now);
+    const cg = ctx.createGain();
+    cg.gain.setValueAtTime(0.32 * vol, now);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+    clang.connect(bp);
+    bp.connect(cg);
+    cg.connect(dest);
+    clang.start(now);
+    clang.stop(now + 0.065);
+
+    return 0.22;
+  }
+
+  public playModDetach(dest: AudioNode, opts: SfxPlayOptions = {}): number {
+    const ctx = this.ctx;
+    if (!ctx) return 0;
+    const now = ctx.currentTime;
+    const pitch = clamp(opts.pitch ?? 1, 0.75, 1.4);
+    const vol = clamp(opts.volume ?? 0.85, 0.05, 1.4);
+
+    // Dual mechanical socket unlatch tick + upward pop
+    const click = ctx.createOscillator();
+    click.type = 'square';
+    click.frequency.setValueAtTime(640 * pitch, now);
+    click.frequency.exponentialRampToValueAtTime(1280 * pitch, now + 0.055);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.24 * vol, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+    click.connect(g);
+    g.connect(dest);
+    click.start(now);
+    click.stop(now + 0.085);
+
+    const chime = ctx.createOscillator();
+    chime.type = 'sine';
+    chime.frequency.setValueAtTime(987.77 * pitch, now + 0.03);
+    chime.frequency.exponentialRampToValueAtTime(1318.5 * pitch, now + 0.11);
+    const cg = ctx.createGain();
+    cg.gain.setValueAtTime(0.2 * vol, now + 0.03);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    chime.connect(cg);
+    cg.connect(dest);
+    chime.start(now + 0.03);
+    chime.stop(now + 0.15);
+
+    return 0.16;
+  }
 }

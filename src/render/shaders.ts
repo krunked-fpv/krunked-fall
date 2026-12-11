@@ -467,6 +467,8 @@ uniform sampler2D uTex;
 uniform vec2 uResolution;
 uniform float uTime;
 uniform vec2 uShakeOffset;
+uniform float uPixelSnap;      // 1.0 = Classic 60 Hz texel snap, 0.0 = smooth sub-tick pan (NEAREST crisp pixels)
+uniform vec2 uSubpixelOffset;  // Fractional 640x360 camera remainder when uPixelSnap < 0.5
 uniform int uShockwaveCount;
 uniform vec4 uShockwaves[8]; // xy = uv center, z = radius (uv), w = strength
 uniform float uFrostIntensity; // 0..1 Fimbulwinter frost border
@@ -484,9 +486,12 @@ float hash2(vec2 p) {
 }
 
 void main() {
-  // Snap UV to exact 640x360 texel centers so upscaling is 100% razor-sharp!
-  vec2 baseUV = (floor(vUV * uResolution) + 0.5) / uResolution;
-  vec2 sampleUV = baseUV + uShakeOffset / uResolution;
+  // Classic 60 Hz purist mode snaps strictly to 640x360 texel centers;
+  // Smooth 90/120 Hz mode skips coarse UV re-quantization jitter while hardware NEAREST preserves crisp square pixels.
+  bool snap = uPixelSnap > 0.5;
+  vec2 baseUV = snap ? (floor(vUV * uResolution) + 0.5) / uResolution : vUV;
+  vec2 subOff = snap ? vec2(0.0) : vec2(uSubpixelOffset.x, -uSubpixelOffset.y);
+  vec2 sampleUV = baseUV + (subOff + uShakeOffset) / uResolution;
 
   float shockRim = 0.0;
   float aspect = uResolution.x / uResolution.y;
@@ -509,8 +514,10 @@ void main() {
     }
   }
 
-  // Re-quantize distorted UV to 640x360 grid to keep pixel-art crispness
-  sampleUV = (floor(clamp(sampleUV, vec2(0.0005), vec2(0.9995)) * uResolution) + 0.5) / uResolution;
+  sampleUV = clamp(sampleUV, vec2(0.0005), vec2(0.9995));
+  if (snap) {
+    sampleUV = (floor(sampleUV * uResolution) + 0.5) / uResolution;
+  }
   vec3 col = texture(uTex, sampleUV).rgb;
 
   // Crisp bright rim glint along shockwave wavefront
@@ -688,6 +695,8 @@ export function createShaderSuite(gl: WebGL2RenderingContext): ShaderSuite {
     'uResolution',
     'uTime',
     'uShakeOffset',
+    'uPixelSnap',
+    'uSubpixelOffset',
     'uShockwaveCount',
     'uShockwaves',
     'uFrostIntensity',

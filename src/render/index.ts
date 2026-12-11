@@ -35,6 +35,8 @@ export {
   collectBiomeFloorProps,
   computeEnemyHpFillWidth,
   computeRenderCamera,
+  getBossArenaBrazierCoords,
+  lerpAngleShortest,
   type BiomeFloorProp,
   type ViewportRect,
   type RendererDataResolvers,

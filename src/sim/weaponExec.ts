@@ -14,7 +14,7 @@ import type {
   WeaponDef,
   WeaponInstance,
 } from '../contracts/index.js';
-import { getWeaponDef } from '../data/index.js';
+import { getWeaponDef, weaponReflectsProjectiles } from '../data/index.js';
 import { sweepProjectileVsTilemap } from './collision.js';
 import { MAX_PROJECTILES, addCameraTrauma } from './combat.js';
 import {
@@ -46,6 +46,8 @@ export function createWeaponInstance(
     burstTicks: 0,
     recoilOffset: 0,
     recoilAngle: 0,
+    prevRecoilOffset: 0,
+    prevRecoilAngle: 0,
     flashTicks: 0,
     kills: 0,
   };
@@ -80,6 +82,9 @@ export function updateWeaponTimers(
   isVenting: boolean,
 ): void {
   const def = getWeaponDef(weapon.uniqueId);
+
+  weapon.prevRecoilOffset = weapon.recoilOffset;
+  weapon.prevRecoilAngle = weapon.recoilAngle;
 
   if (weapon.cooldownTicks > 0) weapon.cooldownTicks -= 1;
   if (weapon.burstTicks > 0) weapon.burstTicks -= 1;
@@ -138,6 +143,7 @@ function executeMeleeSlash(
   stats: EffectiveWeaponStats,
   weaponUniqueId: number,
   color: string,
+  canReflect: boolean,
 ): void {
   const slashRadius = Math.max(16, Math.min(68, 28 * scale));
   const slashArc = Math.min(Math.PI * 1.3, 1.35 + scale * 0.2);
@@ -167,14 +173,16 @@ function executeMeleeSlash(
     damage,
     damageType: 3,
     speed: 2.2,
-    lifeTicks: 4,
-    maxLifeTicks: 4,
+    lifeTicks: canReflect ? 6 : 4,
+    maxLifeTicks: canReflect ? 6 : 4,
     scale,
     bouncesLeft: 0,
     pierceLeft: Math.max(6, stats.pierce),
     heatseekingRate: 0,
     isMelee: true,
     meleeArc: slashArc,
+    meleeAngle: aimAngle,
+    canReflect,
     burnTier: stats.burnTier,
     freezeTier: stats.freezeTier,
     acidTier: stats.acidTier,
@@ -280,6 +288,7 @@ function fireSingleVolley(
   const visuals = getProjectileVisuals(def, stats);
 
   if (isMelee) {
+    const canReflect = weaponReflectsProjectiles(def);
     executeMeleeSlash(
       state,
       muzzleX,
@@ -290,6 +299,7 @@ function fireSingleVolley(
       stats,
       def.uniqueId,
       visuals.color,
+      canReflect,
     );
     if (stats.meleeExtraAttack) {
       executeMeleeSlash(
@@ -302,6 +312,7 @@ function fireSingleVolley(
         stats,
         def.uniqueId,
         visuals.color,
+        canReflect,
       );
     }
     p.shotsFired += 1;
@@ -394,6 +405,7 @@ function fireSingleVolley(
         stats,
         def.uniqueId,
         '#e5e5e5',
+        false,
       );
     }
 
@@ -461,6 +473,8 @@ function executeEmergencyGunButtBash(
     heatseekingRate: 0,
     isMelee: true,
     meleeArc: slashArc,
+    meleeAngle: aimAngle,
+    canReflect: false,
     burnTier: 0,
     freezeTier: 0,
     acidTier: 0,

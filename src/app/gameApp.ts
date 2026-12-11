@@ -454,6 +454,7 @@ export class GameApp {
         nowMs,
         controllerStatus,
         promptGlyphs,
+        (wx, wy, simState) => this.renderer.worldToScreen(wx, wy, simState),
       );
     }
   };
@@ -1030,6 +1031,7 @@ export class GameApp {
       getState: () => this.state,
       getHash: () => hashSimState(this.state),
       getMetrics: () => this.buildMetrics(),
+      getRenderTelemetry: () => this.renderer.getLastRenderTelemetry(),
       stepTicks: (count: number, input?: Partial<InputFrame>): string => {
         const safeCount = Math.max(0, Math.min(36000, Math.floor(count)));
         const base = createNeutralInput();

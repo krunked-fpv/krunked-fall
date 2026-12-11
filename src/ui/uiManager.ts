@@ -21,6 +21,7 @@ import {
   DEFAULT_CONTROLLER_SETTINGS,
   type GamepadGlyphSet,
   type KeybindAction,
+  type WorldToScreenFn,
 } from '../input/index.js';
 import type { CustomPackImportResult } from '../render/index.js';
 import { CombatHud } from './combatHud.js';
@@ -137,7 +138,7 @@ export class UiManager {
       const target = e.target as Element | null;
       if (!target || typeof target.closest !== 'function') return;
       const interactive = target.closest(
-        '.kf-btn:not(:disabled), .kf-dock-btn, .kf-seg-btn:not(:disabled), .kf-toggle, .kf-outcast-card, .kf-skin-card, .kf-skill-node, .kf-map-node, .kf-title-continue-card, .kf-dex-card.clickable, .kf-kbd-lg',
+        '.kf-btn:not(:disabled), .kf-dock-btn, .kf-seg-btn:not(:disabled), .kf-toggle, .kf-outcast-card, .kf-skin-card, .kf-skill-node, .kf-map-node, .kf-title-continue-card, .kf-dex-card.clickable, .kf-kbd-lg, .kf-shop-item:not(:disabled)',
       );
       if (!interactive) {
         this.lastHoverEl = null;
@@ -246,6 +247,7 @@ export class UiManager {
       onDetachMod: callbacks.onDetachMod,
       onGoldenUpgrade: callbacks.onGoldenUpgrade,
       onBuyShopOffer: callbacks.onBuyShopOffer,
+      onSwapWeapon: callbacks.onSwapWeapon,
       onUseCampfire: callbacks.onUseCampfire,
       onUpdateRenderSettings: callbacks.onUpdateRenderSettings,
       onUpdateAudioSettings: callbacks.onUpdateAudioSettings,
@@ -356,6 +358,10 @@ export class UiManager {
       this.cb.onCloseWorkbench();
       return;
     }
+    if (state.screenMode === 'shop') {
+      this.cb.onLeaveToOverworld();
+      return;
+    }
     if (state.screenMode === 'hub' && state.hubPanel !== 'none') {
       this.cb.onOpenHubPanel('none');
       return;
@@ -375,6 +381,10 @@ export class UiManager {
       this.cb.onCloseWorkbench();
       return;
     }
+    if (state.screenMode === 'shop') {
+      this.cb.onLeaveToOverworld();
+      return;
+    }
     if (state.screenMode === 'hub' && state.hubPanel !== 'none') {
       this.cb.onOpenHubPanel('none');
       return;
@@ -383,7 +393,7 @@ export class UiManager {
       this.cb.onReturnToHub();
       return;
     }
-    if (state.screenMode === 'shop' || state.screenMode === 'campfire') {
+    if (state.screenMode === 'campfire') {
       this.cb.onLeaveToOverworld();
       return;
     }
@@ -401,6 +411,10 @@ export class UiManager {
     }
     if (state.screenMode === 'workbench') {
       this.cb.onCloseWorkbench();
+      return;
+    }
+    if (state.screenMode === 'shop') {
+      this.cb.onLeaveToOverworld();
       return;
     }
     if (state.paused) {
@@ -427,6 +441,7 @@ export class UiManager {
     nowMs: number,
     controllerStatus?: ControllerStatus,
     prompts?: GamepadGlyphSet,
+    worldToScreen?: WorldToScreenFn,
   ): void {
     const mode = state.screenMode;
     const activeDevice = controllerStatus?.activeDevice ?? 'keyboard';
@@ -475,6 +490,7 @@ export class UiManager {
         activeCrosshair,
         prompts,
         controllerStatus,
+        worldToScreen,
       );
     }
 

@@ -12,6 +12,7 @@ import {
   type ControllerStatus,
   type RenderSettings,
   type SaveData,
+  type ShopOffer,
   type SimState,
   type TargetFps,
 } from '../contracts/index.js';
@@ -20,7 +21,10 @@ import {
   getModDef,
   getOutcastDef,
   getOverworldNode,
+  getShopkeeperLine,
   getWeaponDef,
+  weaponReflectsProjectiles,
+  type ShopDialogueMood,
 } from '../data/index.js';
 import {
   DEFAULT_CONTROLLER_SETTINGS,
@@ -32,6 +36,8 @@ import {
 } from '../input/index.js';
 import {
   computeEffectiveWeaponStats,
+  computeModAttachPreview,
+  computeWeaponComparison,
   getWeaponModLimit,
   type EffectiveWeaponStats,
 } from '../sim/index.js';
@@ -40,6 +46,7 @@ import type { CustomPackImportResult } from '../render/index.js';
 import {
   getLokiPortraitUrl,
   getOutcastPortraitUrl,
+  getPickupSpriteUrl,
   getSpritePreviewVersion,
   getWeaponThumbUrl,
 } from './spritePreview.js';
@@ -144,6 +151,7 @@ export interface OverlaysCallbacks {
   onDetachMod(modSlotIdx: number, slot: 0 | 1): boolean;
   onGoldenUpgrade(slot: 0 | 1): boolean;
   onBuyShopOffer(offerId: string): boolean;
+  onSwapWeapon?(): void;
   onUseCampfire(action: 'heal' | 'ammo' | 'upgrade' | 'skill'): boolean;
   onUpdateRenderSettings(partial: Partial<RenderSettings>): void;
   onUpdateAudioSettings(partial: Partial<AudioSettings>): void;
@@ -173,6 +181,10 @@ export class Overlays {
   private lastOptionsStructSig = '';
   private workbenchSlot: 0 | 1 = 0;
   private previewModId: string | null = null;
+  private shopSelectedOfferId: string | null = null;
+  private shopDialogueMood: ShopDialogueMood = 'enter';
+  private shopDialogueSeed = 0;
+  private shopDialogueOverride: string | null = null;
   private packMessage = '';
   private packMessageIsError = false;
   private packBusy = false;
@@ -299,7 +311,7 @@ export class Overlays {
         this.buildWorkbench(state, isFreshOpen, controllerStatus, prompts);
         break;
       case 'shop':
-        this.buildShop(state, isFreshOpen);
+        this.buildShop(state, isFreshOpen, controllerStatus, prompts);
         break;
       case 'campfire':
         this.buildCampfire(state, isFreshOpen);
@@ -363,8 +375,19 @@ export class Overlays {
       case 'shop':
         return [
           kind,
+          state.currentNodeId,
           p.gold,
+          p.activeSlot,
+          p.weapons[0]?.uniqueId ?? 'none',
+          p.weapons[0]?.mods.join(',') ?? '',
+          p.weapons[1]?.uniqueId ?? 'none',
+          p.weapons[1]?.mods.join(',') ?? '',
+          p.maxHp,
+          p.abilityMaxCharges,
+          p.shopCritBonus ?? 0,
+          p.shopAmmoCapBonus ?? 0,
           state.shopOffers.map((o) => `${o.id}:${o.purchased ? 1 : 0}`).join(','),
+          devKey,
         ].join('|');
       case 'campfire':
         return [
@@ -595,6 +618,7 @@ export class Overlays {
         <div style="display:flex;flex-wrap:wrap;gap:6px;">
           <span class="kf-pill kf-pill-cyan">TIER ${def.weaponTier}</span>
           <span class="kf-pill">${AMMO_NAMES[def.ammoType]}</span>
+          ${weaponReflectsProjectiles(def) ? '<span class="kf-pill kf-pill-reflect">REFLECTS SHOTS</span>' : ''}
           <span class="kf-pill ${inst.golden ? 'kf-pill-gold' : ''}">${inst.golden ? 'GOLDEN +35% DMG' : 'STANDARD FRAME'}</span>
         </div>
       </div>
@@ -787,111 +811,564 @@ export class Overlays {
   }
 
   // ==========================================================================
-  // 2. WEAPON SHOP
+  // 2. THREE-STALL MID-RUN SHOP (Weapons | Run Upgrades | Loose Mods)
   // ==========================================================================
 
-  private buildShop(state: SimState, isFreshOpen: boolean): void {
+  private buildShop(
+    state: SimState,
+    isFreshOpen: boolean,
+    controllerStatus?: ControllerStatus,
+    prompts?: GamepadGlyphSet,
+  ): void {
+    const p = state.player;
+    const modLimit = getWeaponModLimit(state.skillRanks);
+    const activeWep = p.weapons[p.activeSlot] ?? p.weapons[0];
+    const activeDef = activeWep ? getWeaponDef(activeWep.uniqueId) : null;
+    const hasOpenSocket = Boolean(activeWep && activeWep.mods.length < modLimit);
+
+    if (isFreshOpen) {
+      this.shopDialogueMood = 'enter';
+      this.shopDialogueSeed = state.seed + state.tick + state.act * 13;
+      this.shopDialogueOverride = null;
+      this.shopSelectedOfferId =
+        state.shopOffers.find((o) => !o.purchased && o.kind === 'weapon')?.id ??
+        state.shopOffers.find((o) => !o.purchased)?.id ??
+        state.shopOffers[0]?.id ??
+        null;
+    } else if (
+      !this.shopSelectedOfferId ||
+      !state.shopOffers.some((o) => o.id === this.shopSelectedOfferId)
+    ) {
+      this.shopSelectedOfferId =
+        state.shopOffers.find((o) => !o.purchased)?.id ?? state.shopOffers[0]?.id ?? null;
+    }
+
+    const resolveStall = (o: ShopOffer): 'weapons' | 'upgrades' | 'mods' => {
+      if (o.stall) return o.stall;
+      if (o.kind === 'weapon') return 'weapons';
+      if (o.kind === 'mod') return 'mods';
+      return 'upgrades';
+    };
+
+    const weaponOffers = state.shopOffers.filter((o) => resolveStall(o) === 'weapons');
+    const upgradeOffers = state.shopOffers.filter((o) => resolveStall(o) === 'upgrades');
+    const modOffers = state.shopOffers.filter((o) => resolveStall(o) === 'mods');
+
+    const TIER_COLS = ['#92a6bf', '#c4d2e0', '#3df299', '#38e0ff', '#c278ff', '#ff9c2a', '#ff3d5e'];
+    const AMMO_SHORT = ['MEL', 'BUL', 'SHL', 'BLT', 'NRG', 'EXP'];
+    const activeDevice = controllerStatus?.activeDevice ?? 'keyboard';
+    const leaveKey =
+      activeDevice === 'touch'
+        ? ''
+        : activeDevice === 'gamepad' && prompts
+          ? stripBrackets(prompts.cancel)
+          : 'ESC';
+    const buyKey =
+      activeDevice === 'touch'
+        ? 'TAP'
+        : activeDevice === 'gamepad' && prompts
+          ? stripBrackets(prompts.confirm)
+          : 'CLICK / ENTER';
+
     const modal = document.createElement('div');
-    modal.className = `kf-panel kf-panel-gold kf-modal kf-modal-md${isFreshOpen ? ' kf-entering' : ''}`;
+    modal.className = `kf-panel kf-panel-gold kf-modal kf-modal-shop${isFreshOpen ? ' kf-entering' : ''}`;
     modal.dataset.testid = 'shop-modal';
 
+    // Header bar
     const header = document.createElement('div');
-    header.className = 'kf-modal-header';
+    header.className = 'kf-modal-header kf-shop-header';
     header.innerHTML = `
       <div class="kf-modal-title-group">
         <div class="kf-modal-icon-badge gold">${svgIcon('shop', 18)}</div>
         <div>
-          <div class="kf-modal-title" style="color:var(--kf-amber);">MIDGARD ARMS DEALER</div>
-          <span class="kf-modal-subtitle">GOLD BALANCE: ${state.player.gold}G</span>
+          <div class="kf-modal-title" style="color:var(--kf-amber);">MIDGARD BAZAAR</div>
+          <span class="kf-modal-subtitle">ACT ${state.act} OUTPOST · 3-STALL ARMS, BOONS &amp; RUNES</span>
         </div>
       </div>
     `;
+
+    const headerRight = document.createElement('div');
+    headerRight.className = 'kf-shop-header-right';
+
+    if (activeWep && activeDef) {
+      const equipChip = document.createElement('div');
+      equipChip.className = 'kf-shop-equipped-chip';
+      const eqThumb = getWeaponThumbUrl(
+        activeDef.ammoType,
+        activeDef.class,
+        activeDef.uniqueId,
+        activeWep.golden,
+        42,
+        22,
+        activeDef.spriteKey,
+        activeDef.spriteId,
+      );
+      equipChip.innerHTML = `
+        ${eqThumb ? `<img class="kf-pixel-img" src="${eqThumb}" width="38" height="20" alt="">` : ''}
+        <div class="kf-shop-equipped-meta">
+          <span>VS SLOT ${p.activeSlot + 1}</span>
+          <strong>${activeDef.name} (${activeWep.mods.length}/${modLimit})</strong>
+        </div>
+      `;
+      if (p.weapons[1] && this.cb.onSwapWeapon) {
+        const swapBtn = this.makeBtn('SWAP', 'kf-btn kf-btn-sm', () => {
+          this.cb.onPlayUiClick();
+          this.cb.onSwapWeapon?.();
+          this.lastSig = '';
+        });
+        swapBtn.dataset.testid = 'shop-swap-compare-btn';
+        swapBtn.style.padding = '3px 7px';
+        swapBtn.style.fontSize = '9.5px';
+        equipChip.appendChild(swapBtn);
+      }
+      headerRight.appendChild(equipChip);
+    }
+
+    const goldBadge = document.createElement('div');
+    goldBadge.className = 'kf-shop-gold-pill';
+    goldBadge.dataset.testid = 'shop-gold-balance';
+    goldBadge.innerHTML = `${svgIcon('gold', 15)}<span>${p.gold}G</span>`;
+    headerRight.appendChild(goldBadge);
+
     const leaveBtn = this.makeHtmlBtn(
-      `${svgIcon('bifrost', 14)}<span>OVERWORLD</span>${svgIcon('chevronRight', 13)}`,
+      `${svgIcon('bifrost', 14)}<span>OVERWORLD</span>${leaveKey ? `<span class="kf-kbd">${leaveKey}</span>` : ''}`,
       'kf-btn kf-btn-sm kf-btn-primary',
       () => {
         this.cb.onPlayUiClick();
         this.cb.onLeaveToOverworld();
       },
     );
-    header.appendChild(leaveBtn);
+    leaveBtn.dataset.testid = 'shop-leave-btn';
+    headerRight.appendChild(leaveBtn);
+    header.appendChild(headerRight);
 
+    // Body: 3 side-by-side stalls + live stat comparison strip
     const body = document.createElement('div');
-    body.className = 'kf-modal-body kf-scroll';
+    body.className = 'kf-modal-body kf-shop-body';
 
-    const grid = document.createElement('div');
-    grid.className = 'kf-grid-2';
+    const stallsGrid = document.createElement('div');
+    stallsGrid.className = 'kf-shop-stalls';
 
-    for (const offer of state.shopOffers) {
-      const canAfford = !offer.purchased && state.player.gold >= offer.price;
-      const card = document.createElement('div');
-      card.className = `kf-card${offer.purchased ? ' locked' : ''}`;
+    const inspector = document.createElement('div');
+    inspector.className = 'kf-shop-inspector';
+    inspector.dataset.testid = 'shop-inspector';
 
-      let detail = offer.kind.replace('_', ' ').toUpperCase();
-      let visualHtml = `<div class="kf-dex-thumb" style="width:58px;height:44px;">${svgIcon('gold', 20)}</div>`;
+    const dialogueLineEl = document.createElement('div');
+    dialogueLineEl.className = 'kf-shop-dialogue-text';
+    dialogueLineEl.textContent =
+      this.shopDialogueOverride ?? getShopkeeperLine(this.shopDialogueMood, this.shopDialogueSeed);
 
-      if (offer.weaponUniqueId !== undefined) {
+    const itemBtnById = new Map<string, HTMLButtonElement>();
+    let assignedInitialFocus = false;
+
+    const getUpgradeVisual = (
+      kind: ShopOffer['kind'],
+    ): { icon: IconName; color: string; badge: string; statLine: string } => {
+      switch (kind) {
+        case 'upgrade_max_hp':
+          return {
+            icon: 'heart',
+            color: '#ff4d6d',
+            badge: 'VITALITY',
+            statLine: `MAX HP: ${p.maxHp} → ${p.maxHp + 25} ▲`,
+          };
+        case 'upgrade_dash':
+          return {
+            icon: 'bolt',
+            color: '#38e0ff',
+            badge: 'MOBILITY',
+            statLine: `DASH CHARGES: ${p.abilityMaxCharges} → ${Math.min(6, p.abilityMaxCharges + 1)} ▲`,
+          };
+        case 'upgrade_ammo_cap': {
+          const curPct = Math.round((1 + (p.shopAmmoCapBonus ?? 0)) * 100);
+          const nextPct = curPct + 30;
+          return {
+            icon: 'ammo',
+            color: '#ffd257',
+            badge: 'LOGISTICS',
+            statLine: `AMMO CAP: ${curPct}% → ${nextPct}% ▲ · FULL REFILL`,
+          };
+        }
+        case 'upgrade_power': {
+          const curCrit = Math.round((0.05 + (p.shopCritBonus ?? 0)) * 100);
+          return {
+            icon: 'spark',
+            color: '#ff9c2a',
+            badge: 'OVERDRIVE',
+            statLine: `CRIT: ${curCrit}% → ${curCrit + 10}% ▲ · POWER 100%`,
+          };
+        }
+        case 'heal':
+          return {
+            icon: 'heart',
+            color: '#3df299',
+            badge: 'REPAIR',
+            statLine: `HP: ${Math.ceil(p.hp)} → ${p.maxHp} ▲`,
+          };
+        case 'ammo':
+          return {
+            icon: 'ammo',
+            color: '#ffd257',
+            badge: 'RESUPPLY',
+            statLine: 'ALL RESERVES → 100% ▲',
+          };
+        default:
+          return {
+            icon: 'star',
+            color: '#ffd257',
+            badge: 'FORGE',
+            statLine: 'DAMAGE +35% ▲ · FIRE RATE +15% ▲',
+          };
+      }
+    };
+
+    const renderInspector = (offer: ShopOffer | null): void => {
+      for (const [id, btn] of itemBtnById.entries()) {
+        btn.classList.toggle('selected', offer !== null && id === offer.id);
+      }
+      if (!offer) {
+        inspector.innerHTML = '<div class="kf-shop-insp-empty">Hover or focus any stall offer to inspect stats.</div>';
+        return;
+      }
+      const canAfford = !offer.purchased && p.gold >= offer.price;
+      const statusHtml = offer.purchased
+        ? '<span class="kf-pill">SOLD OUT</span>'
+        : canAfford
+          ? `<span class="kf-pill kf-pill-gold">${buyKey} · ${offer.price}G</span>`
+          : `<span class="kf-pill kf-pill-danger">NEED ${offer.price - p.gold}G MORE</span>`;
+
+      if (offer.kind === 'weapon' && offer.weaponUniqueId !== undefined) {
         const wDef = getWeaponDef(offer.weaponUniqueId);
-        detail = `TIER ${wDef.weaponTier} ${AMMO_NAMES[wDef.ammoType]} · DMG ${wDef.baseDamage}`;
-        const thumb = getWeaponThumbUrl(wDef.ammoType, wDef.class, wDef.uniqueId, false, 52, 34, wDef.spriteKey, wDef.spriteId);
-        visualHtml = `<div class="kf-dex-thumb" style="width:58px;height:44px;">${thumb ? `<img class="kf-pixel-img" src="${thumb}" width="52" height="34" alt="">` : svgIcon('weapondex', 20)}</div>`;
-      } else if (offer.modId) {
-        const mDef = getModDef(offer.modId);
-        detail = mDef.description;
-        visualHtml = `<div class="kf-dex-thumb" style="width:58px;height:44px;color:${mDef.accentColor};border-color:${mDef.accentColor}66;">${svgIcon('rune', 22)}</div>`;
-      } else if (offer.kind === 'heal') {
-        detail = 'Restore 45% of maximum vitality immediately.';
-        visualHtml = `<div class="kf-dex-thumb" style="width:58px;height:44px;color:var(--kf-emerald);border-color:rgba(61,242,153,0.45);">${svgIcon('heart', 20)}</div>`;
-      } else if (offer.kind === 'ammo') {
-        detail = 'Replenish all finite weapon ammunition reserves.';
-        visualHtml = `<div class="kf-dex-thumb" style="width:58px;height:44px;color:var(--kf-amber);border-color:rgba(255,198,84,0.45);">${svgIcon('ammo', 20)}</div>`;
-      } else if (offer.kind === 'golden_upgrade') {
-        detail = 'Forge your active weapon into a Golden masterpiece (+35% DMG).';
-        visualHtml = `<div class="kf-dex-thumb" style="width:58px;height:44px;color:var(--kf-amber);border-color:rgba(255,210,87,0.65);">${svgIcon('star', 20)}</div>`;
+        const tierCol = TIER_COLS[wDef.weaponTier] ?? '#eef4fc';
+        const reflects = weaponReflectsProjectiles(wDef);
+        const thumb = getWeaponThumbUrl(
+          wDef.ammoType,
+          wDef.class,
+          wDef.uniqueId,
+          false,
+          72,
+          36,
+          wDef.spriteKey,
+          wDef.spriteId,
+        );
+        const rows =
+          activeWep && activeDef
+            ? computeWeaponComparison(
+                wDef,
+                [],
+                false,
+                activeDef,
+                activeWep.mods,
+                activeWep.golden,
+                state.skillRanks,
+              ).rows
+            : [];
+        const pills = rows
+          .map((row) => {
+            const cls =
+              row.sentiment === 'pos'
+                ? 'kf-delta-pos'
+                : row.sentiment === 'neg'
+                  ? 'kf-delta-neg'
+                  : 'kf-delta-flat';
+            const arrow = row.sentiment === 'neutral' ? '' : row.delta > 0 ? '▲' : '▼';
+            return `<div class="kf-shop-delta-chip"><span>${row.label}</span><strong>${row.candidateText}</strong>${row.sentiment !== 'neutral' ? `<em class="${cls}">${row.deltaText} ${arrow}</em>` : '<em class="kf-delta-flat">—</em>'}</div>`;
+          })
+          .join('');
+        inspector.innerHTML = `
+          <div class="kf-shop-insp-lead">
+            <div class="kf-shop-insp-thumb">${thumb ? `<img class="kf-pixel-img" src="${thumb}" width="64" height="32" alt="">` : svgIcon('sword', 20)}</div>
+            <div class="kf-shop-insp-title">
+              <div class="kf-shop-insp-name-row">
+                <strong style="color:${tierCol};">${wDef.name}</strong>
+                <span class="kf-pill">T${wDef.weaponTier} · ${AMMO_NAMES[wDef.ammoType]}</span>
+                ${reflects ? '<span class="kf-pill kf-pill-reflect">REFLECTS SHOTS</span>' : ''}
+              </div>
+              <div class="kf-shop-insp-sub">Compared live against ${activeDef ? activeDef.name : 'empty slot'}</div>
+            </div>
+          </div>
+          <div class="kf-shop-insp-deltas">${pills}</div>
+          <div class="kf-shop-insp-status">${statusHtml}</div>
+        `;
+        return;
       }
 
-      const row = document.createElement('div');
-      row.style.display = 'flex';
-      row.style.alignItems = 'center';
-      row.style.gap = '11px';
-      row.innerHTML = `
-        ${visualHtml}
-        <div style="flex:1;min-width:0;">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-            <strong style="font-family:var(--kf-font-display);font-size:13.5px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${offer.name}</strong>
-            <span class="kf-pill kf-pill-gold">${offer.price}G</span>
+      if (offer.kind === 'mod' && offer.modId) {
+        const mDef = getModDef(offer.modId);
+        const modUrl = getPickupSpriteUrl('pickup_mod', 36, mDef.accentColor);
+        const preview =
+          activeWep && activeDef
+            ? computeModAttachPreview(activeDef, activeWep.mods, activeWep.golden, offer.modId, state.skillRanks)
+            : null;
+        const pills = (preview?.rows ?? [])
+          .slice(0, 5)
+          .map((row) => {
+            const cls = row.sentiment === 'pos' ? 'kf-delta-pos' : 'kf-delta-neg';
+            const arrow = row.delta > 0 ? '▲' : '▼';
+            return `<div class="kf-shop-delta-chip"><span>${row.label}</span><strong>${row.currentText} → ${row.candidateText}</strong><em class="${cls}">${arrow}</em></div>`;
+          })
+          .join('');
+        const tags = (preview?.highlights ?? [])
+          .slice(0, 3)
+          .map((h) => `<span class="kf-gc-tag rune">${h}</span>`)
+          .join('');
+        const destHint = hasOpenSocket
+          ? `Installs into ${activeDef?.name ?? 'weapon'} (${activeWep?.mods.length ?? 0}/${modLimit} sockets)`
+          : 'Sockets full — stores cleanly in backpack';
+        inspector.innerHTML = `
+          <div class="kf-shop-insp-lead">
+            <div class="kf-shop-insp-thumb mod" style="border-color:${mDef.accentColor}88;">${modUrl ? `<img class="kf-pixel-img" src="${modUrl}" width="32" height="32" alt="">` : svgIcon('rune', 22)}</div>
+            <div class="kf-shop-insp-title">
+              <div class="kf-shop-insp-name-row">
+                <strong style="color:${mDef.accentColor};">${mDef.name}</strong>
+                <span class="kf-pill">${mDef.category.toUpperCase()} · T${mDef.tier}</span>
+                ${tags}
+              </div>
+              <div class="kf-shop-insp-sub">${mDef.description} · ${destHint}</div>
+            </div>
           </div>
-          <div style="font-size:11.5px;color:var(--kf-text-dim);margin-top:2px;line-height:1.35;">${detail}</div>
+          <div class="kf-shop-insp-deltas">${pills || '<span class="kf-shop-insp-sub">Passive rune effect applied while equipped.</span>'}</div>
+          <div class="kf-shop-insp-status">${statusHtml}</div>
+        `;
+        return;
+      }
+
+      const upg = getUpgradeVisual(offer.kind);
+      inspector.innerHTML = `
+        <div class="kf-shop-insp-lead">
+          <div class="kf-shop-insp-thumb upg" style="color:${upg.color};border-color:${upg.color}88;">${svgIcon(upg.icon, 24)}</div>
+          <div class="kf-shop-insp-title">
+            <div class="kf-shop-insp-name-row">
+              <strong style="color:${upg.color};">${offer.name}</strong>
+              <span class="kf-pill">${upg.badge}</span>
+            </div>
+            <div class="kf-shop-insp-sub">${offer.description ?? 'Permanent reinforcement for the current run.'}</div>
+          </div>
+        </div>
+        <div class="kf-shop-insp-deltas">
+          <div class="kf-shop-delta-chip wide"><strong class="kf-delta-pos">${upg.statLine}</strong></div>
+        </div>
+        <div class="kf-shop-insp-status">${statusHtml}</div>
+      `;
+    };
+
+    const selectOffer = (offer: ShopOffer, updateLine: boolean): void => {
+      const changed = this.shopSelectedOfferId !== offer.id;
+      this.shopSelectedOfferId = offer.id;
+      renderInspector(offer);
+      if (updateLine && changed) {
+        const mood = resolveStall(offer);
+        this.shopDialogueMood = mood;
+        this.shopDialogueSeed += 1;
+        this.shopDialogueOverride = null;
+        dialogueLineEl.textContent = getShopkeeperLine(mood, this.shopDialogueSeed);
+      }
+    };
+
+    const bindOfferCard = (btn: HTMLButtonElement, offer: ShopOffer): void => {
+      btn.type = 'button';
+      btn.dataset.testid = `shop-offer-${offer.id}`;
+      if (offer.purchased) {
+        btn.disabled = true;
+      } else if (!assignedInitialFocus) {
+        assignedInitialFocus = true;
+        btn.dataset.gpInitial = 'true';
+      }
+      itemBtnById.set(offer.id, btn);
+      btn.addEventListener('mouseenter', () => selectOffer(offer, true));
+      btn.addEventListener('focus', () => selectOffer(offer, true));
+      btn.addEventListener('kf-gp-focus', () => selectOffer(offer, true));
+      btn.addEventListener('click', () => {
+        if (offer.purchased) return;
+        if (p.gold < offer.price) {
+          this.playError();
+          this.shopDialogueMood = 'broke';
+          this.shopDialogueSeed += 1;
+          this.shopDialogueOverride = getShopkeeperLine('broke', this.shopDialogueSeed);
+          dialogueLineEl.textContent = this.shopDialogueOverride;
+          renderInspector(offer);
+          return;
+        }
+        if (this.cb.onBuyShopOffer(offer.id)) {
+          this.playConfirm();
+          this.shopDialogueMood = 'bought';
+          this.shopDialogueSeed += 1;
+          this.shopDialogueOverride = getShopkeeperLine('bought', this.shopDialogueSeed);
+        } else {
+          this.playError();
+        }
+      });
+    };
+
+    // ---- LEFT STALL: WEAPONS (6 cards in 2x3 grid) ----
+    const wepStall = document.createElement('section');
+    wepStall.className = 'kf-shop-stall weapons';
+    wepStall.dataset.testid = 'shop-stall-weapons';
+    wepStall.innerHTML = `
+      <div class="kf-shop-stall-head">
+        <span>${svgIcon('sword', 13)} WEAPONS</span>
+        <em>${weaponOffers.filter((o) => !o.purchased).length}/${weaponOffers.length}</em>
+      </div>
+    `;
+    const wepGrid = document.createElement('div');
+    wepGrid.className = 'kf-shop-weapons-grid';
+    for (const offer of weaponOffers) {
+      const wDef = getWeaponDef(offer.weaponUniqueId ?? 1015);
+      const tierCol = TIER_COLS[wDef.weaponTier] ?? '#eef4fc';
+      const stars = '★'.repeat(Math.max(1, Math.min(6, wDef.weaponTier)));
+      const reflects = weaponReflectsProjectiles(wDef);
+      const thumb = getWeaponThumbUrl(
+        wDef.ammoType,
+        wDef.class,
+        wDef.uniqueId,
+        false,
+        64,
+        32,
+        wDef.spriteKey,
+        wDef.spriteId,
+      );
+      const canAfford = !offer.purchased && p.gold >= offer.price;
+      const btn = document.createElement('button');
+      btn.className = `kf-shop-item kf-shop-wep-card${offer.purchased ? ' sold' : !canAfford ? ' unaffordable' : ''}`;
+      btn.style.setProperty('--stall-accent', tierCol);
+      btn.innerHTML = `
+        <div class="kf-shop-wep-top">
+          <span class="kf-shop-stars" style="color:${tierCol};">${stars}</span>
+          <span class="kf-shop-ammo-tag">${AMMO_SHORT[wDef.ammoType]}</span>
+        </div>
+        <div class="kf-shop-wep-art">
+          ${thumb ? `<img class="kf-pixel-img" src="${thumb}" width="60" height="30" alt="${wDef.name}">` : svgIcon('weapondex', 20)}
+        </div>
+        <div class="kf-shop-item-name" title="${wDef.name}">${wDef.name}</div>
+        <div class="kf-shop-wep-foot">
+          ${reflects ? '<span class="kf-shop-reflect-dot">REFLECTS</span>' : `<span class="kf-shop-tier-lbl">T${wDef.weaponTier}</span>`}
+          <span class="kf-shop-price${offer.purchased ? ' sold' : canAfford ? '' : ' short'}">${offer.purchased ? 'SOLD' : `${offer.price}G`}</span>
         </div>
       `;
-      card.appendChild(row);
-
-      const buyBtn = this.makeHtmlBtn(
-        offer.purchased
-          ? `${svgIcon('check', 13)}<span>PURCHASED</span>`
-          : canAfford
-            ? `${svgIcon('gold', 13)}<span>BUY (${offer.price}G)</span>`
-            : `${svgIcon('lock', 13)}<span>NEED ${offer.price}G</span>`,
-        offer.purchased
-          ? 'kf-btn kf-btn-sm'
-          : canAfford
-            ? 'kf-btn kf-btn-sm kf-btn-gold'
-            : 'kf-btn kf-btn-sm',
-        () => {
-          if (this.cb.onBuyShopOffer(offer.id)) {
-            this.playConfirm();
-          } else {
-            this.playError();
-          }
-        },
-      );
-      buyBtn.disabled = !canAfford;
-      card.appendChild(buyBtn);
-      grid.appendChild(card);
+      bindOfferCard(btn, offer);
+      wepGrid.appendChild(btn);
     }
+    wepStall.appendChild(wepGrid);
 
-    body.appendChild(grid);
-    modal.append(header, body);
+    // ---- CENTER STALL: RUN UPGRADES (3 illustrated cards) ----
+    const upgStall = document.createElement('section');
+    upgStall.className = 'kf-shop-stall upgrades';
+    upgStall.dataset.testid = 'shop-stall-upgrades';
+    upgStall.innerHTML = `
+      <div class="kf-shop-stall-head">
+        <span>${svgIcon('spark', 13)} RUN UPGRADES</span>
+        <em>${upgradeOffers.filter((o) => !o.purchased).length}/${upgradeOffers.length}</em>
+      </div>
+    `;
+    const upgStack = document.createElement('div');
+    upgStack.className = 'kf-shop-stack';
+    for (const offer of upgradeOffers) {
+      const upg = getUpgradeVisual(offer.kind);
+      const canAfford = !offer.purchased && p.gold >= offer.price;
+      const btn = document.createElement('button');
+      btn.className = `kf-shop-item kf-shop-upg-card${offer.purchased ? ' sold' : !canAfford ? ' unaffordable' : ''}`;
+      btn.style.setProperty('--stall-accent', upg.color);
+      btn.innerHTML = `
+        <div class="kf-shop-upg-crest" style="color:${upg.color};border-color:${upg.color}66;">${svgIcon(upg.icon, 22)}</div>
+        <div class="kf-shop-row-body">
+          <div class="kf-shop-row-head">
+            <span class="kf-shop-item-name">${offer.name}</span>
+            <span class="kf-shop-price${offer.purchased ? ' sold' : canAfford ? '' : ' short'}">${offer.purchased ? 'SOLD' : `${offer.price}G`}</span>
+          </div>
+          <div class="kf-shop-row-desc">${offer.description ?? upg.statLine}</div>
+          <div class="kf-shop-upg-stat" style="color:${upg.color};">${upg.statLine}</div>
+        </div>
+      `;
+      bindOfferCard(btn, offer);
+      upgStack.appendChild(btn);
+    }
+    upgStall.appendChild(upgStack);
+
+    // ---- RIGHT STALL: LOOSE MODS (3 cards) ----
+    const modStall = document.createElement('section');
+    modStall.className = 'kf-shop-stall mods';
+    modStall.dataset.testid = 'shop-stall-mods';
+    modStall.innerHTML = `
+      <div class="kf-shop-stall-head">
+        <span>${svgIcon('rune', 13)} LOOSE MODS</span>
+        <em>${modOffers.filter((o) => !o.purchased).length}/${modOffers.length}</em>
+      </div>
+    `;
+    const modStack = document.createElement('div');
+    modStack.className = 'kf-shop-stack';
+    for (const offer of modOffers) {
+      const mDef = getModDef(offer.modId ?? 'mod_turbo');
+      const modUrl = getPickupSpriteUrl('pickup_mod', 36, mDef.accentColor);
+      const canAfford = !offer.purchased && p.gold >= offer.price;
+      const btn = document.createElement('button');
+      btn.className = `kf-shop-item kf-shop-mod-card${offer.purchased ? ' sold' : !canAfford ? ' unaffordable' : ''}`;
+      btn.style.setProperty('--stall-accent', mDef.accentColor);
+      btn.innerHTML = `
+        <div class="kf-shop-mod-icon" style="border-color:${mDef.accentColor}77;color:${mDef.accentColor};">
+          ${modUrl ? `<img class="kf-pixel-img" src="${modUrl}" width="30" height="30" alt="">` : svgIcon('rune', 20)}
+        </div>
+        <div class="kf-shop-row-body">
+          <div class="kf-shop-row-head">
+            <span class="kf-shop-item-name" style="color:${mDef.accentColor};">${mDef.name}</span>
+            <span class="kf-shop-price${offer.purchased ? ' sold' : canAfford ? '' : ' short'}">${offer.purchased ? 'SOLD' : `${offer.price}G`}</span>
+          </div>
+          <div class="kf-shop-row-desc">${mDef.description}</div>
+          <div class="kf-shop-mod-meta">${mDef.category.toUpperCase()} · T${mDef.tier} · ${hasOpenSocket ? 'AUTO-ATTACH' : 'TO BACKPACK'}</div>
+        </div>
+      `;
+      bindOfferCard(btn, offer);
+      modStack.appendChild(btn);
+    }
+    modStall.appendChild(modStack);
+
+    stallsGrid.append(wepStall, upgStall, modStall);
+
+    // Bottom Portrait Dialogue Banner (active-pack shopkeeper raster portrait)
+    const dialogue = document.createElement('div');
+    dialogue.className = 'kf-shop-dialogue';
+    dialogue.dataset.testid = 'shop-dialogue';
+    const portraitUrl = getLokiPortraitUrl(56);
+    const portraitFrame = document.createElement('div');
+    portraitFrame.className = 'kf-shop-portrait';
+    portraitFrame.innerHTML = portraitUrl
+      ? `<img class="kf-pixel-img" src="${portraitUrl}" width="54" height="54" alt="Loki Quartermaster">`
+      : svgIcon('loki', 28);
+    const dialogueBody = document.createElement('div');
+    dialogueBody.className = 'kf-shop-dialogue-body';
+    const speakerRow = document.createElement('div');
+    speakerRow.className = 'kf-shop-speaker-row';
+    speakerRow.innerHTML = `
+      <span class="kf-shop-speaker">LOKI · BAZAAR QUARTERMASTER</span>
+      <span class="kf-shop-controls-hint">${buyKey} BUY · ARROWS / TAB NAV · ${leaveKey || 'TAP'} LEAVE</span>
+    `;
+    dialogueBody.append(speakerRow, dialogueLineEl);
+    dialogue.append(portraitFrame, dialogueBody);
+
+    // Keyboard arrow cycling across active stall cards
+    modal.addEventListener('keydown', (ev) => {
+      if (
+        ev.key !== 'ArrowRight' &&
+        ev.key !== 'ArrowLeft' &&
+        ev.key !== 'ArrowDown' &&
+        ev.key !== 'ArrowUp'
+      ) {
+        return;
+      }
+      const focusables = Array.from(modal.querySelectorAll<HTMLButtonElement>('.kf-shop-item:not(:disabled)'));
+      if (focusables.length === 0) return;
+      ev.preventDefault();
+      const curIdx = focusables.indexOf(document.activeElement as HTMLButtonElement);
+      const step = ev.key === 'ArrowRight' || ev.key === 'ArrowDown' ? 1 : -1;
+      const nextIdx = curIdx < 0 ? 0 : (curIdx + step + focusables.length) % focusables.length;
+      focusables[nextIdx].focus();
+    });
+
+    const initialOffer =
+      state.shopOffers.find((o) => o.id === this.shopSelectedOfferId) ?? state.shopOffers[0] ?? null;
+    renderInspector(initialOffer);
+
+    body.append(stallsGrid, inspector);
+    modal.append(header, body, dialogue);
     this.backdrop.appendChild(modal);
   }
 

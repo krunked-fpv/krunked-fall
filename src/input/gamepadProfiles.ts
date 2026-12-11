@@ -28,6 +28,7 @@ export interface GamepadGlyphSet {
   power: string;
   swap: string;
   interact: string;
+  detachMod: string;
   vent: string;
   workbench: string;
   pause: string;
@@ -88,6 +89,7 @@ const GLYPH_TABLES: Readonly<Record<GamepadProfileKind, Readonly<GamepadGlyphSet
     power: 'RB',
     swap: 'X',
     interact: 'A',
+    detachMod: 'HOLD X',
     vent: 'B',
     workbench: 'VIEW',
     pause: 'MENU',
@@ -104,6 +106,7 @@ const GLYPH_TABLES: Readonly<Record<GamepadProfileKind, Readonly<GamepadGlyphSet
     power: 'R1',
     swap: '□',
     interact: '✕',
+    detachMod: 'HOLD □',
     vent: '○',
     workbench: 'SHARE',
     pause: 'OPT',
@@ -120,6 +123,7 @@ const GLYPH_TABLES: Readonly<Record<GamepadProfileKind, Readonly<GamepadGlyphSet
     power: 'R',
     swap: 'Y',
     interact: 'B',
+    detachMod: 'HOLD Y',
     vent: 'A',
     workbench: '-',
     pause: '+',
@@ -136,6 +140,7 @@ const GLYPH_TABLES: Readonly<Record<GamepadProfileKind, Readonly<GamepadGlyphSet
     power: 'R1',
     swap: 'X',
     interact: 'A',
+    detachMod: 'HOLD X',
     vent: 'B',
     workbench: 'VIEW',
     pause: 'MENU',
@@ -152,6 +157,7 @@ const GLYPH_TABLES: Readonly<Record<GamepadProfileKind, Readonly<GamepadGlyphSet
     power: 'RB',
     swap: 'X',
     interact: 'A',
+    detachMod: 'HOLD X',
     vent: 'B',
     workbench: 'SEL',
     pause: 'START',
@@ -168,6 +174,7 @@ const GLYPH_TABLES: Readonly<Record<GamepadProfileKind, Readonly<GamepadGlyphSet
     power: 'RB',
     swap: 'X',
     interact: 'A',
+    detachMod: 'HOLD X',
     vent: 'B',
     workbench: 'SEL',
     pause: 'START',
@@ -186,6 +193,7 @@ const TOUCH_GLYPHS: Readonly<GamepadGlyphSet> = {
   power: 'PWR',
   swap: 'SWAP',
   interact: 'USE',
+  detachMod: 'DETACH',
   vent: 'VENT',
   workbench: 'BENCH',
   pause: 'PAUSE',
@@ -299,6 +307,7 @@ export function getDisplayPrompts(
     power: formatPromptKeyCode(keybinds?.power ?? 'KeyQ'),
     swap: formatPromptKeyCode(keybinds?.swapWeapon ?? 'KeyE'),
     interact: formatPromptKeyCode(keybinds?.interact ?? 'KeyE'),
+    detachMod: formatPromptKeyCode(keybinds?.detachMod ?? 'KeyF'),
     vent: formatPromptKeyCode(keybinds?.reloadOrVent ?? 'KeyR'),
     workbench: formatPromptKeyCode(keybinds?.workbench ?? 'Tab'),
     pause: formatPromptKeyCode(keybinds?.pause ?? 'Escape'),

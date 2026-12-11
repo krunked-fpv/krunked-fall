@@ -55,9 +55,13 @@ export {
   getWeaponModLimit,
   computeRunModifiers,
   computeEffectiveWeaponStats,
+  computeWeaponComparison,
+  computeModAttachPreview,
   syncPlayerDerivedStats,
   type EffectiveWeaponStats,
+  type ModAttachPreview,
   type RunModifierSummary,
+  type StatComparisonRow,
 } from './modGraph.js';
 
 export {
@@ -81,6 +85,8 @@ export {
   MAX_PROJECTILES,
   MAX_ENEMIES,
   MAX_PICKUPS,
+  FLOOR_INTERACT_RADIUS,
+  MOD_DETACH_HOLD_TICKS,
   createEmptyStatus,
   addCameraTrauma,
   triggerHitstop,
@@ -90,6 +96,8 @@ export {
   spawnPickup,
   pickRandomWeaponForNode,
   pickRandomModForNode,
+  findNearestFloorInteractable,
+  findModDetachTarget,
   grantPlayerXp,
   applyDamageToEnemy,
   pruneDeadEnemies,
@@ -101,6 +109,7 @@ export {
   stepPickups,
   checkPlayerLavaHazard,
   type EnemyDamageOpts,
+  type ModDetachTarget,
 } from './combat.js';
 
 export { stepEnemies } from './ai.js';
