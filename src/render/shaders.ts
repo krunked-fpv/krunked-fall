@@ -23,7 +23,7 @@ export const FX_MODE_GIB_GLOW = 7;
 /**
  * Half-range lightmap scaling factor so the RGBA8 fallback `lightFbo` preserves
  * linear radiance headroom in `[0.0, 2.0]` under true additive `gl.blendFunc(ONE, ONE)`.
- * When `RGBA16F` is active, the same 0.5x encoding runs unclamped for full HDR headroom.
+ * When `RGBA16F` is active, the same 0.5x scaling runs unclamped for full HDR headroom.
  */
 export const LIGHTMAP_RANGE = 2.0;
 
