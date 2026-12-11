@@ -40,6 +40,7 @@ import {
   computeRunModifiers,
   getSkillEffectValue,
   getWeaponModLimit,
+  recordShieldDamage,
   syncPlayerDerivedStats,
 } from './modGraph.js';
 import { chance, nextInt, nextRange, pick } from './rng.js';
@@ -216,13 +217,47 @@ export function spawnPickup(
     vx?: number;
     vy?: number;
     lifeTicks?: number;
+    excludeEvictId?: number;
   } = {},
 ): PickupState | null {
   if (state.pickups.length >= MAX_PICKUPS) {
-    // Evict oldest minor pickup (xp/gold) so important drops always spawn
-    const evictIdx = state.pickups.findIndex(
-      (pk) => pk.kind === 'xp' || pk.kind === 'gold' || pk.kind === 'ammo',
+    // Evict oldest minor pickup (xp/gold/ammo) first so important drops always spawn.
+    let evictIdx = state.pickups.findIndex(
+      (pk) =>
+        pk.id !== opts.excludeEvictId &&
+        (pk.kind === 'xp' || pk.kind === 'gold' || pk.kind === 'ammo'),
     );
+    // For critical player-initiated drops (mods / swapped weapons), fall back to
+    // opened chests, hp packs, or the oldest unmodded floor weapon.
+    if (evictIdx < 0 && (kind === 'mod' || kind === 'weapon')) {
+      evictIdx = state.pickups.findIndex(
+        (pk) =>
+          pk.id !== opts.excludeEvictId &&
+          pk.kind.startsWith('chest_') &&
+          Boolean(pk.opened),
+      );
+      if (evictIdx < 0) {
+        evictIdx = state.pickups.findIndex(
+          (pk) => pk.id !== opts.excludeEvictId && pk.kind === 'hp',
+        );
+      }
+      if (evictIdx < 0) {
+        evictIdx = state.pickups.findIndex(
+          (pk) =>
+            pk.id !== opts.excludeEvictId &&
+            pk.kind === 'weapon' &&
+            (!pk.mods || pk.mods.length === 0) &&
+            !pk.golden,
+        );
+      }
+      if (evictIdx < 0) {
+        evictIdx = state.pickups.findIndex(
+          (pk) =>
+            pk.id !== opts.excludeEvictId &&
+            pk.kind === 'weapon',
+        );
+      }
+    }
     if (evictIdx >= 0) {
       state.pickups.splice(evictIdx, 1);
     } else {
@@ -764,6 +799,12 @@ function handleEnemyDeath(
 
   const secondaryWeapon = p.weapons[p.activeSlot === 0 ? 1 : 0];
   const secondaryDef = secondaryWeapon ? getWeaponDef(secondaryWeapon.uniqueId) : null;
+  const targetRangedWeapon =
+    activeWeapon && activeDef && activeDef.ammoType !== 0
+      ? activeWeapon
+      : secondaryWeapon && secondaryDef && secondaryDef.ammoType !== 0
+        ? secondaryWeapon
+        : null;
   const targetRangedDef =
     activeDef && activeDef.ammoType !== 0
       ? activeDef
@@ -771,7 +812,18 @@ function handleEnemyDeath(
         ? secondaryDef
         : null;
   const activeAmmoType: AmmoType | null = targetRangedDef ? targetRangedDef.ammoType : null;
-  const minActiveAmmoCost = targetRangedDef ? Math.max(1, targetRangedDef.ammoCost) : 1;
+  const minActiveAmmoCost =
+    targetRangedWeapon && targetRangedDef
+      ? Math.max(
+          1,
+          computeEffectiveWeaponStats(
+            targetRangedDef,
+            targetRangedWeapon.mods,
+            targetRangedWeapon.golden,
+            state.skillRanks,
+          ).ammoCost,
+        )
+      : 1;
   const isLowAmmo =
     activeAmmoType !== null &&
     (p.ammo[activeAmmoType] < minActiveAmmoCost ||
@@ -873,6 +925,7 @@ export function applyDamageToPlayer(
     const absorbed = Math.min(p.shield, remaining);
     p.shield -= absorbed;
     remaining -= absorbed;
+    recordShieldDamage(state, absorbed);
   }
 
   if (remaining > 0) {
@@ -939,6 +992,7 @@ export function applyDamageToPlayer(
     }
 
     p.hp = 0;
+    p.modDetach = null;
     state.runStats.killerDefId = killer?.defId ?? (state.activeBossId ? `boss_${state.activeBossId}_p2` : null);
     state.runStats.killerBossId = killer?.bossId ?? state.activeBossId ?? null;
     state.runStats.killerName =
@@ -1344,7 +1398,7 @@ export function stepProjectiles(state: SimState): void {
       if (hitP && hitP.t <= maxEntityT + 1e-6) {
         // Leifi Horn Shield reflects incoming enemy projectiles back!
         if (player.outcastId === 'leifi' && player.abilityActiveTicks > 0) {
-          const reflectMult = getSkillEffectValue(state.skillRanks, 'horn_shield_reflect_mult', 1.5);
+          const reflectMult = getSkillEffectValue(state.skillRanks, 'horn_shield_reflect_mult', 1.75);
           p.owner = 'player';
           p.vx = -p.vx * 1.25;
           p.vy = -p.vy * 1.25;
@@ -1371,18 +1425,22 @@ export function stepProjectiles(state: SimState): void {
           });
           consumedByEntity = true;
         } else if (!player.isInvisible) {
+          // Fimbulwinter anti-camping frost crystals deal true environmental damage so
+          // mod_immunity_ice protects against Skadi & ice mobs without defeating Fimbulwinter.
           const elem: ElementType =
-            p.freezeTier > 0
-              ? 'freeze'
-              : p.burnTier > 0
-                ? 'burn'
-                : p.acidTier > 0
-                  ? 'acid'
-                  : p.radioactiveTier > 0
-                    ? 'radioactive'
-                    : p.explosiveTier > 0
-                      ? 'explosive'
-                      : 'none';
+            p.owner === 'frost'
+              ? 'none'
+              : p.freezeTier > 0
+                ? 'freeze'
+                : p.burnTier > 0
+                  ? 'burn'
+                  : p.acidTier > 0
+                    ? 'acid'
+                    : p.radioactiveTier > 0
+                      ? 'radioactive'
+                      : p.explosiveTier > 0
+                        ? 'explosive'
+                        : 'none';
           const killerInfo: DamageKillerInfo | undefined =
             p.sourceBossId || p.sourceDefId
               ? {
@@ -1548,6 +1606,7 @@ export function collectPickupNow(state: SimState, pk: PickupState): boolean {
 
   switch (pk.kind) {
     case 'hp': {
+      if (p.hp >= p.maxHp) return false;
       const heal = Math.round(pk.value + hpBonus);
       p.hp = Math.min(p.maxHp, p.hp + heal);
       state.events.push({ type: 'pickup_collect', kind: 'hp', x: pk.x, y: pk.y, label: `+${heal} HP` });
@@ -1556,6 +1615,7 @@ export function collectPickupNow(state: SimState, pk: PickupState): boolean {
     }
     case 'ammo': {
       const type: AmmoType = pk.ammoType ?? 1;
+      if (type > 0 && p.ammo[type] >= p.maxAmmo[type]) return false;
       const gain = Math.max(4, Math.round(pk.value * ammoMult));
       if (type > 0) {
         p.ammo[type] = Math.min(p.maxAmmo[type], p.ammo[type] + gain);
@@ -1630,16 +1690,24 @@ export function collectPickupNow(state: SimState, pk: PickupState): boolean {
         kills: 0,
       };
       if (replaced) {
-        spawnPickup(state, 'weapon', pk.x, pk.y, {
+        // Player-dropped weapons carry value=0 so swapping back and forth cannot farm infinite ammo.
+        const dropped = spawnPickup(state, 'weapon', pk.x, pk.y, {
+          value: 0,
           weaponUniqueId: replaced.uniqueId,
           golden: replaced.golden,
           mods: [...replaced.mods],
           vx: 0,
           vy: 0,
           lifeTicks: 36000,
+          excludeEvictId: pk.id,
         });
+        if (!dropped && replaced.mods.length > 0) {
+          for (let m = 0; m < replaced.mods.length; m++) {
+            p.backpackMods.push(replaced.mods[m]);
+          }
+        }
       }
-      if (def.ammoType !== 0) {
+      if (def.ammoType !== 0 && pk.value > 0) {
         p.ammo[def.ammoType] = Math.min(p.maxAmmo[def.ammoType], p.ammo[def.ammoType] + 24);
       }
       const nextActive = p.weapons[p.activeSlot];
@@ -1848,7 +1916,12 @@ function stepHoldModDetach(state: SimState, input: InputFrame): void {
     vx: Math.cos(popAngle) * 0.9,
     vy: Math.sin(popAngle) * 0.9,
     lifeTicks: 36000,
+    excludeEvictId: target.pickupId,
   });
+  if (!spawned) {
+    // Guarantee zero mod destruction even if all MAX_PICKUPS slots hold unopened chests
+    p.backpackMods.push(detachedModId);
+  }
 
   const fxX = spawned ? spawned.x : originX;
   const fxY = spawned ? spawned.y : originY;
@@ -1863,7 +1936,7 @@ function stepHoldModDetach(state: SimState, input: InputFrame): void {
     type: 'floating_text',
     x: fxX,
     y: fxY - 14,
-    text: `DETACHED ${mDef.name}`,
+    text: spawned ? `DETACHED ${mDef.name}` : `STASHED ${mDef.name}`,
     color: mDef.accentColor,
     scale: 0.9,
   });
@@ -1906,23 +1979,27 @@ export function stepPickups(state: SimState, input: InputFrame): void {
     const dist = Math.hypot(dx, dy);
 
     const isChest = pk.kind.startsWith('chest_');
-    const isAutoCollect = pk.kind === 'gold' || pk.kind === 'xp' || pk.kind === 'hp' || pk.kind === 'ammo';
-
-    // Magnet pull toward player for consumable/currency pickups (loose weapons & mods rest on floor for inline comparison)
     const pkAmmoType = pk.kind === 'ammo' ? (pk.ammoType ?? 1) : 0;
+    const canAutoCollect =
+      pk.kind === 'gold' ||
+      pk.kind === 'xp' ||
+      (pk.kind === 'hp' && p.hp < p.maxHp) ||
+      (pk.kind === 'ammo' && pkAmmoType > 0 && p.ammo[pkAmmoType] < p.maxAmmo[pkAmmoType]);
+
+    // Magnet pull toward player for needed consumable/currency pickups (leave full HP/ammo waiting on floor)
     const isUrgentAmmo =
       pk.kind === 'ammo' &&
       pkAmmoType > 0 &&
       p.ammo[pkAmmoType] < Math.max(10, p.maxAmmo[pkAmmoType] * 0.25);
     const effectiveMagnetRadius = isUrgentAmmo ? magnetRadius * 2.1 : magnetRadius;
-    if (isAutoCollect && dist < effectiveMagnetRadius && dist > 1) {
+    if (canAutoCollect && dist < effectiveMagnetRadius && dist > 1) {
       const pull = Math.min(6.2, 1.8 + (1 - dist / effectiveMagnetRadius) * 4.4);
       pk.x += (dx / dist) * pull;
       pk.y += (dy / dist) * pull;
     }
 
     let remove = false;
-    if (isAutoCollect && dist <= p.radius + 10) {
+    if (canAutoCollect && dist <= p.radius + 10) {
       remove = collectPickupNow(state, pk);
     } else if (isChest && !pk.opened && dist <= p.radius + 18) {
       collectPickupNow(state, pk);

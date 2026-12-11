@@ -317,7 +317,7 @@ export const SKILL_NODES: readonly SkillNodeDef[] = [
     x: 0.5,
     y: 0.11,
     effectKey: 'berserk_damage_mult',
-    valuesPerRank: [1.25, 1.5, 1.8],
+    valuesPerRank: [1.5, 1.75, 2.0],
   },
   {
     id: 'britta_invigorating_berserk',
@@ -366,7 +366,7 @@ export const SKILL_NODES: readonly SkillNodeDef[] = [
     x: 0.5,
     y: 0.11,
     effectKey: 'horn_shield_reflect_mult',
-    valuesPerRank: [1.5, 2.2],
+    valuesPerRank: [2.25, 3.0],
   },
   {
     id: 'leifi_moose_muscle',

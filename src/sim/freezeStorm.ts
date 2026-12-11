@@ -17,7 +17,8 @@ import { computeRunModifiers } from './modGraph.js';
 import { nextRange } from './rng.js';
 import { findNearestWalkablePos } from './tilemap.js';
 
-export const DEFAULT_FREEZE_THRESHOLD_TICKS = 2700; // 45s at 60 Hz before storm onset
+export const DEFAULT_FREEZE_THRESHOLD_TICKS = 2700; // 45s at 60 Hz before storm onset in combat rooms
+export const BOSS_FREEZE_THRESHOLD_TICKS = 3600; // 60s per boss phase before anti-camping storm onset
 export const FREEZE_RAMP_TICKS = 900; // 15s ramp from 0 -> 1 intensity
 export const MAX_FROST_CRYSTALS = 6;
 
@@ -155,6 +156,11 @@ export function stepFreezeStorm(state: SimState): void {
         fs.warningShown = false;
       }
     }
+    return;
+  }
+
+  // Pause storm escalation while a boss is invulnerable during Phase 1 -> Phase 2 transformation
+  if (state.enemies.some((e) => e.isBoss && e.hp > 0 && e.aiState === 'phase_shift')) {
     return;
   }
 

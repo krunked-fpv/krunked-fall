@@ -29,7 +29,8 @@ import {
   triggerExplosion,
   triggerHitstop,
 } from './combat.js';
-import { computeRunModifiers } from './modGraph.js';
+import { computeEffectiveWeaponStats, computeRunModifiers } from './modGraph.js';
+import { BOSS_FREEZE_THRESHOLD_TICKS, resetFreezeStorm } from './freezeStorm.js';
 import { nextRange } from './rng.js';
 import { damageTilesInRadius, findNearestWalkablePos } from './tilemap.js';
 
@@ -595,6 +596,7 @@ export function spawnBossById(state: SimState, bossId: BossId): EnemyState {
   state.enemies.push(boss);
   state.activeBossId = bossId;
   state.map.exitUnlocked = false;
+  resetFreezeStorm(state, BOSS_FREEZE_THRESHOLD_TICKS);
   if (state.screenMode !== 'combat') {
     state.screenMode = 'combat';
   }
@@ -656,9 +658,10 @@ export function transitionBossToPhase2(state: SimState, boss: EnemyState): void 
     color: bossDef.phase2Color,
   };
 
-  // Clear incoming enemy projectiles & prior boss hazard telegraphs so player gets a fair phase shift beat
+  // Clear incoming enemy projectiles, prior boss hazards, and reset Phase 2 Fimbulwinter window
   state.projectiles = state.projectiles.filter((pr) => pr.owner === 'player');
   clearBossHazards(state);
+  resetFreezeStorm(state, BOSS_FREEZE_THRESHOLD_TICKS);
 
   if (boss.bossId === 'krunked') {
     const midX = state.map.width * state.map.tileSize * 0.5;
@@ -766,6 +769,24 @@ export function onBossDefeated(state: SimState, boss: EnemyState): void {
   // Clear remaining boss projectiles, hazards & summons cleanly
   state.projectiles = state.projectiles.filter((pr) => pr.owner === 'player');
   clearBossHazards(state);
+  for (let i = 0; i < state.enemies.length; i++) {
+    const other = state.enemies[i];
+    if (other.id !== boss.id && !other.isBoss && other.hp > 0) {
+      other.hp = 0;
+      state.events.push({
+        type: 'enemy_death',
+        enemyId: other.id,
+        defId: other.defId,
+        x: other.x,
+        y: other.y,
+        overkill: false,
+        dirX: 0,
+        dirY: -1,
+        bloodColor: '#c77dff',
+        isBoss: false,
+      });
+    }
+  }
   markNodeCleared(state, state.currentNodeId);
 
   triggerHitstop(state, 4);
@@ -820,7 +841,7 @@ export function onBossDefeated(state: SimState, boss: EnemyState): void {
     const a = (Math.PI * 2 * i) / goldCount + nextRange(state, -0.14, 0.14);
     const spd = nextRange(state, 2.0, isFinale ? 4.6 : 3.8);
     spawnPickup(state, 'gold', boss.x, boss.y, {
-      value: 28 + bossDef.act * 14,
+      value: 18 + bossDef.act * 9,
       vx: Math.cos(a) * spd,
       vy: Math.sin(a) * spd,
     });
@@ -1117,6 +1138,12 @@ export function stepBossAI(state: SimState, boss: EnemyState): void {
     const activeDef = activeWep ? getWeaponDef(activeWep.uniqueId) : null;
     const secondaryWep = p.weapons[p.activeSlot === 0 ? 1 : 0];
     const secondaryDef = secondaryWep ? getWeaponDef(secondaryWep.uniqueId) : null;
+    const targetWeapon =
+      activeWep && activeDef && activeDef.ammoType !== 0
+        ? activeWep
+        : secondaryWep && secondaryDef && secondaryDef.ammoType !== 0
+          ? secondaryWep
+          : null;
     const targetDef =
       activeDef && activeDef.ammoType !== 0
         ? activeDef
@@ -1124,15 +1151,24 @@ export function stepBossAI(state: SimState, boss: EnemyState): void {
           ? secondaryDef
           : null;
 
-    if (targetDef && targetDef.ammoType !== 0) {
+    if (targetWeapon && targetDef && targetDef.ammoType !== 0) {
       const aType = targetDef.ammoType;
-      const threshold = Math.max(targetDef.ammoCost, p.maxAmmo[aType] * 0.25);
+      const effAmmoCost = Math.max(
+        1,
+        computeEffectiveWeaponStats(
+          targetDef,
+          targetWeapon.mods,
+          targetWeapon.golden,
+          state.skillRanks,
+        ).ammoCost,
+      );
+      const threshold = Math.max(effAmmoCost, p.maxAmmo[aType] * 0.25);
       if (p.ammo[aType] < threshold) {
         const dropAngle = Math.atan2(boss.y - p.y, boss.x - p.x) + Math.PI * 0.45;
         const dropX = p.x + Math.cos(dropAngle) * 30;
         const dropY = p.y + Math.sin(dropAngle) * 30;
         const value = Math.max(
-          targetDef.ammoCost * 2,
+          effAmmoCost * 2,
           computeBossAmmoPackValue(state, aType, 0.35),
         );
         spawnPickup(state, 'ammo', dropX, dropY, { value, ammoType: aType, lifeTicks: 36000 });

@@ -115,7 +115,7 @@ export const MODS: readonly ModDef[] = [
     price: 250,
     iconKey: 'pickup_mod',
     accentColor: '#ff8a3d',
-    modifiers: { projectileAmountAdd: 3, projectileSpeedMult: 0.72, projectileSpreadAdd: 14, cooldownMult: 1.15 },
+    modifiers: { projectileAmountAdd: 3, projectileSpeedMult: 0.72, projectileSpreadAdd: 14, damageMult: 0.8, cooldownMult: 1.25 },
   },
   {
     id: 'mod_bigmag',
@@ -447,7 +447,7 @@ export const MODS: readonly ModDef[] = [
     price: 420,
     iconKey: 'pickup_mod',
     accentColor: '#ff5d8f',
-    modifiers: { projectileAmountAdd: 3, projectileSpreadAdd: 18, cooldownMult: 1.2 },
+    modifiers: { projectileAmountAdd: 3, projectileSpreadAdd: 18, damageMult: 0.82, cooldownMult: 1.25 },
   },
   {
     id: 'rune_octuple',
@@ -459,7 +459,7 @@ export const MODS: readonly ModDef[] = [
     price: 520,
     iconKey: 'pickup_mod',
     accentColor: '#ff006e',
-    modifiers: { projectileAmountAdd: 7, projectileSpreadAdd: 36, damageMult: 0.72, cooldownMult: 1.35 },
+    modifiers: { projectileAmountAdd: 7, projectileSpreadAdd: 36, damageMult: 0.56, cooldownMult: 1.45 },
   },
   {
     id: 'rune_flak',
@@ -471,7 +471,7 @@ export const MODS: readonly ModDef[] = [
     price: 380,
     iconKey: 'pickup_mod',
     accentColor: '#ff9f1c',
-    modifiers: { explosiveTierAdd: 1, projectileAmountAdd: 2, projectileSpreadAdd: 12 },
+    modifiers: { explosiveTierAdd: 1, projectileAmountAdd: 2, projectileSpreadAdd: 12, damageMult: 0.82, cooldownMult: 1.15 },
   },
   {
     id: 'rune_haste',
@@ -615,7 +615,7 @@ export const MODS: readonly ModDef[] = [
     price: 420,
     iconKey: 'pickup_mod',
     accentColor: '#fb5607',
-    modifiers: { projectileAmountMult: 1.5, burstCountAdd: 2, projectileSpeedMult: 0.85, projectileSpreadAdd: 12 },
+    modifiers: { projectileAmountMult: 1.5, burstCountAdd: 2, projectileSpeedMult: 0.85, projectileSpreadAdd: 12, damageMult: 0.82, cooldownMult: 1.15 },
   },
   {
     id: 'rune_ethereal',

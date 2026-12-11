@@ -23,6 +23,7 @@ import {
   type HubPanel,
   type InputFrame,
   type OutcastId,
+  type QaTelemetryMirror,
   type RenderSettings,
   type RuntimeMetrics,
   type ScreenMode,
@@ -114,6 +115,7 @@ export class GameApp {
   private readonly input: InputManager;
   private readonly ui: UiManager;
   private readonly debugBridge: DebugBridge;
+  private readonly qaMirror: QaTelemetryMirror;
 
   private state: SimState;
   private rafId = 0;
@@ -183,8 +185,9 @@ export class GameApp {
       save.controllerSettings,
     );
 
-    // Build complete DebugBridge conforming strictly to contracts
+    // Build complete DebugBridge & read-only QA telemetry mirror conforming strictly to contracts
     this.debugBridge = this.createDebugBridge();
+    this.qaMirror = this.createQaTelemetryMirror();
 
     // Initialize Master UI Manager
     this.ui = new UiManager(this.appRoot, this.uiRoot, {
@@ -384,8 +387,9 @@ export class GameApp {
     window.addEventListener('resize', this.handleResize);
     this.handleResize();
 
-    // Expose strict DebugBridge on window.__KRUNKED_DEBUG__
+    // Expose strict DebugBridge and read-only QA telemetry mirror on window
     window.__KRUNKED_DEBUG__ = this.debugBridge;
+    window.__KRUNKED_QA__ = this.qaMirror;
 
     // Queue title music (activates immediately on first user gesture)
     this.syncMusic();
@@ -414,6 +418,9 @@ export class GameApp {
     this.packManager.dispose();
     if (window.__KRUNKED_DEBUG__ === this.debugBridge) {
       delete window.__KRUNKED_DEBUG__;
+    }
+    if (window.__KRUNKED_QA__ === this.qaMirror) {
+      delete window.__KRUNKED_QA__;
     }
   }
 
@@ -1397,6 +1404,44 @@ export class GameApp {
       listBosses: () => BOSSES.map((b) => b.id),
       listNodes: () => OVERWORLD_NODES.map((n) => n.id),
     };
+  }
+
+  private createQaTelemetryMirror(): QaTelemetryMirror {
+    return Object.freeze({
+      getSnapshot: () => {
+        const s = this.state;
+        const p = s.player;
+        const activeBoss = s.enemies.find((e) => e.isBoss && e.hp > 0);
+        return {
+          screenMode: s.screenMode,
+          currentNodeId: s.currentNodeId,
+          act: s.act,
+          loopCount: s.loopCount,
+          tick: s.tick,
+          paused: s.paused,
+          outcastId: p.outcastId,
+          hp: p.hp,
+          maxHp: p.maxHp,
+          shield: p.shield,
+          maxShield: p.maxShield,
+          gold: p.gold,
+          activeSlot: p.activeSlot,
+          weapons: p.weapons.map((w) =>
+            w ? { uniqueId: w.uniqueId, golden: w.golden, mods: [...w.mods] } : null,
+          ),
+          ammo: [...p.ammo] as [number, number, number, number, number, number],
+          maxAmmo: [...p.maxAmmo] as [number, number, number, number, number, number],
+          enemiesAlive: s.enemies.filter((e) => e.hp > 0).length,
+          activeBossId: s.activeBossId,
+          bossPhase: activeBoss ? activeBoss.bossPhase : null,
+          freezeActive: s.freezeStorm.active,
+          freezeIntensity: s.freezeStorm.intensity,
+          exitUnlocked: s.map.exitUnlocked,
+          fps: Number(this.smoothedFps.toFixed(1)),
+          stateHash: hashSimState(s),
+        };
+      },
+    });
   }
 
   private readonly handleResize = (): void => {

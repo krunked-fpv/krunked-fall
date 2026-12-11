@@ -34,6 +34,34 @@ import { damageTilesInRadius, findNearestWalkablePos } from './tilemap.js';
 export const INPUT_BUFFER_TICKS = 6;
 export const MAX_COMPANIONS = 16;
 
+// Dedicated deterministic per-source contact-hit cooldowns (decoupled from enemy.hitFlashTicks
+// so rapid-fire gunfire never cancels dash impacts and contact powers cannot melt bosses every 4 ticks).
+const contactHitLastTickMap = new WeakMap<SimState, Map<string, number>>();
+
+function canTriggerContactHit(
+  state: SimState,
+  sourceKey: string,
+  enemyId: number,
+  cooldownTicks: number,
+): boolean {
+  let table = contactHitLastTickMap.get(state);
+  if (!table) {
+    table = new Map<string, number>();
+    contactHitLastTickMap.set(state, table);
+  }
+  const key = `${sourceKey}:${enemyId}`;
+  const last = table.get(key);
+  if (last !== undefined && state.tick - last < cooldownTicks) {
+    return false;
+  }
+  table.set(key, state.tick);
+  return true;
+}
+
+export function resetContactCooldowns(state: SimState): void {
+  contactHitLastTickMap.delete(state);
+}
+
 function spawnCompanion(
   state: SimState,
   kind: CompanionState['kind'],
@@ -118,7 +146,7 @@ export function triggerOutcastAbility(state: SimState, input: InputFrame): boole
     case 'leifi': {
       // Horn Shield: full invulnerability at reduced movement speed + reflection
       const extraTicks = getSkillEffectValue(state.skillRanks, 'horn_shield_ticks_add', 0);
-      p.abilityActiveTicks = 120 + Math.round(extraTicks);
+      p.abilityActiveTicks = 90 + Math.round(extraTicks);
       p.isInvulnerable = true;
       break;
     }
@@ -139,9 +167,9 @@ export function triggerOutcastAbility(state: SimState, input: InputFrame): boole
       spawnCompanion(state, 'turret', p.x + Math.cos(p.aimAngle) * 14, p.y + Math.sin(p.aimAngle) * 14, {
         angle: p.aimAngle,
         radius: 8,
-        lifeTicks: Math.round(480 * durMult),
-        damage: 14 + state.act * 3,
-        fireCooldown: 12,
+        lifeTicks: Math.round(360 * durMult),
+        damage: Math.round(11 + state.act * 2.5),
+        fireCooldown: 16,
       });
       const drillCount = Math.floor(getSkillEffectValue(state.skillRanks, 'turret_spawns_drill', 0));
       for (let d = 0; d < drillCount; d++) {
@@ -209,8 +237,8 @@ export function triggerOutcastAbility(state: SimState, input: InputFrame): boole
       spawnCompanion(state, 'seedling', p.x + Math.cos(p.aimAngle) * 16, p.y + Math.sin(p.aimAngle) * 16, {
         angle: p.aimAngle,
         radius: 7,
-        lifeTicks: Math.round(540 * powerMult),
-        damage: Math.round((13 + state.act * 3) * powerMult),
+        lifeTicks: Math.round(360 * powerMult),
+        damage: Math.round((10 + state.act * 2.5) * powerMult),
         fireCooldown: 20,
       });
       const rootSlow = getSkillEffectValue(state.skillRanks, 'roots_slow_ticks', 0);
@@ -315,7 +343,7 @@ export function triggerOutcastPower(state: SimState, _input: InputFrame): boolea
           applyDamageToEnemy(state, e, (34 + state.act * 8), {
             isMelee: true,
             forceCrit: true,
-            critMultOverride: Math.max(4.0, strikeMult * 1.6),
+            critMultOverride: Math.max(4.0, strikeMult * 2.0),
           });
         }
       }
@@ -353,10 +381,19 @@ export function triggerOutcastPower(state: SimState, _input: InputFrame): boolea
     }
 
     case 'trulls': {
-      // Snare Overload: massive chain-lightning AoE snare burst stunning & shattering walls
+      // Snare Overload: massive chain-lightning AoE snare burst stunning foes, clearing nearby bullets & surging vitality
       const radiusMult = getSkillEffectValue(state.skillRanks, 'snare_radius_mult', 1);
       const radius = Math.round(135 * radiusMult);
       const dmg = 68 + state.act * 16;
+      p.iframes = Math.max(p.iframes, 28);
+      p.hp = Math.min(p.maxHp, p.hp + 15);
+      // Vaporize incoming enemy projectiles caught in the electro-snare shockwave
+      for (let j = state.projectiles.length - 1; j >= 0; j--) {
+        const pr = state.projectiles[j];
+        if (pr.owner === 'enemy' && Math.hypot(pr.x - p.x, pr.y - p.y) <= radius) {
+          state.projectiles.splice(j, 1);
+        }
+      }
       triggerExplosion(state, p.x, p.y, radius, dmg, 'lightning', 'player', true);
       for (let i = 0; i < state.enemies.length; i++) {
         const e = state.enemies[i];
@@ -383,17 +420,17 @@ export function triggerOutcastPower(state: SimState, _input: InputFrame): boolea
     }
 
     case 'hilda': {
-      // Overgrowth: burst heal + 4 enraged thorn-firing seedlings
+      // Overgrowth: burst heal + 3 enraged thorn-firing seedlings
       p.hp = Math.min(p.maxHp, p.hp + 35);
       const powerMult = getSkillEffectValue(state.skillRanks, 'seedling_power_mult', 1);
-      for (let k = 0; k < 4; k++) {
-        const ang = (Math.PI * 2 * k) / 4;
+      for (let k = 0; k < 3; k++) {
+        const ang = (Math.PI * 2 * k) / 3;
         spawnCompanion(state, 'seedling', p.x + Math.cos(ang) * 20, p.y + Math.sin(ang) * 20, {
           angle: ang,
           radius: 8,
-          lifeTicks: outcast.powerDurationTicks,
-          damage: Math.round((18 + state.act * 4) * powerMult),
-          fireCooldown: 10,
+          lifeTicks: 330,
+          damage: Math.round((14 + state.act * 3) * powerMult),
+          fireCooldown: 14,
         });
       }
       break;
@@ -429,8 +466,12 @@ export function stepOutcastAbilities(state: SimState, input: InputFrame): void {
   const cdMult = getSkillEffectValue(state.skillRanks, 'ability_cooldown_mult', 1);
   const effectiveCd = Math.max(20, Math.round(outcast.abilityCooldownTicks * cdMult));
 
-  // Ability charge recharge
-  if (p.abilityCharges < p.abilityMaxCharges) {
+  // Ability charge recharge (hold recharge during active duration buffs so Horn Shield /
+  // Ghost Walk / Dual Wield cannot achieve permanent 100%+ uptime)
+  const holdCooldownDuringBuff =
+    p.abilityActiveTicks > 0 &&
+    (p.outcastId === 'leifi' || p.outcastId === 'gustaf' || p.outcastId === 'gunilla');
+  if (p.abilityCharges < p.abilityMaxCharges && !holdCooldownDuringBuff) {
     if (p.abilityCooldown > 0) {
       p.abilityCooldown -= 1;
     }
@@ -462,7 +503,11 @@ export function stepOutcastAbilities(state: SimState, input: InputFrame): void {
       damageTilesInRadius(state, p.x, p.y, p.radius + 14, 100);
       for (let i = 0; i < state.enemies.length; i++) {
         const e = state.enemies[i];
-        if (e.hp > 0 && e.hitFlashTicks <= 0 && Math.hypot(e.x - p.x, e.y - p.y) <= p.radius + e.radius + 10) {
+        if (
+          e.hp > 0 &&
+          Math.hypot(e.x - p.x, e.y - p.y) <= p.radius + e.radius + 10 &&
+          canTriggerContactHit(state, 'leifi_trample', e.id, 16)
+        ) {
           const dx = e.x - p.x;
           const dy = e.y - p.y;
           const len = Math.hypot(dx, dy) || 1;
@@ -506,7 +551,11 @@ export function stepOutcastAbilities(state: SimState, input: InputFrame): void {
     const bonusDashDmg = getSkillEffectValue(state.skillRanks, 'dash_damage_add', 0);
     for (let i = 0; i < state.enemies.length; i++) {
       const e = state.enemies[i];
-      if (e.hp > 0 && e.hitFlashTicks <= 0 && Math.hypot(e.x - p.x, e.y - p.y) <= p.radius + e.radius + 8) {
+      if (
+        e.hp > 0 &&
+        Math.hypot(e.x - p.x, e.y - p.y) <= p.radius + e.radius + 8 &&
+        canTriggerContactHit(state, 'britta_dash', e.id, 14)
+      ) {
         const len = Math.hypot(p.dashVx, p.dashVy) || 1;
         applyDamageToEnemy(state, e, 36 + bonusDashDmg + state.act * 6, {
           isMelee: true,
@@ -618,7 +667,7 @@ export function updateCompanions(state: SimState): void {
           if (c.fireCooldown <= 0) {
             fireCompanionShot(state, c, c.angle, 8.5, '#fee440');
             const durRank = getSkillEffectValue(state.skillRanks, 'turret_duration_mult', 1);
-            c.fireCooldown = Math.max(10, Math.round(18 / durRank));
+            c.fireCooldown = Math.max(12, Math.round(22 / durRank));
           }
         }
         break;
@@ -666,7 +715,11 @@ export function updateCompanions(state: SimState): void {
         // Shred enemies on contact
         for (let j = 0; j < state.enemies.length; j++) {
           const e = state.enemies[j];
-          if (e.hp > 0 && e.hitFlashTicks <= 0 && Math.hypot(e.x - c.x, e.y - c.y) <= c.radius + e.radius) {
+          if (
+            e.hp > 0 &&
+            Math.hypot(e.x - c.x, e.y - c.y) <= c.radius + e.radius &&
+            canTriggerContactHit(state, 'einar_drill', e.id, 14)
+          ) {
             applyDamageToEnemy(state, e, c.damage, { isMelee: true });
           }
         }
@@ -691,6 +744,24 @@ export function updateCompanions(state: SimState): void {
         if (c.fireCooldown > 0) c.fireCooldown -= 1;
         const acidDps = getSkillEffectValue(state.skillRanks, 'whirlpool_acid_dps', 0);
         const pullRadius = c.radius * 1.65;
+        // Vortex eye swallows incoming enemy projectiles crossing the whirlpool core
+        const swallowRadius = c.radius * 0.68;
+        for (let j = state.projectiles.length - 1; j >= 0; j--) {
+          const pr = state.projectiles[j];
+          if (pr.owner !== 'enemy') continue;
+          if (Math.hypot(pr.x - c.x, pr.y - c.y) <= swallowRadius + pr.radius) {
+            state.events.push({
+              type: 'projectile_hit',
+              x: pr.x,
+              y: pr.y,
+              normalX: 0,
+              normalY: -1,
+              color: '#00bbf9',
+              isWall: false,
+            });
+            state.projectiles.splice(j, 1);
+          }
+        }
         for (let j = 0; j < state.enemies.length; j++) {
           const e = state.enemies[j];
           if (e.hp <= 0) continue;
@@ -703,6 +774,9 @@ export function updateCompanions(state: SimState): void {
             e.vy += (dy / dist) * pullStrength;
           }
           if (c.fireCooldown <= 0 && dist <= c.radius + e.radius) {
+            if (!e.isBoss) {
+              e.status.freezeTicks = Math.max(e.status.freezeTicks, 36);
+            }
             applyDamageToEnemy(state, e, c.damage, {
               acidTier: acidDps > 0 ? 2 : 0,
             });
@@ -743,9 +817,14 @@ export function updateCompanions(state: SimState): void {
         }
 
         // Crush enemies on contact
+        const ballHitCd = isFrenzy ? 12 : 14;
         for (let j = 0; j < state.enemies.length; j++) {
           const e = state.enemies[j];
-          if (e.hp > 0 && e.hitFlashTicks <= 0 && Math.hypot(e.x - c.x, e.y - c.y) <= c.radius + e.radius) {
+          if (
+            e.hp > 0 &&
+            Math.hypot(e.x - c.x, e.y - c.y) <= c.radius + e.radius &&
+            canTriggerContactHit(state, 'stellan_doom', e.id, ballHitCd)
+          ) {
             const dx = e.x - c.x;
             const dy = e.y - c.y;
             const len = Math.hypot(dx, dy) || 1;

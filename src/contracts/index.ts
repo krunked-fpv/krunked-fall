@@ -1222,8 +1222,40 @@ export interface DebugBridge {
   listNodes(): string[];
 }
 
+export interface QaTelemetrySnapshot {
+  screenMode: ScreenMode;
+  currentNodeId: string;
+  act: ActId;
+  loopCount: number;
+  tick: number;
+  paused: boolean;
+  outcastId: OutcastId;
+  hp: number;
+  maxHp: number;
+  shield: number;
+  maxShield: number;
+  gold: number;
+  activeSlot: 0 | 1;
+  weapons: Array<{ uniqueId: number; golden: boolean; mods: string[] } | null>;
+  ammo: [number, number, number, number, number, number];
+  maxAmmo: [number, number, number, number, number, number];
+  enemiesAlive: number;
+  activeBossId: BossId | null;
+  bossPhase: 1 | 2 | null;
+  freezeActive: boolean;
+  freezeIntensity: number;
+  exitUnlocked: boolean;
+  fps: number;
+  stateHash: string;
+}
+
+export interface QaTelemetryMirror {
+  getSnapshot(): QaTelemetrySnapshot;
+}
+
 declare global {
   interface Window {
     __KRUNKED_DEBUG__?: DebugBridge;
+    __KRUNKED_QA__?: QaTelemetryMirror;
   }
 }

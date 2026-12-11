@@ -17,6 +17,30 @@ import {
 
 export const BASE_WEAPON_MOD_LIMIT = 4;
 
+// Per-SimState deterministic tracker for absorbed shield damage so swapping weapon
+// slots or detaching/reattaching shield mods cannot infinitely refill a damaged shield.
+const shieldDamageDebtMap = new WeakMap<SimState, number>();
+
+export function recordShieldDamage(state: SimState, absorbed: number): void {
+  if (absorbed <= 0) return;
+  const prev = shieldDamageDebtMap.get(state) ?? 0;
+  shieldDamageDebtMap.set(state, prev + absorbed);
+}
+
+export function recordShieldRegen(state: SimState, gained: number): void {
+  if (gained <= 0) return;
+  const prev = shieldDamageDebtMap.get(state) ?? 0;
+  if (prev <= gained) {
+    shieldDamageDebtMap.set(state, 0);
+  } else {
+    shieldDamageDebtMap.set(state, prev - gained);
+  }
+}
+
+export function resetShieldDamageDebt(state: SimState): void {
+  shieldDamageDebtMap.set(state, 0);
+}
+
 export interface EffectiveWeaponStats {
   cooldown: number;
   burstCount: number;
@@ -255,6 +279,8 @@ export function computeEffectiveWeaponStats(
   }
 
   cooldownMult *= skillCooldownMult;
+  // Prevent runaway multiplicative cooldown stacking (e.g. 4x crazy reloader)
+  cooldownMult = Math.max(0.38, cooldownMult);
   projectileSpreadMult *= skillSpreadMult;
 
   if (isMelee) {
@@ -270,7 +296,13 @@ export function computeEffectiveWeaponStats(
   const applyEarlyTierTuning = weaponDef.weaponTier <= 2 && !isStarterBaseline;
 
   let tunedBaseCooldown = Math.max(1, weaponDef.cooldown);
-  if (applyEarlyTierTuning) {
+  if (weaponDef.uniqueId === 1054) {
+    // Tier 3 ROAD PIG outlier (320 DPS -> ~131 DPS, strong T3 autoshotgun without breaking T3-5)
+    tunedBaseCooldown = 22;
+  } else if (weaponDef.uniqueId === 1095) {
+    // Tier 6 PLASMA CANNON outlier (5s reload 48 DPS -> 1.2s heavy BFG 200 DPS)
+    tunedBaseCooldown = 72;
+  } else if (applyEarlyTierTuning) {
     if (isMelee && tunedBaseCooldown > 48) {
       tunedBaseCooldown = Math.round(48 + (tunedBaseCooldown - 48) * 0.65);
     } else if (!isMelee && weaponDef.ammoType === 2 && tunedBaseCooldown >= 65) {
@@ -327,8 +359,8 @@ export function computeEffectiveWeaponStats(
   if (applyEarlyTierTuning && !isMelee) {
     if (weaponDef.ammoType === 1 && baseProjAmount === 1 && tunedBaseSpread > 26) {
       tunedBaseSpread = 26 + (tunedBaseSpread - 26) * 0.55;
-    } else if (weaponDef.ammoType === 2 && baseProjAmount > 1 && tunedBaseSpread > 32) {
-      tunedBaseSpread = 32 + (tunedBaseSpread - 32) * 0.65;
+    } else if (weaponDef.ammoType === 2 && baseProjAmount > 1 && tunedBaseSpread > 18) {
+      tunedBaseSpread = 18 + (tunedBaseSpread - 18) * 0.4;
     }
   }
   const projectileSpread = Math.max(
@@ -347,7 +379,7 @@ export function computeEffectiveWeaponStats(
   const overheatPerShot = Math.max(0, baseOverheatPerShot * overheatMult);
 
   const rawDefAmmoCost = Math.max(1, weaponDef.ammoCost);
-  const tunedBaseAmmoCost =
+  let tunedBaseAmmoCost =
     applyEarlyTierTuning &&
     weaponDef.weaponTier === 1 &&
     !isMelee &&
@@ -356,6 +388,16 @@ export function computeEffectiveWeaponStats(
     (weaponDef.ammoType === 1 || weaponDef.ammoType === 5)
       ? Math.min(2, rawDefAmmoCost)
       : rawDefAmmoCost;
+  // Runtime ammo sustainability tuning for <4.5s dry-reserve outliers (keeps oracle weapons.ts intact)
+  if (weaponDef.uniqueId === 1032) {
+    tunedBaseAmmoCost = 1; // SMARTSTORM: 4.0s -> 8.0s sustained bullets
+  } else if (weaponDef.uniqueId === 1045) {
+    tunedBaseAmmoCost = 2; // GATLING GUN: 4.0s -> 12.0s sustained bullets
+  } else if (weaponDef.uniqueId === 1192) {
+    tunedBaseAmmoCost = 6; // FIRE DRAKE: 3.7s -> ~9.2s sustained explosives
+  } else if (weaponDef.uniqueId === 1095) {
+    tunedBaseAmmoCost = 12; // PLASMA CANNON: 6 -> 15 heavy energy shots per reserve
+  }
   const rawAmmoCost = weaponDef.ammoType === 0 ? 0 : tunedBaseAmmoCost * ammoCostMult;
   const ammoCost = weaponDef.ammoType === 0 ? 0 : Math.max(1, Math.round(rawAmmoCost));
 
@@ -423,7 +465,9 @@ export function syncPlayerDerivedStats(
   p.armor = Math.max(0, activeStats.armorAdd);
   const nextMaxShield = Math.max(0, activeStats.shieldAdd);
   if (nextMaxShield > p.maxShield) {
-    p.shield += nextMaxShield - p.maxShield;
+    const debt = shieldDamageDebtMap.get(state) ?? 0;
+    const maxAllowed = Math.max(0, nextMaxShield - debt);
+    p.shield = Math.min(maxAllowed, p.shield + (nextMaxShield - p.maxShield));
   }
   p.maxShield = nextMaxShield;
   if (p.shield > p.maxShield) {

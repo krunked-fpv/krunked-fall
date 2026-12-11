@@ -17,9 +17,9 @@ import {
   type SimState,
   type TileMapState,
 } from '../contracts/index.js';
-import { MODS, WEAPONS, getModDef, getWeaponDef, weaponReflectsProjectiles } from '../data/index.js';
-import { pickRandomModForNode, pickRandomWeaponForNode } from './combat.js';
-import { chance, nextInt, type RngCarrier } from './rng.js';
+import { MODS, WEAPONS, getModDef, getOverworldNode, getWeaponDef, weaponReflectsProjectiles } from '../data/index.js';
+import { computeRunModifiers, getSkillEffectValue } from './modGraph.js';
+import { chance, nextInt, pick, type RngCarrier } from './rng.js';
 import {
   DEFAULT_COVER_CRATE_HP,
   DEFAULT_DESTRUCTIBLE_WALL_HP,
@@ -1627,20 +1627,91 @@ export function generateNodeMap(rng: RngCarrier, node: BiomeNodeDef): GeneratedW
   }
 }
 
+export interface ShopUpgradeCounts {
+  maxHp: number;
+  dash: number;
+  ammoCap: number;
+  power: number;
+}
+
+export const SHOP_MAX_HP_BUY_CAP = 4;
+export const SHOP_MAX_DASH_CHARGES = 5;
+export const SHOP_MAX_AMMO_CAP_BONUS = 0.9;
+export const SHOP_MAX_CRIT_BONUS = 0.3;
+
+function getEffectiveShopAct(state: SimState): number {
+  let effectiveAct: number = state.act;
+  for (let i = 0; i < state.clearedNodeIds.length; i++) {
+    const node = getOverworldNode(state.clearedNodeIds[i]);
+    if (node.act > effectiveAct) {
+      effectiveAct = node.act;
+    }
+  }
+  return Math.max(0, Math.min(3, effectiveAct));
+}
+
+function pickShopWeaponForAct(state: SimState, shopAct: number): number {
+  const runMods = computeRunModifiers(state.activeModifiers);
+  const connoisseur = getSkillEffectValue(state.skillRanks, 'loot_quality_bonus', 0);
+  const qualityShift = runMods.dropQualityBonus + connoisseur + state.loopCount * 0.5;
+
+  const minTier = Math.max(
+    1,
+    Math.min(
+      5,
+      shopAct === 0
+        ? 1
+        : shopAct === 1
+          ? 1
+          : shopAct === 2
+            ? 2
+            : 4 + (state.loopCount > 0 ? 1 : 0),
+    ),
+  );
+  const maxTier = Math.max(
+    minTier,
+    Math.min(
+      6,
+      Math.round(
+        (shopAct === 0 ? 2 : shopAct === 1 ? 3 : shopAct === 2 ? 4 : 6) + qualityShift,
+      ),
+    ),
+  );
+  const pool = WEAPONS.filter((w) => w.weaponTier >= minTier && w.weaponTier <= maxTier);
+  const chosen = pool.length > 0 ? pick(state, pool) : pick(state, WEAPONS);
+  return chosen.uniqueId;
+}
+
+function pickShopModForAct(state: SimState, shopAct: number): string {
+  const runMods = computeRunModifiers(state.activeModifiers);
+  const connoisseur = getSkillEffectValue(state.skillRanks, 'loot_quality_bonus', 0);
+  const minTier = shopAct >= 2 || state.loopCount > 0 ? 2 : 1;
+  const maxTier =
+    shopAct >= 2 || state.loopCount > 0 || runMods.dropQualityBonus + connoisseur >= 0.3
+      ? 3
+      : 2;
+  const pool = MODS.filter((m) => m.tier >= minTier && m.tier <= maxTier);
+  return (pool.length > 0 ? pick(state, pool) : pick(state, MODS)).id;
+}
+
 /**
  * Generates deterministic 3-stall Mid-Run Shop offers scaled to current Act & Loop:
  *   - Left Stall (`weapons`): 6 unique weapons (including at least 1 reflecting melee option)
  *   - Center Stall (`upgrades`): 3 run-upgrade cards
  *   - Right Stall (`mods`): 3 unique loose weapon mods
  */
-export function generateShopOffers(state: SimState): ShopOffer[] {
+export function generateShopOffers(
+  state: SimState,
+  upgradeCounts: ShopUpgradeCounts = { maxHp: 0, dash: 0, ammoCap: 0, power: 0 },
+): ShopOffer[] {
   const offers: ShopOffer[] = [];
+  const shopAct = getEffectiveShopAct(state);
 
-  // 1. Left Stall: 6 unique weapons
+  // 1. Left Stall: 6 unique weapons scaled to effective campaign Act
   const pickedWeaponIds = new Set<number>();
   const weaponIds: number[] = [];
   for (let attempt = 0; attempt < 36 && weaponIds.length < 5; attempt++) {
-    const uid = pickRandomWeaponForNode(state);
+    const uid = pickShopWeaponForAct(state, shopAct);
     if (!pickedWeaponIds.has(uid)) {
       pickedWeaponIds.add(uid);
       weaponIds.push(uid);
@@ -1648,18 +1719,32 @@ export function generateShopOffers(state: SimState): ShopOffer[] {
   }
   const hasReflectMelee = weaponIds.some((uid) => weaponReflectsProjectiles(getWeaponDef(uid)));
   if (!hasReflectMelee) {
-    const maxTier = Math.max(2, Math.min(6, state.act + 2 + state.loopCount));
+    const minMeleeTier = shopAct >= 3 ? 3 : shopAct >= 2 ? 2 : 1;
+    const maxMeleeTier = Math.max(2, Math.min(6, shopAct + 2 + state.loopCount));
     const meleePool = WEAPONS.filter(
-      (w) => weaponReflectsProjectiles(w) && w.weaponTier <= maxTier && !pickedWeaponIds.has(w.uniqueId),
+      (w) =>
+        weaponReflectsProjectiles(w) &&
+        w.weaponTier >= minMeleeTier &&
+        w.weaponTier <= maxMeleeTier &&
+        !pickedWeaponIds.has(w.uniqueId),
     );
-    if (meleePool.length > 0) {
-      const chosenMelee = meleePool[nextInt(state, 0, meleePool.length - 1)];
+    const fallbackMeleePool =
+      meleePool.length > 0
+        ? meleePool
+        : WEAPONS.filter(
+            (w) =>
+              weaponReflectsProjectiles(w) &&
+              w.weaponTier <= maxMeleeTier &&
+              !pickedWeaponIds.has(w.uniqueId),
+          );
+    if (fallbackMeleePool.length > 0) {
+      const chosenMelee = fallbackMeleePool[nextInt(state, 0, fallbackMeleePool.length - 1)];
       pickedWeaponIds.add(chosenMelee.uniqueId);
       weaponIds.push(chosenMelee.uniqueId);
     }
   }
   for (let attempt = 0; attempt < 24 && weaponIds.length < 6; attempt++) {
-    const uid = pickRandomWeaponForNode(state);
+    const uid = pickShopWeaponForAct(state, shopAct);
     if (!pickedWeaponIds.has(uid)) {
       pickedWeaponIds.add(uid);
       weaponIds.push(uid);
@@ -1674,19 +1759,20 @@ export function generateShopOffers(state: SimState): ShopOffer[] {
 
   for (let i = 0; i < weaponIds.length; i++) {
     const w = getWeaponDef(weaponIds[i]);
-    const tierPriceCap = 120 + w.weaponTier * 45 + state.loopCount * 40;
+    const tierPriceCap = 175 + w.weaponTier * 95 + state.loopCount * 60;
     offers.push({
       id: `shop_wep_${w.uniqueId}`,
       kind: 'weapon',
       stall: 'weapons',
       name: w.name,
-      price: Math.max(70, Math.min(w.price, tierPriceCap)),
+      price: Math.max(115, Math.min(w.price, tierPriceCap)),
       weaponUniqueId: w.uniqueId,
       purchased: false,
     });
   }
 
-  // 2. Center Stall: 3 run-upgrade cards
+  // 2. Center Stall: 3 run-upgrade cards (scaled by campaign Act & prior purchases)
+  const p = state.player;
   const thirdRoll = nextInt(state, 0, 1);
   offers.push(
     {
@@ -1695,8 +1781,8 @@ export function generateShopOffers(state: SimState): ShopOffer[] {
       stall: 'upgrades',
       name: 'VALKYRIE HEART',
       description: 'Gain +25 MAX HP and restore 25 vitality immediately.',
-      price: 85 + state.act * 25,
-      purchased: false,
+      price: 145 + shopAct * 55 + upgradeCounts.maxHp * 45,
+      purchased: upgradeCounts.maxHp >= SHOP_MAX_HP_BUY_CAP,
     },
     {
       id: 'shop_upg_dash',
@@ -1704,8 +1790,8 @@ export function generateShopOffers(state: SimState): ShopOffer[] {
       stall: 'upgrades',
       name: 'SLEIPNIR CHARGE',
       description: 'Gain +1 Ability / Dash charge and reset cooldown instantly.',
-      price: 120 + state.act * 35,
-      purchased: false,
+      price: 185 + shopAct * 65 + upgradeCounts.dash * 60,
+      purchased: p.abilityMaxCharges >= SHOP_MAX_DASH_CHARGES,
     },
     thirdRoll === 0
       ? {
@@ -1714,8 +1800,8 @@ export function generateShopOffers(state: SimState): ShopOffer[] {
           stall: 'upgrades',
           name: 'WARBAND BANDOLIER',
           description: 'Expand all ammo capacities by +30% and refill every reserve.',
-          price: 75 + state.act * 20,
-          purchased: false,
+          price: 135 + shopAct * 45 + upgradeCounts.ammoCap * 45,
+          purchased: (p.shopAmmoCapBonus ?? 0) >= SHOP_MAX_AMMO_CAP_BONUS - 1e-6,
         }
       : {
           id: 'shop_upg_power',
@@ -1723,20 +1809,20 @@ export function generateShopOffers(state: SimState): ShopOffer[] {
           stall: 'upgrades',
           name: 'BERSERKER CORE',
           description: 'Gain +10% critical strike chance and charge Power to 100%.',
-          price: 110 + state.act * 30,
-          purchased: false,
+          price: 175 + shopAct * 60 + upgradeCounts.power * 55,
+          purchased: (p.shopCritBonus ?? 0) >= SHOP_MAX_CRIT_BONUS - 1e-6,
         },
   );
 
-  // 3. Right Stall: 3 unique loose weapon mods (prefer distinct categories for instant visual scan)
+  // 3. Right Stall: 3 unique loose weapon mods (scaled by campaign Act, prefer distinct categories)
   const pickedModIds = new Set<string>();
   const pickedModCats = new Set<string>();
   const modIds: string[] = [];
-  for (let attempt = 0; attempt < 30 && modIds.length < 3; attempt++) {
-    const mid = pickRandomModForNode(state);
+  for (let attempt = 0; attempt < 36 && modIds.length < 3; attempt++) {
+    const mid = pickShopModForAct(state, shopAct);
     if (pickedModIds.has(mid)) continue;
     const cat = getModDef(mid).category;
-    if (attempt < 20 && pickedModCats.has(cat)) continue;
+    if (attempt < 22 && pickedModCats.has(cat)) continue;
     pickedModIds.add(mid);
     pickedModCats.add(cat);
     modIds.push(mid);
@@ -1756,7 +1842,7 @@ export function generateShopOffers(state: SimState): ShopOffer[] {
       stall: 'mods',
       name: mod.name,
       description: mod.description,
-      price: Math.max(95, mod.price),
+      price: Math.max(125, Math.round(mod.price * (1 + shopAct * 0.12))),
       modId: mod.id,
       purchased: false,
     });

@@ -15,6 +15,7 @@ import {
   type InputFrame,
   type OutcastId,
   type PlayerState,
+  type ShopOffer,
   type SimEvent,
   type SimState,
   type SkinId,
@@ -30,6 +31,7 @@ import {
 } from '../data/index.js';
 import {
   INPUT_BUFFER_TICKS,
+  resetContactCooldowns,
   stepOutcastAbilities,
   updateCompanions,
   updateInputBuffers,
@@ -65,15 +67,22 @@ import {
   computeEffectiveWeaponStats,
   getSkillEffectValue,
   getWeaponModLimit,
+  recordShieldRegen,
+  resetShieldDamageDebt,
   syncPlayerDerivedStats,
 } from './modGraph.js';
 import { nextInt, normalizeSeed, pick } from './rng.js';
 import { computeReachableMask, findNearestWalkablePos, worldToTile } from './tilemap.js';
 import { createWeaponInstance, stepWeapons } from './weaponExec.js';
 import {
+  SHOP_MAX_AMMO_CAP_BONUS,
+  SHOP_MAX_CRIT_BONUS,
+  SHOP_MAX_DASH_CHARGES,
+  SHOP_MAX_HP_BUY_CAP,
   generateHubLayout,
   generateNodeMap,
   generateShopOffers,
+  type ShopUpgradeCounts,
 } from './worldgen.js';
 
 export const BASE_MAX_AMMO: readonly [number, number, number, number, number, number] = [
@@ -143,6 +152,7 @@ function beginHatchPortOut(
   hatchX: number,
   hatchY: number,
 ): void {
+  state.player.modDetach = null;
   state.roomTransition = {
     phase: 'port_out',
     ticksElapsed: 0,
@@ -196,6 +206,30 @@ function startRoomPortIn(state: SimState, node: BiomeNodeDef): void {
 // Deterministic per-SimState counter tracking consecutive ticks with all equipped weapons dry in combat
 const combatDryTicksMap = new WeakMap<SimState, number>();
 const EMERGENCY_RESUPPLY_DRY_TICKS = 360;
+
+// Deterministic per-SimState trackers preventing infinite shop re-entry rerolls/stacking
+// and infinite campfire permanent reward farming.
+const shopStockCache = new WeakMap<SimState, { key: string; offers: ShopOffer[] }>();
+const shopUpgradeBuysMap = new WeakMap<SimState, ShopUpgradeCounts>();
+const campfireClaimedMap = new WeakMap<SimState, Set<string>>();
+
+function getShopUpgradeBuys(state: SimState): ShopUpgradeCounts {
+  let counts = shopUpgradeBuysMap.get(state);
+  if (!counts) {
+    counts = { maxHp: 0, dash: 0, ammoCap: 0, power: 0 };
+    shopUpgradeBuysMap.set(state, counts);
+  }
+  return counts;
+}
+
+function getCampfireClaimedSet(state: SimState): Set<string> {
+  let set = campfireClaimedMap.get(state);
+  if (!set) {
+    set = new Set<string>();
+    campfireClaimedMap.set(state, set);
+  }
+  return set;
+}
 
 function spawnArenaAmmoSupplies(
   state: SimState,
@@ -538,6 +572,8 @@ export function drainSimEvents(state: SimState): SimEvent[] {
 export function enterHub(state: SimState): SimState {
   const hubWorld = generateHubLayout();
   combatDryTicksMap.set(state, 0);
+  resetShieldDamageDebt(state);
+  resetContactCooldowns(state);
   state.screenMode = 'hub';
   state.hubPanel = 'none';
   state.paused = false;
@@ -648,8 +684,11 @@ export function enterNode(state: SimState, nodeId: string): SimState {
 
   const prevAct = state.act;
   combatDryTicksMap.set(state, 0);
+  resetShieldDamageDebt(state);
+  resetContactCooldowns(state);
   state.currentNodeId = node.id;
-  state.act = node.act;
+  // Preserve campaign Act progress when visiting the Midgard Bazaar (act0_weaponshop)
+  state.act = node.nodeType === 'shop' ? (Math.max(prevAct, node.act) as ActId) : node.act;
   state.hubPanel = 'none';
   state.paused = false;
   state.activeBossId = null;
@@ -700,7 +739,15 @@ export function enterNode(state: SimState, nodeId: string): SimState {
   if (node.nodeType === 'shop') {
     state.screenMode = 'shop';
     state.map.exitUnlocked = true;
-    state.shopOffers = generateShopOffers(state);
+    const stockKey = `${state.act}:${state.loopCount}:${state.runStats.roomsCleared}`;
+    const cached = shopStockCache.get(state);
+    if (cached && cached.key === stockKey) {
+      state.shopOffers = cached.offers;
+    } else {
+      const freshOffers = generateShopOffers(state, getShopUpgradeBuys(state));
+      shopStockCache.set(state, { key: stockKey, offers: freshOffers });
+      state.shopOffers = freshOffers;
+    }
     markNodeCleared(state, node.id);
     state.events.push({ type: 'music_change', trackKey: node.musicKey, stem: 'a' });
     return state;
@@ -1024,11 +1071,26 @@ export function buyShopOffer(state: SimState, offerId: string): boolean {
   const p = state.player;
   if (p.gold < offer.price) return false;
 
+  const upgradeBuys = getShopUpgradeBuys(state);
   if (offer.kind === 'golden_upgrade') {
     const activeWeapon = p.weapons[p.activeSlot];
     if (!activeWeapon || activeWeapon.golden) {
       return false;
     }
+  } else if (offer.kind === 'upgrade_max_hp' && upgradeBuys.maxHp >= SHOP_MAX_HP_BUY_CAP) {
+    return false;
+  } else if (offer.kind === 'upgrade_dash' && p.abilityMaxCharges >= SHOP_MAX_DASH_CHARGES) {
+    return false;
+  } else if (
+    offer.kind === 'upgrade_ammo_cap' &&
+    (p.shopAmmoCapBonus ?? 0) >= SHOP_MAX_AMMO_CAP_BONUS - 1e-6
+  ) {
+    return false;
+  } else if (
+    offer.kind === 'upgrade_power' &&
+    (p.shopCritBonus ?? 0) >= SHOP_MAX_CRIT_BONUS - 1e-6
+  ) {
+    return false;
   }
 
   p.gold -= offer.price;
@@ -1037,6 +1099,13 @@ export function buyShopOffer(state: SimState, offerId: string): boolean {
   switch (offer.kind) {
     case 'weapon': {
       const targetSlot: 0 | 1 = p.weapons[1] === null ? 1 : p.activeSlot;
+      const replaced = p.weapons[targetSlot];
+      if (replaced && replaced.mods.length > 0) {
+        // Salvage attached mods from the replaced weapon safely into the backpack
+        for (let i = 0; i < replaced.mods.length; i++) {
+          p.backpackMods.push(replaced.mods[i]);
+        }
+      }
       if (offer.weaponUniqueId !== undefined) {
         equipWeaponByUniqueId(state, offer.weaponUniqueId, targetSlot);
       }
@@ -1054,20 +1123,23 @@ export function buyShopOffer(state: SimState, offerId: string): boolean {
       break;
     }
     case 'upgrade_max_hp': {
+      upgradeBuys.maxHp += 1;
       p.maxHp += 25;
       p.hp = Math.min(p.maxHp, p.hp + 25);
       state.events.push({ type: 'pickup_collect', kind: 'hp', x: p.x, y: p.y, label: '+25 MAX HP' });
       break;
     }
     case 'upgrade_dash': {
-      p.abilityMaxCharges = Math.min(6, p.abilityMaxCharges + 1);
+      upgradeBuys.dash += 1;
+      p.abilityMaxCharges = Math.min(SHOP_MAX_DASH_CHARGES, p.abilityMaxCharges + 1);
       p.abilityCharges = p.abilityMaxCharges;
       p.abilityCooldown = 0;
       state.events.push({ type: 'pickup_collect', kind: 'xp', x: p.x, y: p.y, label: '+1 DASH CHARGE' });
       break;
     }
     case 'upgrade_ammo_cap': {
-      p.shopAmmoCapBonus = (p.shopAmmoCapBonus ?? 0) + 0.3;
+      upgradeBuys.ammoCap += 1;
+      p.shopAmmoCapBonus = Math.min(SHOP_MAX_AMMO_CAP_BONUS, (p.shopAmmoCapBonus ?? 0) + 0.3);
       const upgradedCaps = buildMaxAmmoTuple(state.skillRanks, p.shopAmmoCapBonus);
       for (let a = 1; a <= 5; a++) {
         const idx = a as AmmoType;
@@ -1078,7 +1150,8 @@ export function buyShopOffer(state: SimState, offerId: string): boolean {
       break;
     }
     case 'upgrade_power': {
-      p.shopCritBonus = (p.shopCritBonus ?? 0) + 0.1;
+      upgradeBuys.power += 1;
+      p.shopCritBonus = Math.min(SHOP_MAX_CRIT_BONUS, (p.shopCritBonus ?? 0) + 0.1);
       p.powerCharge = p.powerChargeRequired;
       state.events.push({ type: 'pickup_collect', kind: 'gold', x: p.x, y: p.y, label: '+10% CRIT · FULL PWR' });
       break;
@@ -1120,9 +1193,23 @@ export function useCampfireAction(
   action: 'heal' | 'ammo' | 'upgrade' | 'skill',
 ): boolean {
   const p = state.player;
+  const claimed = getCampfireClaimedSet(state);
+  const rewardKey = `${state.loopCount}:${state.currentNodeId}:${action}`;
+
+  if ((action === 'skill' || action === 'upgrade') && claimed.has(rewardKey)) {
+    state.events.push({
+      type: 'floating_text',
+      x: p.x,
+      y: p.y - 16,
+      text: 'ALREADY CLAIMED',
+      color: '#ff9f1c',
+    });
+    return false;
+  }
 
   switch (action) {
     case 'heal': {
+      resetShieldDamageDebt(state);
       p.hp = p.maxHp;
       p.shield = p.maxShield;
       state.events.push({ type: 'floating_text', x: p.x, y: p.y - 16, text: 'RESTED: FULL HP!', color: '#52b788' });
@@ -1137,6 +1224,7 @@ export function useCampfireAction(
       break;
     }
     case 'upgrade': {
+      claimed.add(rewardKey);
       const upgraded = upgradeWeaponGolden(state, p.activeSlot, true);
       if (!upgraded) {
         const bonusMod = pickRandomModForNode(state);
@@ -1152,6 +1240,7 @@ export function useCampfireAction(
       break;
     }
     case 'skill': {
+      claimed.add(rewardKey);
       p.skillPoints += 1;
       state.events.push({ type: 'floating_text', x: p.x, y: p.y - 16, text: '+1 SKILL POINT!', color: '#ffd700' });
       break;
@@ -1172,6 +1261,9 @@ export function useCampfireAction(
  */
 export function startNextLoop(state: SimState): SimState {
   state.loopCount += 1;
+  shopStockCache.delete(state);
+  resetShieldDamageDebt(state);
+  resetContactCooldowns(state);
   state.clearedNodeIds = ['act0_hub'];
   state.unlockedNodeIds = ['act0_hub', 'act0_weaponshop', 'act0_easytraining', 'act1_canyon'];
 
@@ -1472,6 +1564,9 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
   // Handle pause toggle
   if (input.pausePressed && (state.screenMode === 'combat' || state.screenMode === 'hub')) {
     state.paused = !state.paused;
+    if (state.paused) {
+      state.player.modDetach = null;
+    }
   }
 
   // Tick Loki commentary toast countdown
@@ -1488,12 +1583,18 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
     (state.screenMode !== 'combat' && state.screenMode !== 'hub') ||
     (state.screenMode === 'hub' && state.hubPanel !== 'none')
   ) {
+    if (state.paused || state.screenMode !== 'combat' || !input.detachModHeld) {
+      state.player.modDetach = null;
+    }
     return state;
   }
 
   // Micro-hitstop freeze frames for heavy crits, explosive kills, & boss phase shifts
   // Buffer any edge-triggered inputs pressed during hitstop so actions are never dropped.
   if (state.hitstopTicks > 0) {
+    if (!input.detachModHeld) {
+      state.player.modDetach = null;
+    }
     const buf = state.player.bufferedInput;
     if (input.firePrimaryPressed) buf.fire = INPUT_BUFFER_TICKS;
     if (input.abilityPressed) buf.ability = INPUT_BUFFER_TICKS;
@@ -1523,6 +1624,7 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
 
   // 0. Deliberate Bifrost Port-In arrival beat & Exit Hatch dive-out wipe
   if (state.screenMode === 'combat' && state.roomTransition) {
+    p.modDetach = null;
     const rt = state.roomTransition;
     rt.ticksElapsed += 1;
     const aimDxT = input.aimWorldX - p.x;
@@ -1621,7 +1723,9 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
 
   // Passive shield regeneration & Endless/Recycler ammo regeneration
   if (p.maxShield > 0 && p.shield < p.maxShield && state.tick % 90 === 0 && p.iframes === 0) {
+    const prevShield = p.shield;
     p.shield = Math.min(p.maxShield, p.shield + 2);
+    recordShieldRegen(state, p.shield - prevShield);
   }
   if (activeStats.passiveAmmoRegen > 0 && activeDef.ammoType !== 0) {
     const interval = Math.max(10, Math.round(60 / activeStats.passiveAmmoRegen));
@@ -1648,13 +1752,13 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
   let moveSpeed = outcast.moveSpeed * skillSpeedMult * activeStats.speedMult;
 
   if (p.outcastId === 'leifi' && p.abilityActiveTicks > 0 && p.powerActiveTicks <= 0) {
-    moveSpeed *= 0.65; // Horn Shield moves steadier while invulnerable
+    moveSpeed *= 0.78; // Horn Shield moves steadier while invulnerable
   } else if (p.outcastId === 'leifi' && p.powerActiveTicks > 0) {
     moveSpeed *= 1.65; // Trample Charge high-speed stampede
   } else if (p.speedBonusTicks > 0) {
     const overdriveBonus =
       p.outcastId === 'stellan'
-        ? getSkillEffectValue(state.skillRanks, 'overdrive_speed_mult', 1.25)
+        ? getSkillEffectValue(state.skillRanks, 'overdrive_speed_mult', 1.15)
         : 1.28;
     moveSpeed *= overdriveBonus;
   }
@@ -1755,27 +1859,45 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
   // Prolonged-combat dry-lock safeguard: if ALL equipped weapon slots stay dry for 6s in combat,
   // drop a tactical Outpost Emergency Ammo Supply pack nearby so ammo softlocks are impossible.
   if (state.screenMode === 'combat' && state.enemies.length > 0) {
+    const getSlotEffectiveAmmoCost = (slot: 0 | 1): number => {
+      const w = p.weapons[slot];
+      if (!w) return 0;
+      const d = getWeaponDef(w.uniqueId);
+      if (d.ammoType === 0) return 0;
+      if (slot === p.activeSlot) return Math.max(1, activeStats.ammoCost);
+      return Math.max(
+        1,
+        computeEffectiveWeaponStats(d, w.mods, w.golden, state.skillRanks).ammoCost,
+      );
+    };
     const canFireSlot = (slot: 0 | 1): boolean => {
       const w = p.weapons[slot];
       if (!w) return false;
       const d = getWeaponDef(w.uniqueId);
-      return d.ammoType === 0 || p.ammo[d.ammoType] >= Math.max(1, d.ammoCost);
+      return d.ammoType === 0 || p.ammo[d.ammoType] >= getSlotEffectiveAmmoCost(slot);
     };
     if (!canFireSlot(0) && !canFireSlot(1)) {
       const nextDry = (combatDryTicksMap.get(state) ?? 0) + 1;
       if (nextDry >= EMERGENCY_RESUPPLY_DRY_TICKS) {
         combatDryTicksMap.set(state, 0);
-        const targetDef =
+        const targetSlot: 0 | 1 | null =
           activeDef.ammoType !== 0
-            ? activeDef
-            : p.weapons[1]
-              ? getWeaponDef(p.weapons[1].uniqueId)
-              : null;
-        if (targetDef && targetDef.ammoType !== 0) {
+            ? p.activeSlot
+            : p.weapons[1] && getWeaponDef(p.weapons[1].uniqueId).ammoType !== 0
+              ? 1
+              : p.weapons[0] && getWeaponDef(p.weapons[0].uniqueId).ammoType !== 0
+                ? 0
+                : null;
+        const targetDef =
+          targetSlot !== null && p.weapons[targetSlot]
+            ? getWeaponDef(p.weapons[targetSlot]!.uniqueId)
+            : null;
+        if (targetSlot !== null && targetDef && targetDef.ammoType !== 0) {
           const aType = targetDef.ammoType;
+          const effCost = getSlotEffectiveAmmoCost(targetSlot);
           const value = Math.max(
             24,
-            targetDef.ammoCost * 2,
+            effCost * 2,
             Math.round(p.maxAmmo[aType] * 0.3),
           );
           const dropX = p.x + Math.cos(p.aimAngle + Math.PI * 0.5) * 26;
