@@ -892,6 +892,7 @@ describe('Wave 1A Track 5 & Blood — Hub Layout, Stale Toast Clearing & Crimson
 
     // Place enemy directly in front of player and fire kinetic starting weapon
     enterNode(state, 'act1_canyon');
+    state.roomTransition = null;
     const target = state.enemies.find((e) => e.defId === 'bandit' || e.defId === 'wolf') ?? state.enemies[0];
     target.defId = 'bandit';
     target.x = state.player.x + 28;

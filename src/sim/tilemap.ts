@@ -12,8 +12,8 @@ import {
 } from '../contracts/index.js';
 import { getBiomePalette } from '../data/index.js';
 
-export const DEFAULT_DESTRUCTIBLE_WALL_HP = 70;
-export const DEFAULT_COVER_CRATE_HP = 35;
+export const DEFAULT_DESTRUCTIBLE_WALL_HP = 78;
+export const DEFAULT_COVER_CRATE_HP = 52;
 
 export function createEmptyTileMap(
   width: number,

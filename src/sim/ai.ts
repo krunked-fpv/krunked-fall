@@ -29,28 +29,52 @@ import { computeRunModifiers } from './modGraph.js';
 import { nextInt, nextRange, pick } from './rng.js';
 import { damageTilesInRadius } from './tilemap.js';
 
-export const ENEMY_ALERT_LOS_RANGE = 220;
-export const ENEMY_SNIPER_ALERT_LOS_RANGE = 265;
-export const ENEMY_ALERT_PROXIMITY_RANGE = 128;
-export const ENEMY_DEAGGRO_RANGE = 360;
+export const ENEMY_ALERT_LOS_RANGE = 192;
+export const ENEMY_SNIPER_ALERT_LOS_RANGE = 240;
+export const ENEMY_ALERT_PROXIMITY_RANGE = 104;
+export const ENEMY_CHAIN_AGGRO_RANGE = 58;
+export const ENEMY_DEAGGRO_RANGE = 310;
 export const ENEMY_AIM_LOCK_PROGRESS = 0.7;
 
 const ENEMY_PROJECTILE_LIFE_TICKS = 145;
-const SNIPER_TELEGRAPH_TICKS = 44;
-const BOMBER_TELEGRAPH_TICKS = 28;
-const CHARGER_TELEGRAPH_TICKS = 28;
+export const SNIPER_TELEGRAPH_TICKS = 52;
+export const BOMBER_TELEGRAPH_TICKS = 34;
+export const CHARGER_TELEGRAPH_TICKS = 36;
 
 export function getRangedTelegraphTicks(def: Pick<EnemyDef, 'archetype' | 'actMin'>): number {
   switch (def.archetype) {
     case 'giant':
-      return 28;
+      return 36;
     case 'summoner':
-      return 26;
+      return 34;
     case 'rusher':
     case 'flier':
-      return 20;
+      return 28;
     default:
-      return def.actMin <= 1 ? 24 : def.actMin === 2 ? 21 : 19;
+      return def.actMin <= 1 ? 32 : def.actMin === 2 ? 29 : 26;
+  }
+}
+
+/**
+ * Advances gentle idle animation while holding all enemies and bosses calm,
+ * un-aggroed, and unable to attack during Bifrost port-in / port-out beats.
+ */
+export function stepEnemiesCalmIdle(state: SimState): void {
+  for (let i = 0; i < state.enemies.length; i++) {
+    const e = state.enemies[i];
+    if (e.hp <= 0) continue;
+    e.prevX = e.x;
+    e.prevY = e.y;
+    e.vx *= 0.6;
+    e.vy *= 0.6;
+    if (Math.abs(e.vx) < 0.04) e.vx = 0;
+    if (Math.abs(e.vy) < 0.04) e.vy = 0;
+    if (e.hitFlashTicks > 0) e.hitFlashTicks -= 1;
+    e.animTimer += 1;
+    if (e.animTimer >= 12) {
+      e.animTimer = 0;
+      e.animFrame = (e.animFrame + 1) % 4;
+    }
   }
 }
 
@@ -313,8 +337,8 @@ export function stepEnemies(state: SimState): void {
               e,
               p,
               angleToPlayer,
-              scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 42),
-              22,
+              scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 54),
+              36,
               (aim) => {
                 fireEnemyShot(state, e, aim, def.projectileSpeed || 3.0, projDmg, e.tintColor, elemOpts);
               },
@@ -345,8 +369,8 @@ export function stepEnemies(state: SimState): void {
               e,
               p,
               angleToPlayer,
-              scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 35),
-              24,
+              scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 48),
+              38,
               (aim) => {
                 if (def.id === 'bandit_shotgunner' || def.archetype === 'mimic') {
                   for (let s = -1; s <= 1; s++) {
@@ -409,8 +433,8 @@ export function stepEnemies(state: SimState): void {
               e.bossTelegraph = null;
               e.telegraphTotal = 0;
               e.aiState = 'chase';
-              e.recoveryTicks = 30;
-              e.attackCooldown = scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 65);
+              e.recoveryTicks = 44;
+              e.attackCooldown = scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 78);
             }
           } else {
             if (dist < 145) {
@@ -524,8 +548,8 @@ export function stepEnemies(state: SimState): void {
               e.vx *= 0.2;
               e.vy *= 0.2;
               e.aiState = 'chase';
-              e.recoveryTicks = 38;
-              e.attackCooldown = scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 60);
+              e.recoveryTicks = 54;
+              e.attackCooldown = scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 74);
             }
           } else {
             desiredVx = (dx / dist) * moveSpeed;
@@ -556,8 +580,8 @@ export function stepEnemies(state: SimState): void {
               e,
               p,
               angleToPlayer,
-              scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 38),
-              18,
+              scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 50),
+              32,
               (aim) => {
                 if (def.id === 'mil_artillery' || def.id === 'supertorch' || def.id === 'shrine_sentinel') {
                   for (let s = -1; s <= 1; s++) {
@@ -607,8 +631,8 @@ export function stepEnemies(state: SimState): void {
               e,
               p,
               angleToPlayer,
-              scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 58),
-              28,
+              scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 70),
+              42,
               (aim) => {
                 if (state.enemies.length < 26 && state.tick % 2 === 0) {
                   const node = getOverworldNode(state.currentNodeId);
@@ -650,8 +674,8 @@ export function stepEnemies(state: SimState): void {
               e,
               p,
               angleToPlayer,
-              scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 54),
-              28,
+              scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 68),
+              44,
               (aim) => {
                 for (let s = -2; s <= 2; s++) {
                   fireEnemyShot(state, e, aim + s * 0.19, def.projectileSpeed || 3.6, projDmg, e.tintColor, {
@@ -678,8 +702,8 @@ export function stepEnemies(state: SimState): void {
               e,
               p,
               angleToPlayer,
-              scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 42),
-              20,
+              scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 54),
+              34,
               (aim) => {
                 fireEnemyShot(state, e, aim, def.projectileSpeed || 3.6, projDmg, e.tintColor, elemOpts);
               },
@@ -744,8 +768,8 @@ export function stepEnemies(state: SimState): void {
         e.vx *= 0.15;
         e.vy *= 0.15;
         e.aiState = 'chase';
-        e.recoveryTicks = 44; // Extra stun punish window when baited into a wall
-        e.attackCooldown = scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 62);
+        e.recoveryTicks = 62; // Extra stun punish window when baited into a wall
+        e.attackCooldown = scaledPostFireCooldown(def.fireCooldownTicks, runMods.enemySpeedMult, 78);
       }
     } else if (e.aiState === 'telegraph') {
       // Plant feet visibly during pre-fire windup while still resisting exact overlap

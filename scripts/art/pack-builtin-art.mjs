@@ -904,8 +904,16 @@ function resolveOverworldActPath(inputDir, actNum) {
   throw new Error(`Missing kf1x-overworld-act${actNum}.{png,jpeg,jpg} in ${inputDir}`);
 }
 
+function resolveSheetPath(inputDir, stem) {
+  for (const candidate of [`${stem}.png`, `${stem}.jpeg`, `${stem}.jpg`]) {
+    const full = path.join(inputDir, candidate);
+    if (fs.existsSync(full)) return full;
+  }
+  throw new Error(`Missing ${stem}.{png,jpeg,jpg} in ${inputDir}`);
+}
+
 function loadLogicalGrid(inputDir, fileName, gridW, gridH) {
-  const fullPath = path.join(inputDir, fileName);
+  const fullPath = path.isAbsolute(fileName) ? fileName : path.join(inputDir, fileName);
   if (!fs.existsSync(fullPath)) {
     throw new Error(`Missing source sheet: ${fullPath}`);
   }
@@ -1287,6 +1295,25 @@ function buildPixelWarhammerSurface() {
     prop_cactus: hubPropsGrid[1][3],
   };
 
+  // 8. Non-Box Pickups, Loot & Emerald Exit Floor Hatch (128x72 logical grid, 4x2)
+  const pickupsSheetPath = resolveSheetPath(inputDir, 'kf1x-pickups-loot');
+  const pickupsGrid = segmentGridByGutters(
+    loadLogicalGrid(inputDir, pickupsSheetPath, 128, 72),
+    2,
+    4,
+    'kf1x-pickups-loot',
+  );
+  const rawPickups = {
+    pickup_hp: pickupsGrid[0][0],
+    pickup_gold: pickupsGrid[0][1],
+    pickup_xp: pickupsGrid[0][2],
+    pickup_ammo: pickupsGrid[0][3],
+    pickup_mod: pickupsGrid[1][0],
+    prop_exit_hatch: pickupsGrid[1][1],
+    pickup_power: pickupsGrid[1][2],
+    pickup_satchel: pickupsGrid[1][3],
+  };
+
   // Collect atlas sprite definitions
   const spriteDefs = [];
   const frameEntries = [];
@@ -1506,6 +1533,74 @@ function buildPixelWarhammerSurface() {
     31,
   );
 
+  // Wave 4B Non-Box Pickups & Open Emerald Floor Hatch (1:1 native 128x72 pixel grid — zero broken outlines)
+  const hpBase = rawPickups.pickup_hp;
+  const hpGlow = makeHuePulseFrame(hpBase, (h, s, l) => (h <= 18 || h >= 338) && s > 0.35 && l > 0.25, 0.08, 1.08);
+  addSprite('pickup_hp', [hpBase, hpGlow], Math.floor(hpBase.width / 2), hpBase.height - 2);
+
+  const goldBase = rawPickups.pickup_gold;
+  const goldGlow = makeHuePulseFrame(goldBase, (h, s, l) => h >= 32 && h <= 62 && s > 0.45 && l > 0.35, 0.09, 1.08);
+  addSprite('pickup_gold', [goldBase, goldGlow], Math.floor(goldBase.width / 2), goldBase.height - 2);
+
+  const xpBase = rawPickups.pickup_xp;
+  const xpGlow = makeHuePulseFrame(xpBase, (h, s, l) => h >= 172 && h <= 212 && s > 0.38 && l > 0.28, 0.1, 1.1, -3);
+  addSprite('pickup_xp', [xpBase, xpGlow], Math.floor(xpBase.width / 2), xpBase.height - 2);
+
+  const ammoBase = rawPickups.pickup_ammo;
+  const ammoGlow = makeHuePulseFrame(ammoBase, (h, s, l) => h >= 32 && h <= 58 && s > 0.42 && l > 0.34, 0.08, 1.08);
+  addSprite('pickup_ammo', [ammoBase, ammoGlow], Math.floor(ammoBase.width / 2), ammoBase.height - 2);
+
+  const modBase = rawPickups.pickup_mod;
+  const modGlow = makeHuePulseFrame(
+    modBase,
+    (h, s, l) => ((h >= 165 && h <= 215) || (h >= 275 && h <= 332) || (h >= 34 && h <= 62)) && s > 0.38 && l > 0.3,
+    0.1,
+    1.12,
+  );
+  addSprite('pickup_mod', [modBase, modGlow], Math.floor(modBase.width / 2), modBase.height - 2);
+
+  const hatchBase = rawPickups.prop_exit_hatch;
+  const isEmeraldSwirl = (h, s, l) => h >= 108 && h <= 172 && s > 0.32 && l > 0.24;
+  // Center pivot on the swirling emerald vortex well beneath the hinged open trapdoor lid
+  let emeraldSumX = 0;
+  let emeraldSumY = 0;
+  let emeraldCount = 0;
+  for (let y = 0; y < hatchBase.height; y++) {
+    for (let x = 0; x < hatchBase.width; x++) {
+      const idx = (y * hatchBase.width + x) * 4;
+      if (hatchBase.data[idx + 3] < ALPHA_CUTOFF) continue;
+      const [h, s, l] = rgbToHsl(hatchBase.data[idx], hatchBase.data[idx + 1], hatchBase.data[idx + 2]);
+      if (isEmeraldSwirl(h, s, l) && l > 0.36) {
+        emeraldSumX += x;
+        emeraldSumY += y;
+        emeraldCount++;
+      }
+    }
+  }
+  const hatchOx = emeraldCount > 0 ? Math.round(emeraldSumX / emeraldCount) : Math.floor(hatchBase.width / 2);
+  const hatchOy = emeraldCount > 0 ? Math.round(emeraldSumY / emeraldCount) : Math.round(hatchBase.height * 0.72);
+  const hatchFrames = [
+    hatchBase,
+    makeHuePulseFrame(hatchBase, isEmeraldSwirl, 0.06, 1.08, -4),
+    makeHuePulseFrame(hatchBase, isEmeraldSwirl, 0.12, 1.14, -8),
+    makeHuePulseFrame(hatchBase, isEmeraldSwirl, 0.05, 1.06, 3),
+  ];
+  addSprite('prop_exit_hatch', hatchFrames, hatchOx, hatchOy);
+
+  const powerBase = rawPickups.pickup_power;
+  const powerGlow = makeHuePulseFrame(powerBase, (h, s, l) => h >= 18 && h <= 64 && s > 0.45 && l > 0.34, 0.1, 1.12);
+  addSprite('pickup_power', [powerBase, powerGlow], Math.floor(powerBase.width / 2), powerBase.height - 2);
+
+  const satchelBase = rawPickups.pickup_satchel;
+  addSprite('pickup_satchel', [satchelBase], Math.floor(satchelBase.width / 2), satchelBase.height - 2);
+
+  console.log(
+    `  pickups/hatch: hp=${hpBase.width}x${hpBase.height}, gold=${goldBase.width}x${goldBase.height}, ` +
+      `xp=${xpBase.width}x${xpBase.height}, ammo=${ammoBase.width}x${ammoBase.height}, ` +
+      `mod=${modBase.width}x${modBase.height}, hatch=${hatchBase.width}x${hatchBase.height} (pivot ${hatchOx},${hatchOy}), ` +
+      `power=${powerBase.width}x${powerBase.height}, satchel=${satchelBase.width}x${satchelBase.height}`,
+  );
+
   console.log(
     `  props/hub: car=${car.width}x${car.height}, chest=${chestClosed.width}x${chestClosed.height}, barrel=${barrel.width}x${barrel.height}, ` +
       `loki=${rawProps.hub_loki.width}x${rawProps.hub_loki.height}, ygg=${rawProps.hub_yggdrasil.width}x${rawProps.hub_yggdrasil.height}, jotunn=${rawProps.hub_jotunn.width}x${rawProps.hub_jotunn.height}, ` +
@@ -1599,6 +1694,7 @@ function buildPixelWarhammerSurface() {
     enemy_skull_trooper: 'enemy_skeleton',
     enemy_frost_construct: 'enemy_snowman',
     enemy_security_drone: 'enemy_flier',
+    tile_exit_hatch: 'prop_exit_hatch',
   });
 
   const manifest = {

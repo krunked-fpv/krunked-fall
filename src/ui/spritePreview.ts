@@ -407,10 +407,40 @@ export function getEnemyPortraitUrl(
   return getSpriteDataUrl(spriteKey, size, size, { tintHex, padding: 2 });
 }
 
+export const BUILTIN_PICKUP_SPRITE_KEYS = {
+  hp: 'pickup_hp',
+  gold: 'pickup_gold',
+  satchel: 'pickup_satchel',
+  xp: 'pickup_xp',
+  ammo: 'pickup_ammo',
+  power: 'pickup_power',
+  mod: 'pickup_mod',
+  exit_hatch: 'prop_exit_hatch',
+} as const;
+
+export type PickupPreviewKind = keyof typeof BUILTIN_PICKUP_SPRITE_KEYS;
+
+export function resolvePickupPreviewKey(
+  kind: PickupPreviewKind | string,
+  opts: { value?: number; ammoType?: AmmoType } = {},
+): string {
+  if (kind === 'gold' && (opts.value ?? 0) >= 25) return BUILTIN_PICKUP_SPRITE_KEYS.satchel;
+  if (kind === 'ammo' && opts.ammoType === 4) return BUILTIN_PICKUP_SPRITE_KEYS.power;
+  if (kind in BUILTIN_PICKUP_SPRITE_KEYS) {
+    return BUILTIN_PICKUP_SPRITE_KEYS[kind as PickupPreviewKind];
+  }
+  return kind;
+}
+
 export function getPickupSpriteUrl(
   key: string,
   size = 32,
   tintHex?: string,
+  frameIndex = 0,
 ): string {
-  return getSpriteDataUrl(key, size, size, { tintHex, padding: 2 });
+  return getSpriteDataUrl(resolvePickupPreviewKey(key), size, size, {
+    frameIndex,
+    tintHex,
+    padding: 2,
+  });
 }

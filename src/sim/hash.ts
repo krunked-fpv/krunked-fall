@@ -94,6 +94,17 @@ export function hashSimState(state: SimState): string {
   h = mixStringList(h, state.unlockedNodeIds);
   h = mixStringList(h, state.activeModifiers);
   h = mixString(h, state.activeBossId ?? '');
+  h = mixU32(h, state.exitDwellTicks ?? 0);
+  h = mixU32(h, state.stageBannerTicks ?? 0);
+  if (state.roomTransition) {
+    h = mixByte(h, 1);
+    h = mixString(h, state.roomTransition.phase);
+    h = mixU32(h, state.roomTransition.ticksElapsed);
+    h = mixU32(h, state.roomTransition.durationTicks);
+    h = mixString(h, state.roomTransition.destination ?? '');
+  } else {
+    h = mixByte(h, 0);
+  }
   h = mixByte(h, state.godMode ? 1 : 0);
   h = mixU32(h, state.nextEntityId);
 
@@ -143,6 +154,7 @@ export function hashSimState(state: SimState): string {
   h = mixU32(h, p.powerActiveTicks);
   h = mixU32(h, p.iframes);
   h = mixU32(h, p.dashTicks);
+  h = mixU32(h, p.postDashBonusTicks ?? 0);
   h = mixByte(h, p.isInvisible ? 1 : 0);
   h = mixByte(h, p.isInvulnerable ? 1 : 0);
   h = mixU32(h, p.kills);

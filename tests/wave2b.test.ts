@@ -109,6 +109,7 @@ describe('Wave 2B — Illustrated Norse Overworld, Krunked Finale, CRT Summary &
       const state = createInitialSimState(seed, 'britta');
       state.godMode = true;
       enterNode(state, 'act3_shrine');
+      state.roomTransition = null;
       expect(verifyMapConnectivity(state.map)).toBe(true);
       expect(state.map.exitKind).toBe('end_run');
       expect(state.map.exitUnlocked).toBe(false);

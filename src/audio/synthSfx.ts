@@ -1704,4 +1704,115 @@ export class SynthSfxEngine {
 
     return 0.16;
   }
+
+  public playBifrostPortIn(dest: AudioNode, opts: SfxPlayOptions = {}): number {
+    const ctx = this.ctx;
+    if (!ctx) return 0;
+    const now = ctx.currentTime;
+    const pitch = clamp(opts.pitch ?? 1, 0.75, 1.35);
+    const vol = clamp(opts.volume ?? 0.9, 0.05, 1.4);
+
+    // 1. Descending crystalline rainbow-bridge beam sweep
+    const noise = this.createNoiseSource(ctx, false);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.setValueAtTime(3.6, now);
+    bp.frequency.setValueAtTime(3400 * pitch, now);
+    bp.frequency.exponentialRampToValueAtTime(520 * pitch, now + 0.42);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, now);
+    nGain.gain.linearRampToValueAtTime(0.28 * vol, now + 0.04);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+    noise.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(dest);
+    noise.start(now);
+    noise.stop(now + 0.5);
+
+    // 2. Ground pad warm sub arrival thump
+    const sub = ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(165 * pitch, now);
+    sub.frequency.exponentialRampToValueAtTime(48 * pitch, now + 0.28);
+    const sGain = ctx.createGain();
+    sGain.gain.setValueAtTime(0.42 * vol, now);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+    sub.connect(sGain);
+    sGain.connect(dest);
+    sub.start(now);
+    sub.stop(now + 0.34);
+
+    // 3. Shimmering Norse Bifrost chime arpeggio (D5 -> A5 -> E6 -> F#6)
+    const notes = [587.33, 880.0, 1318.51, 1479.98];
+    notes.forEach((hz, idx) => {
+      const t = now + idx * 0.055;
+      const osc = ctx.createOscillator();
+      osc.type = idx % 2 === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(hz * pitch, t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime((idx === 0 ? 0.2 : 0.14) * vol, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
+      osc.connect(g);
+      g.connect(dest);
+      osc.start(t);
+      osc.stop(t + 0.45);
+    });
+
+    return 0.65;
+  }
+
+  public playBifrostPortOut(dest: AudioNode, opts: SfxPlayOptions = {}): number {
+    const ctx = this.ctx;
+    if (!ctx) return 0;
+    const now = ctx.currentTime;
+    const pitch = clamp(opts.pitch ?? 1, 0.75, 1.35);
+    const vol = clamp(opts.volume ?? 0.88, 0.05, 1.4);
+
+    // 1. Iron hatch descent thud
+    const sub = ctx.createOscillator();
+    sub.type = 'triangle';
+    sub.frequency.setValueAtTime(135 * pitch, now);
+    sub.frequency.exponentialRampToValueAtTime(42 * pitch, now + 0.2);
+    const sGain = ctx.createGain();
+    sGain.gain.setValueAtTime(0.36 * vol, now);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    sub.connect(sGain);
+    sGain.connect(dest);
+    sub.start(now);
+    sub.stop(now + 0.24);
+
+    // 2. Ascending emerald beam sweep
+    const sweep = ctx.createOscillator();
+    sweep.type = 'sine';
+    sweep.frequency.setValueAtTime(320 * pitch, now + 0.02);
+    sweep.frequency.exponentialRampToValueAtTime(1280 * pitch, now + 0.36);
+    const swGain = ctx.createGain();
+    swGain.gain.setValueAtTime(0.001, now + 0.02);
+    swGain.gain.linearRampToValueAtTime(0.24 * vol, now + 0.08);
+    swGain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+    sweep.connect(swGain);
+    swGain.connect(dest);
+    sweep.start(now + 0.02);
+    sweep.stop(now + 0.42);
+
+    // 3. Filtered rising air shimmer
+    const air = this.createNoiseSource(ctx, false);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.setValueAtTime(2.8, now);
+    bp.frequency.setValueAtTime(480 * pitch, now);
+    bp.frequency.exponentialRampToValueAtTime(2800 * pitch, now + 0.36);
+    const aGain = ctx.createGain();
+    aGain.gain.setValueAtTime(0.001, now);
+    aGain.gain.linearRampToValueAtTime(0.22 * vol, now + 0.07);
+    aGain.gain.exponentialRampToValueAtTime(0.001, now + 0.39);
+    air.connect(bp);
+    bp.connect(aGain);
+    aGain.connect(dest);
+    air.start(now);
+    air.stop(now + 0.41);
+
+    return 0.45;
+  }
 }

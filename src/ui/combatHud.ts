@@ -45,6 +45,7 @@ import {
 import {
   getLokiPortraitUrl,
   getOutcastPortraitUrl,
+  getPickupSpriteUrl,
   getSpritePreviewVersion,
   getWeaponThumbUrl,
 } from './spritePreview.js';
@@ -122,6 +123,7 @@ export class CombatHud {
   private readonly powerText: HTMLElement;
 
   // Top-Right sleek gold + stage/foe tag (+ touch-only quick actions)
+  private readonly goldIconImg: HTMLImageElement | null;
   private readonly goldValEl: HTMLElement;
   private readonly stageTextEl: HTMLElement;
   private readonly foesTextEl: HTMLElement;
@@ -143,6 +145,13 @@ export class CombatHud {
   private readonly clearBannerEl: HTMLElement;
   private readonly clearBannerTitle: HTMLElement;
   private readonly clearBannerSub: HTMLElement;
+  private readonly stageIntroEl: HTMLElement;
+  private readonly stageIntroActEl: HTMLElement;
+  private readonly stageIntroTitleEl: HTMLElement;
+  private readonly exitIrisEl: HTMLElement;
+  private readonly exitIrisTop: HTMLElement;
+  private readonly exitIrisBottom: HTMLElement;
+  private readonly exitIrisSeam: HTMLElement;
   private lastExitRoomKey = '';
   private lastExitUnlocked = false;
   private clearBannerUntilMs = 0;
@@ -367,10 +376,24 @@ export class CombatHud {
 
     const goldWrap = document.createElement('span');
     goldWrap.className = 'kf-hud-gold';
-    const coinDot = document.createElement('span');
-    coinDot.className = 'kf-coin-pip';
+    const coinImg = document.createElement('img');
+    coinImg.width = 16;
+    coinImg.height = 16;
+    coinImg.className = 'kf-pixel-img kf-hud-coin-img';
+    coinImg.alt = '';
+    const initCoinUrl = getPickupSpriteUrl('pickup_gold', 16);
+    if (initCoinUrl) {
+      coinImg.src = initCoinUrl;
+      this.goldIconImg = coinImg;
+      goldWrap.appendChild(coinImg);
+    } else {
+      const coinDot = document.createElement('span');
+      coinDot.className = 'kf-coin-pip';
+      this.goldIconImg = null;
+      goldWrap.appendChild(coinDot);
+    }
     this.goldValEl = document.createElement('strong');
-    goldWrap.append(coinDot, this.goldValEl);
+    goldWrap.appendChild(this.goldValEl);
 
     const sep = document.createElement('span');
     sep.className = 'kf-hud-sep';
@@ -532,6 +555,40 @@ export class CombatHud {
     detachTrack.appendChild(this.detachFillEl);
     this.detachBarEl.append(this.detachLabelEl, detachTrack);
 
+    // Centered upper-third Bifrost Stage Intro Banner (ACT I · BANDIT CANYON)
+    this.stageIntroEl = document.createElement('div');
+    this.stageIntroEl.className = 'kf-stage-intro-banner';
+    this.stageIntroEl.dataset.testid = 'stage-intro-banner';
+    this.stageIntroEl.style.display = 'none';
+    const introRuleL = document.createElement('span');
+    introRuleL.className = 'kf-stage-intro-rule';
+    const introRuleR = document.createElement('span');
+    introRuleR.className = 'kf-stage-intro-rule';
+    const introTextWrap = document.createElement('div');
+    introTextWrap.className = 'kf-stage-intro-text';
+    this.stageIntroActEl = document.createElement('span');
+    this.stageIntroActEl.className = 'kf-stage-intro-act';
+    const introDot = document.createElement('span');
+    introDot.className = 'kf-stage-intro-dot';
+    introDot.textContent = '·';
+    this.stageIntroTitleEl = document.createElement('span');
+    this.stageIntroTitleEl.className = 'kf-stage-intro-title';
+    introTextWrap.append(this.stageIntroActEl, introDot, this.stageIntroTitleEl);
+    this.stageIntroEl.append(introRuleL, introTextWrap, introRuleR);
+
+    // Horizontal letterbox iris wipe during deliberate floor-hatch descent (`port_out`)
+    this.exitIrisEl = document.createElement('div');
+    this.exitIrisEl.className = 'kf-exit-iris';
+    this.exitIrisEl.dataset.testid = 'exit-iris-wipe';
+    this.exitIrisEl.style.display = 'none';
+    this.exitIrisTop = document.createElement('div');
+    this.exitIrisTop.className = 'kf-exit-iris-blade top';
+    this.exitIrisBottom = document.createElement('div');
+    this.exitIrisBottom.className = 'kf-exit-iris-blade bottom';
+    this.exitIrisSeam = document.createElement('div');
+    this.exitIrisSeam.className = 'kf-exit-iris-seam';
+    this.exitIrisEl.append(this.exitIrisTop, this.exitIrisBottom, this.exitIrisSeam);
+
     // Dynamic Crosshair
     this.crosshairEl = document.createElement('div');
     this.crosshairEl.className = 'kf-crosshair';
@@ -539,7 +596,7 @@ export class CombatHud {
     core.className = 'kf-crosshair-core';
     this.crosshairEl.appendChild(core);
 
-    this.root.append(tl, tr, tc, bl, bc, this.groundCardEl, this.detachBarEl);
+    this.root.append(tl, tr, tc, bl, bc, this.stageIntroEl, this.groundCardEl, this.detachBarEl, this.exitIrisEl);
     parent.append(this.root, this.crosshairEl);
   }
 
@@ -554,6 +611,8 @@ export class CombatHud {
       this.detachBarEl.style.display = 'none';
       this.clearBannerEl.style.display = 'none';
       this.clearBannerUntilMs = 0;
+      this.stageIntroEl.style.display = 'none';
+      this.exitIrisEl.style.display = 'none';
       this.lastGroundCardSig = '';
     }
   }
@@ -617,10 +676,16 @@ export class CombatHud {
 
     // Top-Left Portrait (memoized + active-pack version aware)
     const previewVer = getSpritePreviewVersion();
-    if (this.lokiToastImg && previewVer !== this.lastLokiPreviewVersion) {
+    if (previewVer !== this.lastLokiPreviewVersion) {
       this.lastLokiPreviewVersion = previewVer;
-      const freshLoki = getLokiPortraitUrl(20);
-      if (freshLoki) this.lokiToastImg.src = freshLoki;
+      if (this.lokiToastImg) {
+        const freshLoki = getLokiPortraitUrl(20);
+        if (freshLoki) this.lokiToastImg.src = freshLoki;
+      }
+      if (this.goldIconImg) {
+        const freshCoin = getPickupSpriteUrl('pickup_gold', 16);
+        if (freshCoin) this.goldIconImg.src = freshCoin;
+      }
     }
     const pSig = `${previewVer}|${p.outcastId}|${p.skinId}`;
     if (pSig !== this.lastPortraitSig) {
@@ -755,6 +820,44 @@ export class CombatHud {
       this.clearBannerEl.style.display = 'none';
     }
 
+    // Deterministic centered Stage Intro Banner driven by sim `stageBannerTicks`
+    const bannerTicks = state.stageBannerTicks ?? 0;
+    const bannerTitle = state.stageBannerTitle ?? '';
+    if (state.screenMode === 'combat' && bannerTicks > 0 && bannerTitle) {
+      const totalBanner = 126;
+      const elapsed = totalBanner - bannerTicks;
+      const inT = Math.max(0, Math.min(1, elapsed / 12));
+      const outT = Math.max(0, Math.min(1, bannerTicks / 28));
+      const opacity = Math.min(inT, outT);
+      const slideY = Math.round((1 - inT) * -12 + (1 - outT) * -6);
+      const actLabel = state.stageBannerActLabel || `ACT ${state.act}`;
+      if (this.stageIntroActEl.textContent !== actLabel) {
+        this.stageIntroActEl.textContent = actLabel;
+      }
+      if (this.stageIntroTitleEl.textContent !== bannerTitle) {
+        this.stageIntroTitleEl.textContent = bannerTitle;
+      }
+      this.stageIntroEl.style.display = 'flex';
+      this.stageIntroEl.style.opacity = opacity.toFixed(2);
+      this.stageIntroEl.style.transform = `translate3d(-50%, ${slideY}px, 0)`;
+    } else if (this.stageIntroEl.style.display !== 'none') {
+      this.stageIntroEl.style.display = 'none';
+    }
+
+    // Horizontal letterbox iris wipe synced to `roomTransition.phase === 'port_out'`
+    const rt = state.roomTransition;
+    if (state.screenMode === 'combat' && rt?.phase === 'port_out') {
+      const rawT = Math.max(0, Math.min(1, rt.ticksElapsed / Math.max(1, rt.durationTicks)));
+      const eased = rawT < 0.2 ? (rawT / 0.2) * 0.14 : 0.14 + Math.pow((rawT - 0.2) / 0.8, 1.55) * 0.86;
+      const bladePct = (eased * 50.5).toFixed(2);
+      this.exitIrisEl.style.display = 'block';
+      this.exitIrisTop.style.height = `${bladePct}%`;
+      this.exitIrisBottom.style.height = `${bladePct}%`;
+      this.exitIrisSeam.style.opacity = rawT > 0.55 ? Math.min(1, (rawT - 0.55) * 2.8).toFixed(2) : '0';
+    } else if (this.exitIrisEl.style.display !== 'none') {
+      this.exitIrisEl.style.display = 'none';
+    }
+
     // Top-Center Boss Phase 1 / Phase 2 Bar with riveted iron frame & flip flare
     const activeBoss = state.enemies.find((e) => e.isBoss && e.hp > 0);
     if (activeBoss && activeBoss.bossId) {
@@ -845,11 +948,13 @@ export class CombatHud {
 
     // Contextual Exit Prompt (suppressed while inline loot card is anchored above a pickup)
     let promptText = '';
-    if (state.map.exitUnlocked && Math.hypot(p.x - state.map.exitX, p.y - state.map.exitY) <= 44) {
+    if (!showingGroundCard && state.map.exitUnlocked && Math.hypot(p.x - state.map.exitX, p.y - state.map.exitY) <= 44) {
+      const dwell = state.exitDwellTicks ?? 0;
+      const dwellHint = dwell > 0 ? ` · ${Math.round((dwell / 33) * 100)}%` : ' (OR STAND)';
       promptText =
         state.map.exitKind === 'end_run'
-          ? `${interactTag} DESCEND END RUN HATCH → VICTORY`
-          : `${interactTag} DESCEND EXIT HATCH → OVERWORLD`;
+          ? `${interactTag} DESCEND END RUN HATCH${dwellHint}`
+          : `${interactTag} DESCEND EXIT HATCH${dwellHint}`;
     } else if (!showingGroundCard && nearestFloor) {
       if (nearestFloor.kind === 'weapon' && nearestFloor.weaponUniqueId !== undefined) {
         const wDef = getWeaponDef(nearestFloor.weaponUniqueId);
@@ -1100,11 +1205,15 @@ export class CombatHud {
           ? `<span class="kf-gc-prompt attach"><em>${interactTag}</em> ATTACH TO ${activeDef.name} (${activeWep.mods.length}/${modLimit})</span>`
           : `<span class="kf-gc-prompt full">SOCKETS FULL · <em>${detachTag}</em> TO DETACH · <em>${benchTag}</em> BENCH</span>`;
 
+        const modSpriteUrl = getPickupSpriteUrl('pickup_mod', 28);
+        const modIconHtml = modSpriteUrl
+          ? `<div class="kf-gc-thumb mod"><img class="kf-pixel-img" src="${modSpriteUrl}" width="26" height="26" alt=""></div>`
+          : renderModCategoryEmblem(mDef.category, 22, mDef.tier);
         this.groundCardEl.dataset.cardKind = 'mod';
         this.groundCardEl.style.borderColor = catVis.borderTint;
         this.groundCardEl.innerHTML = `
           <div class="kf-gc-head">
-            ${renderModCategoryEmblem(mDef.category, 19, mDef.tier)}
+            ${modIconHtml}
             <div class="kf-gc-title-col">
               <div class="kf-gc-name" style="color:${catVis.color};">ADD ${mDef.name}?</div>
               <div class="kf-gc-meta">

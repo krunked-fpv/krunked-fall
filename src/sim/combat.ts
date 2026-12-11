@@ -55,6 +55,11 @@ export const MAX_ENEMIES = 64;
 export const MAX_PICKUPS = 96;
 export const FLOOR_INTERACT_RADIUS = 24;
 export const MOD_DETACH_HOLD_TICKS = 27; // 0.45s at 60 Hz
+export const MELEE_DEFLECT_DAMAGE_MULT = 2.0;
+export const MELEE_DEFLECT_STAGGER_TICKS = 18;
+export const TACTICAL_POST_DASH_MULT = 1.28;
+export const TACTICAL_FLANK_MULT = 1.25;
+const CHAIN_AGGRO_RANGE = 58;
 
 // Pure per-instance tracking (GC'd automatically, deterministic per run)
 const projectileHitSets = new WeakMap<ProjectileState, Set<number>>();
@@ -311,6 +316,7 @@ export interface EnemyDamageOpts {
   dirY?: number;
   knockback?: number;
   isMelee?: boolean;
+  isDeflected?: boolean;
   fromProjectile?: boolean;
   lifestealChance?: number;
   critChanceBonus?: number;
@@ -399,6 +405,28 @@ export function applyDamageToEnemy(
     dmg *= 1.3;
   }
 
+  // Reward tactical follow-ups: post-dash ambush shots (1.28x) and flank/back hits (1.25x)
+  let tacticalTag: 'dash' | 'flank' | null = null;
+  if (!opts.isDeflected && (opts.fromProjectile || opts.isMelee) && enemy.defId !== 'training_dummy') {
+    const dirXIn = opts.dirX ?? 0;
+    const dirYIn = opts.dirY ?? 0;
+    const hasDir = dirXIn * dirXIn + dirYIn * dirYIn > 0.01;
+    if ((p.postDashBonusTicks ?? 0) > 0) {
+      dmg *= TACTICAL_POST_DASH_MULT;
+      tacticalTag = 'dash';
+      // Keep a tiny 4-tick grace tail so simultaneous multi-pellet shotgun dashes all benefit
+      if ((p.postDashBonusTicks ?? 0) > 4) {
+        p.postDashBonusTicks = 4;
+      }
+    } else if (hasDir && enemy.aiState !== 'idle') {
+      const flankDot = dirXIn * Math.cos(enemy.aimAngle) + dirYIn * Math.sin(enemy.aimAngle);
+      if (flankDot > 0.45) {
+        dmg *= TACTICAL_FLANK_MULT;
+        tacticalTag = 'flank';
+      }
+    }
+  }
+
   const finalDamage = Math.max(1, Math.round(dmg - effectiveArmor));
   const prevHitFlash = enemy.hitFlashTicks;
   enemy.hp -= finalDamage;
@@ -412,10 +440,10 @@ export function applyDamageToEnemy(
       const ally = state.enemies[i];
       if (ally.id === enemy.id || ally.hp <= 0 || ally.aiState !== 'idle') continue;
       if (getEnemyDef(ally.defId).archetype === 'mimic') continue;
-      if (Math.hypot(ally.x - enemy.x, ally.y - enemy.y) <= 78) {
+      if (Math.hypot(ally.x - enemy.x, ally.y - enemy.y) <= CHAIN_AGGRO_RANGE) {
         ally.aiState = 'chase';
         ally.recoveryTicks = 0;
-        ally.attackCooldown = Math.max(ally.attackCooldown, 20);
+        ally.attackCooldown = Math.max(ally.attackCooldown, 24);
       }
     }
   }
@@ -472,8 +500,19 @@ export function applyDamageToEnemy(
     def.archetype !== 'turret' &&
     def.archetype !== 'spawner' &&
     enemy.aiState !== 'charge';
-  if (isLightEnemy && (opts.fromProjectile || opts.isMelee)) {
-    const stagger = opts.isMelee ? 3 : finalDamage >= 6 ? 2 : prevHitFlash <= 1 ? 1 : 0;
+  if (opts.isDeflected && !enemy.isBoss) {
+    // Reflected enemy salvos slam foes into a heavy stagger and interrupt telegraphs
+    enemy.staggerTicks = Math.max(enemy.staggerTicks ?? 0, MELEE_DEFLECT_STAGGER_TICKS);
+    if (enemy.aiState === 'telegraph') {
+      enemy.aiState = 'chase';
+      enemy.telegraphTotal = 0;
+      enemy.bossTelegraph = null;
+      enemy.recoveryTicks = Math.max(enemy.recoveryTicks ?? 0, 24);
+    }
+  } else if (isLightEnemy && (opts.fromProjectile || opts.isMelee)) {
+    const baseStagger = opts.isMelee ? 3 : finalDamage >= 6 ? 2 : prevHitFlash <= 1 ? 1 : 0;
+    const tacticalBonus = tacticalTag !== null ? 4 : 0;
+    const stagger = baseStagger + tacticalBonus;
     if (stagger > 0) {
       enemy.staggerTicks = Math.max(enemy.staggerTicks ?? 0, stagger);
     }
@@ -518,9 +557,21 @@ export function applyDamageToEnemy(
     type: 'floating_text',
     x: enemy.x + nextRange(state, -5, 5),
     y: enemy.y - enemy.radius - 4,
-    text: isCrit ? `${finalDamage}!` : `${finalDamage}`,
-    color: isCrit ? '#ffd700' : element === 'burn' ? '#ff6d00' : element === 'freeze' ? '#72efdd' : element === 'acid' ? '#80ed99' : '#ffffff',
-    scale: isCrit ? 1.25 : 0.9,
+    text: isCrit || opts.isDeflected ? `${finalDamage}!` : `${finalDamage}`,
+    color: opts.isDeflected
+      ? '#7ef9ff'
+      : isCrit
+        ? '#ffd700'
+        : tacticalTag !== null
+          ? '#ffe066'
+          : element === 'burn'
+            ? '#ff6d00'
+            : element === 'freeze'
+              ? '#72efdd'
+              : element === 'acid'
+                ? '#80ed99'
+                : '#ffffff',
+    scale: isCrit || opts.isDeflected ? 1.25 : tacticalTag !== null ? 1.12 : 1.0,
   });
 
   // Heavy crit & melee crit micro-hitstop
@@ -762,7 +813,15 @@ export function applyDamageToPlayer(
   killer?: DamageKillerInfo,
 ): boolean {
   const p = state.player;
-  if (rawDamage <= 0 || state.godMode || p.isInvulnerable || p.iframes > 0 || p.dashTicks > 0) {
+  if (
+    rawDamage <= 0 ||
+    state.godMode ||
+    p.isInvulnerable ||
+    p.iframes > 0 ||
+    p.dashTicks > 0 ||
+    state.roomTransition?.phase === 'port_in' ||
+    state.roomTransition?.phase === 'port_out'
+  ) {
     return false;
   }
   if (state.screenMode === 'hub') {
@@ -1008,7 +1067,8 @@ function reflectEnemyProjectilesWithMelee(state: SimState): void {
       ep.y = hit.y + sinR * 3;
       ep.prevX = hit.x;
       ep.prevY = hit.y;
-      ep.damage = Math.max(18, Math.round(ep.damage * 1.65));
+      ep.damage = Math.max(22, Math.round(ep.damage * MELEE_DEFLECT_DAMAGE_MULT));
+      ep.isDeflected = true;
       ep.lifeTicks = Math.max(ep.lifeTicks, 75);
       ep.maxLifeTicks = Math.max(ep.maxLifeTicks, ep.lifeTicks);
       ep.color = '#7ef9ff';
@@ -1167,8 +1227,9 @@ export function stepProjectiles(state: SimState): void {
         applyDamageToEnemy(state, h.enemy, p.damage, {
           dirX,
           dirY,
-          knockback: (p.isMelee ? 4.4 : rangedKb) * (p.knockbackMult ?? 1),
+          knockback: (p.isDeflected ? 5.2 : p.isMelee ? 4.4 : rangedKb) * (p.knockbackMult ?? 1),
           isMelee: p.isMelee,
+          isDeflected: p.isDeflected,
           fromProjectile: true,
           lifestealChance: p.lifestealChance,
           burnTier: p.burnTier,
@@ -1321,11 +1382,13 @@ export function stepProjectiles(state: SimState): void {
         isWall: true,
       });
 
-      // Damage destructible interior walls & crates
+      // Damage destructible interior walls & crates (cover crates soak several enemy salvos cleanly)
       const wallDmg =
         p.explosiveTier > 0 || p.damageType === 1
           ? Math.max(35, p.damage * 1.4)
-          : Math.max(8, p.damage * 0.65);
+          : p.owner === 'enemy' || p.owner === 'frost'
+            ? Math.max(5, p.damage * 0.45)
+            : Math.max(8, p.damage * 0.65);
       damageTile(state, wallHit.tileX, wallHit.tileY, wallDmg);
 
       if (p.explosiveTier > 0 || p.ragnarokNova) {

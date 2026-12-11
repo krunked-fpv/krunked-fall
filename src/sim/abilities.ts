@@ -110,6 +110,7 @@ export function triggerOutcastAbility(state: SimState, input: InputFrame): boole
       p.dashVy = Math.sin(dirAngle) * dashSpd;
       p.iframes = Math.max(p.iframes, 22);
       p.abilityActiveTicks = 12;
+      p.postDashBonusTicks = 42;
       addCameraTrauma(state, 0.24, Math.cos(dirAngle), Math.sin(dirAngle));
       break;
     }

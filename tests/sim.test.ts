@@ -548,6 +548,7 @@ describe('KRUNKEDFALL Deterministic 60 Hz Simulation Core', () => {
     // Runtime behavioral checks for special mod mechanics
     const state = createInitialSimState(31415, 'britta');
     enterNode(state, 'act1_canyon');
+    state.roomTransition = null;
     state.godMode = true;
     state.map = createEmptyTileMap(28, 18, 'canyon', TileKind.Floor);
     setTileAt(state.map, 12, 9, TileKind.WallDestructible, 500);
@@ -703,6 +704,7 @@ describe('KRUNKEDFALL Deterministic 60 Hz Simulation Core', () => {
     for (const oid of outcastIds) {
       const state = createInitialSimState(4000 + outcastIds.indexOf(oid), oid);
       enterNode(state, 'act1_canyon');
+      state.roomTransition = null;
       state.godMode = true;
       drainSimEvents(state);
 

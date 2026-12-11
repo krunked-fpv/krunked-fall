@@ -145,6 +145,7 @@ describe('Wave 2A — Track 1: Ground Weapon/Mod Swapping & Hold-[F] Detach', ()
     const runRoundTrip = (seed: number) => {
       const state = createInitialSimState(seed, 'britta');
       enterNode(state, 'act1_canyon');
+      state.roomTransition = null;
       state.enemies = [];
       state.pickups = [];
 
@@ -217,6 +218,7 @@ describe('Wave 2A — Track 1: Ground Weapon/Mod Swapping & Hold-[F] Detach', ()
   it('leaves a loose floor mod on the ground when active weapon sockets are full and supports stripping the active gun', () => {
     const state = createInitialSimState(901, 'britta');
     enterNode(state, 'act1_canyon');
+    state.roomTransition = null;
     state.enemies = [];
     state.pickups = [];
 
@@ -348,6 +350,7 @@ describe('Wave 2A — Track 3: Melee Bullet Reflection & Combat Parity', () => {
   it('reflects incoming enemy projectiles along aim vector with 2-tick hitstop and damages enemies', () => {
     const state = createInitialSimState(303, 'britta');
     enterNode(state, 'act1_canyon');
+    state.roomTransition = null;
     state.map = createEmptyTileMap(28, 18, 'canyon', TileKind.Floor);
     state.player.x = 160;
     state.player.y = 140;
@@ -421,6 +424,7 @@ describe('Wave 2A — Track 3: Melee Bullet Reflection & Combat Parity', () => {
   it('triggers Fimbulwinter Freeze Storm and carves destructible walls without softlocking exit connectivity', () => {
     const state = createInitialSimState(404, 'britta');
     enterNode(state, 'act1_canyon');
+    state.roomTransition = null;
     expect(verifyMapConnectivity(state.map)).toBe(true);
 
     // Carve an interior destructible tile cleanly
@@ -449,6 +453,7 @@ describe('Wave 2A — Track 4: Sub-Tick Interpolation & Boss Brazier Clearance',
 
     const state = createInitialSimState(808, 'britta');
     enterNode(state, 'act1_canyon');
+    state.roomTransition = null;
     state.enemies = [];
     const pk = spawnPickup(state, 'gold', state.player.x + 80, state.player.y, {
       vx: 3.0,

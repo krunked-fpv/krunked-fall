@@ -1554,6 +1554,61 @@ export class WebGL2Renderer {
           this.spawnFloatingText(ev.x, ev.y - 24, hatchLabel, 0.38, 1.0, 0.74, 1.0, 1.5, 1);
           break;
         }
+        case 'bifrost_port_in': {
+          this.spawnShockwave(ev.x, ev.y, 0.38, 0.95, 0.46);
+          this.spawnPulseRing(ev.x, ev.y, 4, 46, 2.8, 0.32, 0.96, 1.0, 0.46);
+          this.spawnPulseRing(ev.x, ev.y, 8, 34, 2.0, 1.0, 0.86, 0.36, 0.38);
+          this.spawnFlashLight(ev.x, ev.y - 10, 190, 0.38, 0.94, 1.0, 1.9, 0.65);
+          this.spawnFlashLight(ev.x, ev.y - 4, 110, 1.0, 0.86, 0.38, 1.35, 0.52);
+          for (let p = 0; p < 18; p++) {
+            const a = (p / 18) * Math.PI * 2 + this.nextRand() * 0.18;
+            const spd = 22 + this.nextRand() * 58;
+            const isGold = p % 3 === 0;
+            this.spawnParticle(
+              ev.x + Math.cos(a) * 4,
+              ev.y + Math.sin(a) * 3,
+              4 + this.nextRand() * 14,
+              Math.cos(a) * spd,
+              Math.sin(a) * spd * 0.65,
+              52 + this.nextRand() * 88,
+              isGold ? 2.2 : 1.8,
+              0.42 + this.nextRand() * 0.34,
+              isGold ? 1.0 : 0.34,
+              isGold ? 0.88 : 0.96,
+              isGold ? 0.38 : 1.0,
+              1.0,
+              'rune',
+              false,
+            );
+          }
+          break;
+        }
+        case 'bifrost_port_out': {
+          this.spawnShockwave(ev.x, ev.y, 0.32, 0.85, 0.38);
+          this.spawnPulseRing(ev.x, ev.y, 38, 4, 2.6, 0.28, 1.0, 0.68, 0.36);
+          this.spawnFlashLight(ev.x, ev.y - 6, 165, 0.26, 1.0, 0.66, 1.75, 0.45);
+          for (let p = 0; p < 14; p++) {
+            const a = (p / 14) * Math.PI * 2;
+            const isGold = p % 3 === 0;
+            this.spawnParticle(
+              ev.x + Math.cos(a) * 10,
+              ev.y + Math.sin(a) * 7,
+              2,
+              -Math.cos(a) * 18,
+              -Math.sin(a) * 14,
+              75 + this.nextRand() * 90,
+              2.0,
+              0.32 + this.nextRand() * 0.2,
+              isGold ? 1.0 : 0.28,
+              isGold ? 0.9 : 1.0,
+              isGold ? 0.42 : 0.68,
+              1.0,
+              'rune',
+              false,
+            );
+          }
+          break;
+        }
         case 'freeze_warning': {
           this.frostPulse = 0.78;
           this.spawnFloatingText(
@@ -2698,77 +2753,140 @@ export class WebGL2Renderer {
       batch.drawQuad(wp.pageTexture, midX - 4, monY - 2, 8, 2, wp.u0, wp.v0, wp.u1, wp.v1, 1.0, 0.97, 0.88, 0.95);
     }
 
-    // 1D. Glowing Emerald Exit / END RUN Floor Hatch (+ Bifrost shimmer core)
+    // 1D. Glowing Emerald Exit / END RUN Floor Hatch (non-box riveted raster sprite + dwell charge ring)
     if (map.exitUnlocked && state.screenMode === 'combat') {
       const wp = this.packManager.getWhitePixel();
       const wpu = (wp.u0 + wp.u1) * 0.5;
       const wpv = (wp.v0 + wp.v1) * 0.5;
       const hx = Math.round(map.exitX);
       const hy = Math.round(map.exitY);
-      const hatchPulse = 0.82 + 0.18 * Math.sin(timeSec * 6.2);
       const isEndRun = map.exitKind === 'end_run';
+      const distToPlayer = Math.hypot(state.player.x - map.exitX, state.player.y - map.exitY);
+      const hatchFrame = Math.floor(timeSec * 6.0) % 4;
+      const hatchPulse = 0.8 + 0.2 * Math.sin(timeSec * 5.8);
 
-      // Riveted iron recessed floor hatch ring
-      batch.drawQuad(wp.pageTexture, hx - 21, hy - 17, 42, 34, wp.u0, wp.v0, wp.u1, wp.v1, 0.03, 0.06, 0.05, 0.96);
-      batch.drawQuad(wp.pageTexture, hx - 19, hy - 15, 38, 30, wp.u0, wp.v0, wp.u1, wp.v1, 0.26, 0.34, 0.32, 1.0);
-      batch.drawQuad(wp.pageTexture, hx - 17, hy - 13, 34, 26, wp.u0, wp.v0, wp.u1, wp.v1, 0.12, 0.18, 0.17, 1.0);
-      // Glowing corner bolts (gold for END RUN finale hatch, mint-steel for regular EXIT)
-      const bR = isEndRun ? 1.0 : 0.58;
-      const bG = isEndRun ? 0.84 : 0.98;
-      const bB = isEndRun ? 0.30 : 0.82;
-      batch.drawQuad(wp.pageTexture, hx - 18, hy - 14, 3, 3, wp.u0, wp.v0, wp.u1, wp.v1, bR, bG, bB, 0.96);
-      batch.drawQuad(wp.pageTexture, hx + 15, hy - 14, 3, 3, wp.u0, wp.v0, wp.u1, wp.v1, bR, bG, bB, 0.96);
-      batch.drawQuad(wp.pageTexture, hx - 18, hy + 11, 3, 3, wp.u0, wp.v0, wp.u1, wp.v1, bR, bG, bB, 0.96);
-      batch.drawQuad(wp.pageTexture, hx + 15, hy + 11, 3, 3, wp.u0, wp.v0, wp.u1, wp.v1, bR, bG, bB, 0.96);
-      // Luminous emerald portal well inside open hatch doors
-      batch.drawQuad(wp.pageTexture, hx - 14, hy - 10, 28, 20, wp.u0, wp.v0, wp.u1, wp.v1, 0.05, 0.52, 0.34, 0.96);
-      batch.drawQuad(wp.pageTexture, hx - 11, hy - 7, 22, 14, wp.u0, wp.v0, wp.u1, wp.v1, 0.16, 0.94, 0.58, 0.95 * hatchPulse);
-      batch.drawQuad(wp.pageTexture, hx - 6, hy - 4, 12, 8, wp.u0, wp.v0, wp.u1, wp.v1, 0.78, 1.0, 0.92, 0.94);
-      // Open swung hatch trapdoor wings flanking left & right
-      batch.drawQuad(wp.pageTexture, hx - 27, hy - 14, 6, 28, wp.u0, wp.v0, wp.u1, wp.v1, 0.04, 0.07, 0.06, 0.94);
-      batch.drawQuad(wp.pageTexture, hx - 25, hy - 12, 3, 24, wp.u0, wp.v0, wp.u1, wp.v1, 0.34, 0.44, 0.41, 1.0);
-      batch.drawQuad(wp.pageTexture, hx + 21, hy - 14, 6, 28, wp.u0, wp.v0, wp.u1, wp.v1, 0.04, 0.07, 0.06, 0.94);
-      batch.drawQuad(wp.pageTexture, hx + 22, hy - 12, 3, 24, wp.u0, wp.v0, wp.u1, wp.v1, 0.34, 0.44, 0.41, 1.0);
-      // Concentric emerald beacon ripple
-      const rippleR = 16 + ((timeSec * 18) % 14);
-      const rippleA = Math.max(0, 1 - (rippleR - 16) / 14) * 0.78;
-      batch.drawArcRibbon(wp.pageTexture, wpu, wpv, hx, hy, rippleR - 1.5, rippleR, 0, Math.PI * 2, 24, 0.24, 1.0, 0.66, rippleA);
-      // Subtle etched Bifrost sprite shimmer nested inside the emerald hatch core
-      const bifrost = this.packManager.resolveSprite('fx_bifrost', animFrame4);
-      const maxDim = Math.max(bifrost.width, bifrost.height);
-      const baseScale = maxDim > 26 ? 24 / maxDim : 0.85;
-      const pulse = baseScale * (0.94 + Math.sin(timeSec * 5) * 0.06);
-      batch.drawSprite(
-        bifrost.pageTexture,
+      // Soft recessed dark ground socket & subtle glowing emerald under-halo
+      batch.drawArcRibbon(wp.pageTexture, wpu, wpv, hx, hy + 1, 0, 15.5, 0, Math.PI * 2, 24, 0.02, 0.05, 0.04, 0.72);
+      batch.drawArcRibbon(
+        wp.pageTexture,
+        wpu,
+        wpv,
         hx,
-        hy,
-        bifrost.width,
-        bifrost.height,
-        bifrost.originX,
-        bifrost.originY,
-        pulse,
-        pulse,
-        timeSec * 1.4,
-        bifrost.u0,
-        bifrost.v0,
-        bifrost.u1,
-        bifrost.v1,
-        0.55, 1.0, 0.78, 0.62, 0, FX_MODE_BIFROST
+        hy + 1,
+        11.5,
+        15.0,
+        0,
+        Math.PI * 2,
+        24,
+        isEndRun ? 1.0 : 0.2,
+        isEndRun ? 0.84 : 0.98,
+        isEndRun ? 0.32 : 0.62,
+        0.52 * hatchPulse,
       );
-      // Crisp floating pixel-art hatch callout directly above the open rim
-      const tagBob = Math.round(Math.sin(timeSec * 4.5) * 1.5);
+
+      // Concentric emerald beacon ripple inviting descent without boxy trapdoor rectangles
+      const rippleR = 14 + ((timeSec * 16) % 14);
+      const rippleA = Math.max(0, 1 - (rippleR - 14) / 14) * 0.76;
+      batch.drawArcRibbon(
+        wp.pageTexture,
+        wpu,
+        wpv,
+        hx,
+        hy + 1,
+        rippleR - 1.4,
+        rippleR,
+        0,
+        Math.PI * 2,
+        24,
+        isEndRun ? 1.0 : 0.24,
+        isEndRun ? 0.86 : 1.0,
+        isEndRun ? 0.38 : 0.66,
+        rippleA,
+      );
+
+      if (this.packManager.isBuiltinRasterLoaded() || this.packManager.getMode() === 'custom') {
+        const hatchSp = this.packManager.resolveSpriteWithFallback('prop_exit_hatch', 'fx_bifrost', hatchFrame);
+        const hTintR = isEndRun ? 1.08 : 1.0;
+        const hTintG = isEndRun ? 1.02 : 1.0;
+        const hTintB = isEndRun ? 0.76 : 1.0;
+        batch.drawSprite(
+          hatchSp.pageTexture,
+          hx,
+          hy,
+          hatchSp.width,
+          hatchSp.height,
+          hatchSp.originX,
+          hatchSp.originY,
+          1,
+          1,
+          0,
+          hatchSp.u0,
+          hatchSp.v0,
+          hatchSp.u1,
+          hatchSp.v1,
+          hTintR,
+          hTintG,
+          hTintB,
+          1.0,
+          distToPlayer <= 34 ? 0.08 * hatchPulse : 0,
+          FX_MODE_NORMAL,
+        );
+      } else {
+        // Sleek circular fallback prior to async raster sheet hydration
+        batch.drawArcRibbon(wp.pageTexture, wpu, wpv, hx, hy, 10, 14, 0, Math.PI * 2, 20, 0.24, 0.28, 0.27, 1.0);
+        batch.drawArcRibbon(wp.pageTexture, wpu, wpv, hx, hy, 0, 10, 0, Math.PI * 2, 20, 0.14, 0.92, 0.56, 0.96 * hatchPulse);
+        batch.drawArcRibbon(wp.pageTexture, wpu, wpv, hx, hy, 0, 5, 0, Math.PI * 2, 16, 0.76, 1.0, 0.9, 0.94);
+      }
+
+      // Deliberate 0.55s (33-tick) radial dwell charge ring around the open hatch rim
+      const dwellTicks = state.exitDwellTicks ?? 0;
+      if (dwellTicks > 0) {
+        const dwellRatio = Math.max(0, Math.min(1, dwellTicks / 33));
+        const startA = -Math.PI * 0.5;
+        const endA = startA + Math.PI * 2 * dwellRatio;
+        batch.drawArcRibbon(wp.pageTexture, wpu, wpv, hx, hy, 15.5, 19.5, 0, Math.PI * 2, 28, 0.03, 0.06, 0.06, 0.84);
+        batch.drawArcRibbon(
+          wp.pageTexture,
+          wpu,
+          wpv,
+          hx,
+          hy,
+          16.2,
+          18.8,
+          startA,
+          endA,
+          Math.max(4, Math.ceil(28 * dwellRatio)),
+          isEndRun ? 1.0 : 0.36 + dwellRatio * 0.64,
+          1.0,
+          isEndRun ? 0.42 : 0.72 - dwellRatio * 0.3,
+          0.98,
+        );
+        const tipX = hx + Math.cos(endA) * 17.5;
+        const tipY = hy + Math.sin(endA) * 17.5;
+        batch.drawQuad(wp.pageTexture, tipX - 1.5, tipY - 1.5, 3, 3, wp.u0, wp.v0, wp.u1, wp.v1, 1, 1, 0.92, 1);
+      }
+
+      // Crisp pill-backed floating pixel-art hatch callout directly above the hinged open lid
+      const tagBob = Math.round(Math.sin(timeSec * 4.2) * 1.2);
+      const nearHatch = distToPlayer <= 52;
+      const hatchText = nearHatch
+        ? `${this.hubInteractGlyph} ${isEndRun ? 'END RUN' : 'DESCEND'}`
+        : isEndRun
+          ? 'END RUN'
+          : 'EXIT';
       this.drawPixelText(
         batch,
-        isEndRun ? 'END RUN' : 'EXIT',
+        hatchText,
         hx,
-        hy - 27 + tagBob,
+        hy - 29 + tagBob,
         1,
-        isEndRun ? 1.0 : 0.48,
-        isEndRun ? 0.94 : 1.0,
-        isEndRun ? 0.42 : 0.76,
-        0.98,
+        isEndRun || nearHatch ? 1.0 : 0.54,
+        isEndRun ? 0.94 : nearHatch ? 0.96 : 1.0,
+        isEndRun ? 0.44 : nearHatch ? 0.64 : 0.78,
+        1.0,
         true,
         1,
+        true,
       );
     }
 
@@ -3425,10 +3543,86 @@ export class WebGL2Renderer {
           sp.u0, sp.v0, sp.u1, sp.v1, 1, 1, 1, 1
         );
       } else if (item.kind === 'enemy') {
-        this.drawEnemy(batch, state.enemies[item.index], alpha, pixelSnap, timeSec);
+        this.drawEnemy(batch, state, state.enemies[item.index], alpha, pixelSnap, timeSec);
       } else {
         this.drawPlayerAndWeapons(batch, state, alpha, pixelSnap, timeSec);
       }
+    }
+
+    // 4C-bis. Bifrost Vertical Pixel Energy Column (port-in beam-down & emerald port-out beam-up)
+    if (state.screenMode === 'combat' && state.roomTransition) {
+      const rt = state.roomTransition;
+      const t = Math.max(0, Math.min(1, rt.ticksElapsed / Math.max(1, rt.durationTicks)));
+      const bx = Math.round(
+        rt.phase === 'port_out'
+          ? state.map.exitX
+          : this.interpCoord(state.player.prevX, state.player.x, alpha, pixelSnap),
+      );
+      const by = Math.round(
+        rt.phase === 'port_out'
+          ? state.map.exitY + 2
+          : this.interpCoord(state.player.prevY, state.player.y, alpha, pixelSnap) + 2,
+      );
+      const beamTop = Math.round(viewTop - 24);
+      const beamH = Math.max(24, by - beamTop);
+      const isIn = rt.phase === 'port_in';
+      const env = isIn
+        ? t < 0.16
+          ? 0.6 + (t / 0.16) * 0.4
+          : Math.max(0, 1 - (t - 0.16) / 0.82)
+        : Math.sin(t * Math.PI);
+      const flicker = 0.88 + 0.12 * Math.sin(timeSec * 42);
+      const baseHalfW = isIn ? Math.max(2, Math.round(20 * env + 4)) : Math.max(3, Math.round(16 * env + 3));
+      const cR = isIn ? 0.24 : 0.18;
+      const cG = isIn ? 0.92 : 1.0;
+      const cB = isIn ? 1.0 : 0.64;
+      const gR = 1.0;
+      const gG = isIn ? 0.84 : 0.9;
+      const gB = isIn ? 0.34 : 0.42;
+
+      batch.setBlend('additive');
+      // Outer cyan/emerald vertical energy column
+      batch.drawQuad(white.pageTexture, bx - baseHalfW, beamTop, baseHalfW * 2, beamH, white.u0, white.v0, white.u1, white.v1, cR, cG, cB, 0.32 * env * flicker);
+      // Warm twin gold Norse border rails hugging the column edge
+      const railW = Math.max(2, Math.round(baseHalfW * 0.22));
+      batch.drawQuad(white.pageTexture, bx - baseHalfW + 1, beamTop, railW, beamH, white.u0, white.v0, white.u1, white.v1, gR, gG, gB, 0.56 * env);
+      batch.drawQuad(white.pageTexture, bx + baseHalfW - railW - 1, beamTop, railW, beamH, white.u0, white.v0, white.u1, white.v1, gR, gG, gB, 0.56 * env);
+      // Inner luminous aqua/emerald shaft
+      const innerHalfW = Math.max(2, Math.round(baseHalfW * 0.56));
+      batch.drawQuad(white.pageTexture, bx - innerHalfW, beamTop, innerHalfW * 2, beamH, white.u0, white.v0, white.u1, white.v1, cR * 0.55 + 0.45, cG * 0.55 + 0.45, cB * 0.55 + 0.45, 0.52 * env * flicker);
+      // White-gold blazing central needle
+      const coreHalfW = Math.max(1, Math.round(baseHalfW * 0.22));
+      batch.drawQuad(white.pageTexture, bx - coreHalfW, beamTop, coreHalfW * 2, beamH, white.u0, white.v0, white.u1, white.v1, 1.0, 0.98, 0.88, 0.85 * env);
+      // Stepped vertical pixel streak chevrons sliding through the shaft
+      const dirSign = isIn ? 1 : -1;
+      for (let s = 0; s < 7; s++) {
+        const laneFrac = ((s * 0.37) % 1) * 2 - 1;
+        const sx = Math.round(bx + laneFrac * (baseHalfW - 2));
+        const streakLen = 14 + (s % 3) * 10;
+        const syOff = (((timeSec * 320 * dirSign) + s * 53) % beamH + beamH) % beamH;
+        const isGoldStreak = s % 2 === 0;
+        batch.drawQuad(
+          white.pageTexture,
+          sx,
+          beamTop + Math.round(syOff),
+          2,
+          Math.min(streakLen, beamH - syOff),
+          white.u0,
+          white.v0,
+          white.u1,
+          white.v1,
+          isGoldStreak ? gR : 0.84,
+          isGoldStreak ? gG : 1.0,
+          isGoldStreak ? gB : 1.0,
+          0.78 * env,
+        );
+      }
+      // Warm ground radial shock ring & impact halo disc under boots
+      const ringR = isIn ? 8 + t * 38 : 34 * (1 - t) + 5;
+      batch.drawArcRibbon(white.pageTexture, wu, wv, bx, by, 0, baseHalfW * 1.15, 0, Math.PI * 2, 24, gR, gG, gB, 0.44 * env);
+      batch.drawArcRibbon(white.pageTexture, wu, wv, bx, by, Math.max(1, ringR - 2.6), ringR, 0, Math.PI * 2, 28, cR, cG, cB, 0.82 * env);
+      batch.drawArcRibbon(white.pageTexture, wu, wv, bx, by, Math.max(1, ringR * 0.68 - 1.6), ringR * 0.68, 0, Math.PI * 2, 24, gR, gG, gB, 0.72 * env);
+      batch.setBlend('normal');
     }
 
     // 4D. Projectiles + Glowing Trails
@@ -3807,10 +4001,8 @@ export class WebGL2Renderer {
           );
           this.drawPixelText(batch, text, item.x, labelY, scale, 0.48, 0.99, 1.0, 1.0, true);
         } else {
-          // Clean floating etched label with crisp 1px dark ink drop-shadow (no boxy rectangle clutter!)
-          this.drawPixelText(batch, text, item.x + 1, labelY + 1, scale, 0.03, 0.04, 0.08, 0.92, true);
-          this.drawPixelText(batch, text, item.x, labelY + 1, scale, 0.03, 0.04, 0.08, 0.85, true);
-          this.drawPixelText(batch, text, item.x, labelY, scale, 0.95, 0.89, 0.72, 0.92, true);
+          // High-contrast etched label with subtle translucent charcoal backing pill & 1px dark contour
+          this.drawPixelText(batch, text, item.x, labelY, scale, 0.97, 0.93, 0.80, 0.98, true, 1, true);
         }
       }
     }
@@ -3819,7 +4011,8 @@ export class WebGL2Renderer {
       const ft = this.floatingTexts[i];
       if (!ft.active) continue;
       const a = Math.min(1, (ft.life / ft.maxLife) * 2.4);
-      const outline = ft.outlinePx ?? 0;
+      const outline = Math.max(1, ft.outlinePx ?? 1);
+      const isShortNumber = /^[+-]?\d+!?$/.test(ft.text.trim());
       if (outline >= 2 && ft.text === 'DEFLECT!') {
         // Subtle crisp dark backing badge + electric cyan under-rim keeping DEFLECT! piercing clear of glow core
         const measured = measurePixelText(ft.text, Math.max(1, Math.round(ft.scale)));
@@ -3838,7 +4031,7 @@ export class WebGL2Renderer {
           0.01,
           0.04,
           0.09,
-          a * 0.82,
+          a * 0.86,
         );
         batch.drawQuad(
           white.pageTexture,
@@ -3865,7 +4058,8 @@ export class WebGL2Renderer {
           drawY = Math.max(drawY, viewTop + 70);
         }
       }
-      this.drawPixelText(batch, ft.text, ft.x, drawY, ft.scale, ft.r, ft.g, ft.b, a, true, outline);
+      const usePill = !isShortNumber && ft.text !== 'DEFLECT!';
+      this.drawPixelText(batch, ft.text, ft.x, drawY, ft.scale, ft.r, ft.g, ft.b, a, true, outline, usePill);
     }
 
     // 4I. Off-Screen Tactical Edge Indicators (Unlocked Bifrost Exit & Final <=3 Foes)
@@ -3916,9 +4110,9 @@ export class WebGL2Renderer {
           1, 1, 1, pulse * 0.9
         );
         if (label) {
-          const lx = ex - Math.cos(ang) * 14;
-          const ly = ey - Math.sin(ang) * 10 - 3;
-          this.drawPixelText(batch, label, lx, ly, 1, r, g, b, pulse, true);
+          const lx = ex - Math.cos(ang) * 16;
+          const ly = ey - Math.sin(ang) * 11 - 3;
+          this.drawPixelText(batch, label, lx, ly, 1, r, g, b, Math.min(1, pulse + 0.15), true, 1, true);
         }
       };
 
@@ -4382,6 +4576,13 @@ export class WebGL2Renderer {
           1.5, 1.0, 0.96, 0.90, 0.88 * pulse
         );
       }
+      // Bright white-red lock glint spike at the origin during the closing 30% aim-lock phase
+      if (prog >= 0.7) {
+        const gPulse = 0.55 + 0.45 * Math.sin(timeSec * 46);
+        const arm = Math.round(5 + gPulse * 4);
+        batch.drawLine(whiteTex, wu, wv, x0 - arm, y0, x0 + arm, y0, 2.0, 1.0, 0.96, 0.9, 0.96);
+        batch.drawLine(whiteTex, wu, wv, x0, y0 - arm, x0, y0 + arm, 2.0, 1.0, 0.96, 0.9, 0.96);
+      }
     } else if (tg.kind === 'circle') {
       // Pixel-crisp impact zone: pulsing hazard perimeter, dashed inner warning ring, expanding fill & crosshair
       const cx = Math.round(tg.targetX);
@@ -4470,41 +4671,187 @@ export class WebGL2Renderer {
   ): void {
     const px = this.interpCoord(p.prevX ?? p.x, p.x, alpha, pixelSnap);
     const py = this.interpCoord(p.prevY ?? p.y, p.y, alpha, pixelSnap);
-    const bob = Math.sin(timeSec * 5 + p.id * 1.7) * 2.0;
-
-    // Ground rarity aura ring under high-value loot (Weapons, Mods, Unopened Chests)
     const isChest =
       p.kind === 'chest_weapon' || p.kind === 'chest_mod' || p.kind === 'chest_gold';
-    if (p.kind === 'weapon' || p.kind === 'mod' || (isChest && !p.opened)) {
+    const bob = isChest ? 0 : Math.sin(timeSec * 4.8 + p.id * 1.7) * 1.8;
+    const isSatchel = p.kind === 'gold' && p.value >= 25;
+    const isEnergyAmmo = p.kind === 'ammo' && p.ammoType === 4;
+    const wDef =
+      p.kind === 'weapon' && p.weaponUniqueId !== undefined
+        ? this.resolvers.getWeaponDef?.(p.weaponUniqueId)
+        : undefined;
+
+    // Color-coded ground glow pulses beneath every loose pickup (plus upward rarity beam on guns)
+    if (!isChest || !p.opened) {
       const white = this.packManager.getWhitePixel();
       const wu = (white.u0 + white.u1) * 0.5;
       const wv = (white.v0 + white.v1) * 0.5;
-      const pulse = 0.55 + 0.35 * Math.sin(timeSec * 5.2 + p.id);
-      const rCol =
-        p.kind === 'mod' || p.kind === 'chest_mod'
-          ? ([0.78, 0.48, 1.0] as const)
-          : isChest || p.golden
-            ? ([1.0, 0.80, 0.26] as const)
-            : ([0.24, 0.88, 1.0] as const);
-      const rad = isChest ? 14 : 11;
+      const pulse = 0.58 + 0.42 * Math.sin(timeSec * 5.0 + p.id * 1.3);
+      let rCol: readonly [number, number, number] = [1.0, 0.84, 0.24];
+      let rad = 9.5;
+      let fillAlpha = 0.22;
+      let ringAlpha = 0.54;
+
+      if (p.kind === 'hp') {
+        rCol = [1.0, 0.24, 0.36];
+        rad = 10.5;
+        fillAlpha = 0.26;
+        ringAlpha = 0.62;
+      } else if (p.kind === 'gold') {
+        rCol = [1.0, 0.84, 0.24];
+        rad = isSatchel ? 11.5 : 9.0;
+        fillAlpha = isSatchel ? 0.28 : 0.2;
+        ringAlpha = isSatchel ? 0.66 : 0.5;
+      } else if (p.kind === 'xp') {
+        rCol = [0.24, 0.94, 1.0];
+        rad = 9.0;
+        fillAlpha = 0.24;
+        ringAlpha = 0.58;
+      } else if (p.kind === 'ammo') {
+        rCol = isEnergyAmmo ? [1.0, 0.56, 0.14] : [1.0, 0.72, 0.22];
+        rad = 10.5;
+        fillAlpha = 0.22;
+        ringAlpha = 0.56;
+      } else if (p.kind === 'mod') {
+        rCol = [0.92, 0.32, 1.0];
+        rad = 12.0;
+        fillAlpha = 0.28;
+        ringAlpha = 0.76;
+      } else if (p.kind === 'weapon') {
+        const tier = wDef?.weaponTier ?? 1;
+        rCol = p.golden
+          ? [1.0, 0.84, 0.26]
+          : tier >= 5
+            ? [1.0, 0.58, 0.2]
+            : tier === 4
+              ? [0.84, 0.44, 1.0]
+              : tier === 3
+                ? [0.24, 0.9, 1.0]
+                : [0.34, 0.96, 0.64];
+        rad = 12.5;
+        fillAlpha = 0.26;
+        ringAlpha = 0.74;
+      } else if (p.kind === 'chest_mod') {
+        rCol = [0.86, 0.44, 1.0];
+        rad = 14.5;
+        fillAlpha = 0.22;
+        ringAlpha = 0.64;
+      } else {
+        rCol = [1.0, 0.82, 0.26];
+        rad = 14.5;
+        fillAlpha = 0.22;
+        ringAlpha = 0.64;
+      }
+
+      batch.setBlend('additive');
       batch.drawArcRibbon(
-        white.pageTexture, wu, wv,
-        px, py + 3,
-        rad - 1.5, rad,
-        0, Math.PI * 2, 16,
-        rCol[0], rCol[1], rCol[2], 0.58 * pulse
+        white.pageTexture,
+        wu,
+        wv,
+        px,
+        py + 1,
+        0,
+        rad * (0.86 + 0.14 * pulse),
+        0,
+        Math.PI * 2,
+        16,
+        rCol[0],
+        rCol[1],
+        rCol[2],
+        fillAlpha * pulse,
       );
+      batch.drawArcRibbon(
+        white.pageTexture,
+        wu,
+        wv,
+        px,
+        py + 1,
+        Math.max(1, rad - 1.4),
+        rad,
+        0,
+        Math.PI * 2,
+        18,
+        rCol[0],
+        rCol[1],
+        rCol[2],
+        ringAlpha * pulse,
+      );
+      // Dual cyan inner counter-shimmer ring for octagonal neon-magenta/cyan rune medallions
+      if (p.kind === 'mod') {
+        batch.drawArcRibbon(
+          white.pageTexture,
+          wu,
+          wv,
+          px,
+          py + 1,
+          6.8,
+          8.0,
+          0,
+          Math.PI * 2,
+          16,
+          0.26,
+          0.96,
+          1.0,
+          0.62 * (1.2 - pulse * 0.4),
+        );
+      }
+      // Subtle vertical rarity beacon beam ascending from dropped floor weapons
+      if (p.kind === 'weapon') {
+        const beamH = p.golden ? 38 : 28;
+        const bx = Math.round(px);
+        const by = Math.round(py + 1);
+        batch.drawQuad(
+          white.pageTexture,
+          bx - 5,
+          by - beamH,
+          10,
+          beamH,
+          white.u0,
+          white.v0,
+          white.u1,
+          white.v1,
+          rCol[0],
+          rCol[1],
+          rCol[2],
+          (p.golden ? 0.22 : 0.14) * pulse,
+        );
+        batch.drawQuad(
+          white.pageTexture,
+          bx - 1,
+          by - beamH - 6,
+          2,
+          beamH + 6,
+          white.u0,
+          white.v0,
+          white.u1,
+          white.v1,
+          1.0,
+          Math.min(1, rCol[1] + 0.35),
+          Math.min(1, rCol[2] + 0.35),
+          (p.golden ? 0.56 : 0.38) * pulse,
+        );
+      }
+      batch.setBlend('normal');
     }
 
+    const pulseFrame = Math.floor(timeSec * 3.2 + p.id) % 2;
     let key = 'pickup_gold';
-    let frame = 0;
+    let fallbackKey: string | null = null;
+    let frame = pulseFrame;
     let customSpriteId: number | undefined;
     if (p.kind === 'hp') key = 'pickup_hp';
-    else if (p.kind === 'ammo') key = 'pickup_ammo';
-    else if (p.kind === 'gold') key = 'pickup_gold';
-    else if (p.kind === 'xp') key = 'pickup_xp';
+    else if (p.kind === 'ammo') {
+      key = isEnergyAmmo ? 'pickup_power' : 'pickup_ammo';
+      if (isEnergyAmmo) fallbackKey = 'pickup_ammo';
+    } else if (p.kind === 'gold') {
+      key = isSatchel ? 'pickup_satchel' : 'pickup_gold';
+      if (isSatchel) {
+        fallbackKey = 'pickup_gold';
+        frame = 0;
+      }
+    } else if (p.kind === 'xp') key = 'pickup_xp';
     else if (p.kind === 'weapon') {
-      const wDef = p.weaponUniqueId !== undefined ? this.resolvers.getWeaponDef?.(p.weaponUniqueId) : undefined;
+      frame = 0;
       if (this.packManager.getMode() === 'custom' && wDef) {
         key = wDef.spriteKey;
         customSpriteId = wDef.spriteId;
@@ -4518,19 +4865,22 @@ export class WebGL2Renderer {
       key = 'pickup_chest';
       frame = p.opened ? 1 : 0;
     }
-    const sp = this.packManager.resolveSprite(key, frame, customSpriteId);
+    const sp = fallbackKey
+      ? this.packManager.resolveSpriteWithFallback(key, fallbackKey, frame)
+      : this.packManager.resolveSprite(key, frame, customSpriteId);
     // Strict integer 1.0 scale for all floor pickups including weapons (zero mixels)
-    const scale = 1.0;
+    const drawX = pixelSnap ? Math.round(px) : px;
+    const drawY = pixelSnap ? Math.round(py + bob) : py + bob;
     batch.drawSprite(
       sp.pageTexture,
-      px,
-      py + (key === 'pickup_chest' ? 0 : bob),
+      drawX,
+      drawY,
       sp.width,
       sp.height,
       sp.originX,
       sp.originY,
-      scale,
-      scale,
+      1.0,
+      1.0,
       0,
       sp.u0,
       sp.v0,
@@ -4578,6 +4928,7 @@ export class WebGL2Renderer {
 
   private drawEnemy(
     batch: SpriteBatch,
+    state: SimState,
     e: EnemyState,
     alpha: number,
     pixelSnap: boolean,
@@ -4684,24 +5035,81 @@ export class WebGL2Renderer {
       }
     }
 
-    // Crisp 1x-pixel pre-fire windup '!' glyph & muzzle aim gleam for telegraphing mobs
+    // Crisp 1x-pixel pre-fire windup '!' glyph, dashed pixel aim-line & white-red glint flash star
     if (isWindup) {
       const white = this.packManager.getWhitePixel();
+      const wu = (white.u0 + white.u1) * 0.5;
+      const wv = (white.v0 + white.v1) * 0.5;
       const locked = windupProg >= 0.7;
+      const glintPulse = 0.55 + 0.45 * Math.sin(timeSec * 42 + e.id);
       const tr = 1.0;
-      const tg = locked ? 0.95 : 0.78;
-      const tb = locked ? 0.65 : 0.18;
+      const tg = locked ? 0.96 : 0.36;
+      const tb = locked ? 0.88 : 0.24;
       const ix = Math.round(ex) - 1;
-      const iy = Math.round(ey - sp.height - (hasHpBar ? 13 : 10));
-      batch.drawQuad(white.pageTexture, ix - 1, iy - 1, 4, 6, white.u0, white.v0, white.u1, white.v1, 0.04, 0.02, 0.05, 0.95);
-      batch.drawQuad(white.pageTexture, ix, iy, 2, 4, white.u0, white.v0, white.u1, white.v1, tr, tg, tb, 1.0);
-      batch.drawQuad(white.pageTexture, ix - 1, iy + 5, 4, 4, white.u0, white.v0, white.u1, white.v1, 0.04, 0.02, 0.05, 0.95);
-      batch.drawQuad(white.pageTexture, ix, iy + 6, 2, 2, white.u0, white.v0, white.u1, white.v1, tr, tg, tb, 1.0);
+      const iy = Math.round(ey - sp.height - (hasHpBar ? 14 : 11));
+      batch.drawQuad(white.pageTexture, ix - 1, iy - 1, 4, 6, white.u0, white.v0, white.u1, white.v1, 0.04, 0.02, 0.05, 0.96);
+      batch.drawQuad(white.pageTexture, ix, iy, 2, 4, white.u0, white.v0, white.u1, white.v1, 1.0, locked ? 0.96 : 0.32, locked ? 0.72 : 0.22, 1.0);
+      batch.drawQuad(white.pageTexture, ix - 1, iy + 5, 4, 4, white.u0, white.v0, white.u1, white.v1, 0.04, 0.02, 0.05, 0.96);
+      batch.drawQuad(white.pageTexture, ix, iy + 6, 2, 2, white.u0, white.v0, white.u1, white.v1, 1.0, locked ? 0.96 : 0.32, locked ? 0.72 : 0.22, 1.0);
       if (!e.bossTelegraph) {
-        const gx = Math.round(ex + Math.cos(e.aimAngle) * (e.radius + 3)) - 1;
-        const gy = Math.round(ey - sp.height * 0.42 + Math.sin(e.aimAngle) * (e.radius + 3)) - 1;
-        const gSize = locked ? 3 : 2;
-        batch.drawQuad(white.pageTexture, gx, gy, gSize, gSize, white.u0, white.v0, white.u1, white.v1, tr, tg, tb, 0.95);
+        const mx = Math.round(ex + Math.cos(e.aimAngle) * (e.radius + 3));
+        const my = Math.round(ey - sp.height * 0.42 + Math.sin(e.aimAngle) * (e.radius + 3));
+        const isSpread =
+          e.defId === 'bandit_shotgunner' ||
+          enemyDef?.archetype === 'mimic' ||
+          e.defId === 'mil_artillery' ||
+          e.defId === 'supertorch' ||
+          e.defId === 'shrine_sentinel';
+        const maxRay = enemyDef?.archetype === 'giant' ? 175 : isSpread ? 145 : 195;
+        const drawAimRay = (ang: number, alphaScale: number, solidCore: boolean) => {
+          const hit = this.raycastLaser(state, mx, my, ang, maxRay, true);
+          const rdx = hit.x - mx;
+          const rdy = hit.y - my;
+          const len = Math.hypot(rdx, rdy);
+          if (len < 6) return;
+          const ux = rdx / len;
+          const uy = rdy / len;
+          const baseA = (locked ? 0.88 : 0.48 + windupProg * 0.32) * alphaScale;
+          // Crisp dark hairline shadow underneath dashed sightline so it reads over bright canyon sand
+          batch.drawLine(white.pageTexture, wu, wv, mx, my + 1, hit.x, hit.y + 1, locked && solidCore ? 2.4 : 1.6, 0.08, 0.01, 0.03, baseA * 0.52);
+          if (locked && solidCore) {
+            batch.drawLine(white.pageTexture, wu, wv, mx, my, hit.x, hit.y, 2.0, 1.0, 0.2, 0.26, 0.86 * glintPulse);
+            batch.drawLine(white.pageTexture, wu, wv, mx, my, hit.x, hit.y, 1.0, 1.0, 0.96, 0.92, 0.92 * glintPulse);
+          } else {
+            const stride = 9;
+            const offset = (timeSec * 52) % stride;
+            for (let d = offset; d < len - 2; d += stride) {
+              const dEnd = Math.min(len, d + 5);
+              batch.drawLine(
+                white.pageTexture,
+                wu,
+                wv,
+                mx + ux * d,
+                my + uy * d,
+                mx + ux * dEnd,
+                my + uy * dEnd,
+                1.3,
+                1.0,
+                locked ? 0.86 : 0.28,
+                locked ? 0.72 : 0.22,
+                baseA,
+              );
+            }
+          }
+        };
+        drawAimRay(e.aimAngle, 1.0, true);
+        if (isSpread) {
+          drawAimRay(e.aimAngle - 0.21, 0.56, false);
+          drawAimRay(e.aimAngle + 0.21, 0.56, false);
+        }
+        // Bright 4-point white-red pixel muzzle glint flash expanding toward discharge
+        const arm = locked ? Math.round(5 + glintPulse * 3) : Math.round(3 + windupProg * 2);
+        batch.drawLine(white.pageTexture, wu, wv, mx - arm, my, mx + arm, my, locked ? 2.0 : 1.4, 1.0, 0.22, 0.28, 0.94);
+        batch.drawLine(white.pageTexture, wu, wv, mx, my - arm, mx, my + arm, locked ? 2.0 : 1.4, 1.0, 0.22, 0.28, 0.94);
+        const innerArm = Math.max(2, Math.round(arm * 0.6));
+        batch.drawLine(white.pageTexture, wu, wv, mx - innerArm, my, mx + innerArm, my, 1.0, tr, tg, tb, 1.0);
+        batch.drawLine(white.pageTexture, wu, wv, mx, my - innerArm, mx, my + innerArm, 1.0, tr, tg, tb, 1.0);
+        batch.drawQuad(white.pageTexture, mx - 1, my - 1, 2, 2, white.u0, white.v0, white.u1, white.v1, 1.0, 1.0, 1.0, 1.0);
       }
     }
   }
@@ -4725,8 +5133,30 @@ export class WebGL2Renderer {
     const activeDef = this.resolvers.getWeaponDef?.(activeWeapon.uniqueId);
     const secondaryDef = secondaryWeapon ? this.resolvers.getWeaponDef?.(secondaryWeapon.uniqueId) : undefined;
 
+    // Smooth Bifrost materialization during port-in (~0.65s) and hatch dive-in shrink during port-out
+    const rt = state.screenMode === 'combat' ? state.roomTransition : null;
+    let transAlpha = 1.0;
+    let transScaleX = 1.0;
+    let transScaleY = 1.0;
+    let transFlash = 0.0;
+    if (rt?.phase === 'port_in') {
+      const t = Math.max(0, Math.min(1, rt.ticksElapsed / Math.max(1, rt.durationTicks)));
+      const matT = Math.max(0, Math.min(1, (t - 0.1) / 0.68));
+      transAlpha = matT;
+      transScaleX = 0.72 + 0.28 * matT;
+      transScaleY = 1.32 - 0.32 * matT;
+      transFlash = Math.pow(1 - matT, 1.4) * 0.92;
+    } else if (rt?.phase === 'port_out') {
+      const t = Math.max(0, Math.min(1, rt.ticksElapsed / Math.max(1, rt.durationTicks)));
+      const diveT = Math.max(0, Math.min(1, (t - 0.08) / 0.68));
+      transAlpha = 1 - diveT;
+      transScaleX = 1 - 0.55 * diveT;
+      transScaleY = 1 + 0.35 * diveT;
+      transFlash = diveT * 0.85;
+    }
+
     // 1. Stashed Secondary Weapon on Outcast's Back (cleanly proportioned for 34x34 heroes!)
-    if (secondaryWeapon) {
+    if (secondaryWeapon && transAlpha > 0.04) {
       const offX = (secondaryDef?.stashedOffset?.x ?? -6) * p.facing;
       const offY = (secondaryDef?.stashedOffset?.y ?? -13);
       const stashSp = this.resolveWeaponSprite(secondaryWeapon, secondaryDef);
@@ -4738,8 +5168,8 @@ export class WebGL2Renderer {
         stashSp.height,
         stashSp.originX,
         stashSp.originY,
-        p.facing,
-        1.0,
+        p.facing * transScaleX,
+        transScaleY,
         p.facing > 0 ? -2.25 : 2.25,
         stashSp.u0,
         stashSp.v0,
@@ -4748,8 +5178,8 @@ export class WebGL2Renderer {
         0.82,
         0.82,
         0.88,
-        p.isInvisible ? 0.35 : 0.95,
-        0,
+        (p.isInvisible ? 0.35 : 0.95) * transAlpha,
+        transFlash,
         secondaryWeapon.golden ? FX_MODE_GOLDEN : FX_MODE_NORMAL,
       );
     }
@@ -4762,9 +5192,9 @@ export class WebGL2Renderer {
       ? parseHexRgb(skinDef.paletteSwap[0], SKIN_TINTS[p.skinId] ?? [1, 1, 1])
       : (SKIN_TINTS[p.skinId] ?? [1, 1, 1]);
 
-    const blinkAlpha = p.iframes > 0 && Math.floor(p.iframes / 3) % 2 === 0 ? 0.55 : 1.0;
-    const alphaOut = p.isInvisible ? 0.38 : blinkAlpha;
-    const flash = p.hitFlashTicks > 0 ? 1.0 : 0.0;
+    const blinkAlpha = !rt && p.iframes > 0 && Math.floor(p.iframes / 3) % 2 === 0 ? 0.55 : 1.0;
+    const alphaOut = (p.isInvisible ? 0.38 : blinkAlpha) * transAlpha;
+    const flash = p.hitFlashTicks > 0 ? 1.0 : transFlash;
     const fxMode = p.powerActiveTicks > 0 ? FX_MODE_OVERDRIVE : FX_MODE_NORMAL;
 
     // Power overdrive ground aura ring
@@ -4776,28 +5206,30 @@ export class WebGL2Renderer {
       );
     }
 
-    batch.drawSprite(
-      sp.pageTexture,
-      px,
-      py,
-      sp.width,
-      sp.height,
-      sp.originX,
-      sp.originY,
-      p.facing < 0 ? -1 : 1,
-      1,
-      0,
-      sp.u0,
-      sp.v0,
-      sp.u1,
-      sp.v1,
-      0.5 + skinTint[0] * 0.5,
-      0.5 + skinTint[1] * 0.5,
-      0.5 + skinTint[2] * 0.5,
-      alphaOut,
-      flash,
-      fxMode
-    );
+    if (alphaOut > 0.03) {
+      batch.drawSprite(
+        sp.pageTexture,
+        px,
+        py,
+        sp.width,
+        sp.height,
+        sp.originX,
+        sp.originY,
+        (p.facing < 0 ? -1 : 1) * transScaleX,
+        transScaleY,
+        0,
+        sp.u0,
+        sp.v0,
+        sp.u1,
+        sp.v1,
+        0.5 + skinTint[0] * 0.5,
+        0.5 + skinTint[1] * 0.5,
+        0.5 + skinTint[2] * 0.5,
+        alphaOut,
+        flash,
+        fxMode
+      );
+    }
 
     // Leifi Horn Shield / Invulnerability energy bubble
     if (p.isInvulnerable || p.shield > 0) {
@@ -4841,28 +5273,30 @@ export class WebGL2Renderer {
     }
 
     const wepSp = this.resolveWeaponSprite(activeWeapon, activeDef);
-    batch.drawSprite(
-      wepSp.pageTexture,
-      wx,
-      wy,
-      wepSp.width,
-      wepSp.height,
-      wepSp.originX,
-      wepSp.originY,
-      1,
-      aimLeft ? -1 : 1,
-      drawAngle,
-      wepSp.u0,
-      wepSp.v0,
-      wepSp.u1,
-      wepSp.v1,
-      1,
-      1,
-      1,
-      alphaOut,
-      0,
-      activeWeapon.golden ? FX_MODE_GOLDEN : FX_MODE_NORMAL
-    );
+    if (alphaOut > 0.03) {
+      batch.drawSprite(
+        wepSp.pageTexture,
+        wx,
+        wy,
+        wepSp.width,
+        wepSp.height,
+        wepSp.originX,
+        wepSp.originY,
+        transScaleX,
+        (aimLeft ? -1 : 1) * transScaleY,
+        drawAngle,
+        wepSp.u0,
+        wepSp.v0,
+        wepSp.u1,
+        wepSp.v1,
+        1,
+        1,
+        1,
+        alphaOut,
+        transFlash,
+        activeWeapon.golden ? FX_MODE_GOLDEN : FX_MODE_NORMAL
+      );
+    }
 
     // Muzzle Flash sprite when flashTicks > 0 (cleanly scaled & barrel-offset for Custom Pack!)
     if (activeWeapon.flashTicks > 0) {
@@ -4908,7 +5342,8 @@ export class WebGL2Renderer {
     ox: number,
     oy: number,
     angle: number,
-    maxDist: number
+    maxDist: number,
+    blockCrates = false
   ): { x: number; y: number } {
     const dx = Math.cos(angle);
     const dy = Math.sin(angle);
@@ -4924,7 +5359,7 @@ export class WebGL2Renderer {
         return { x, y };
       }
       const k = map.tiles[ty * map.width + tx] as TileKind;
-      if (k === TileKind.WallDestructible || k === TileKind.WallBedrock) {
+      if (k === TileKind.WallDestructible || k === TileKind.WallBedrock || (blockCrates && k === TileKind.CoverCrate)) {
         return { x, y };
       }
     }
@@ -4942,7 +5377,8 @@ export class WebGL2Renderer {
     b: number,
     a: number,
     centered = true,
-    outlinePx = 0
+    outlinePx = 1,
+    pillBg = false
   ): void {
     const fontTex = this.packManager.getFontTexture();
     if (!fontTex) return;
@@ -4950,9 +5386,21 @@ export class WebGL2Renderer {
     const intScale = Math.max(1, Math.round(scale));
     const atlas = getBuiltinFontAtlas();
     const upper = text.toUpperCase();
-    const measured = centered ? measurePixelText(upper, intScale) : { width: 0, height: 0 };
+    const measured = centered || pillBg ? measurePixelText(upper, intScale) : { width: 0, height: 0 };
     const startX = Math.round(centered ? cx - measured.width * 0.5 : cx);
     const drawY = Math.round(y);
+
+    if (pillBg && measured.width > 0) {
+      const white = this.packManager.getWhitePixel();
+      const padX = 3;
+      const padY = 2;
+      const bx = startX - padX;
+      const by = drawY - padY;
+      const bw = Math.round(measured.width) + padX * 2;
+      const bh = Math.round(measured.height) + padY * 2;
+      batch.drawQuad(white.pageTexture, bx - 1, by - 1, bw + 2, bh + 2, white.u0, white.v0, white.u1, white.v1, 0.0, 0.0, 0.02, a * 0.86);
+      batch.drawQuad(white.pageTexture, bx, by, bw, bh, white.u0, white.v0, white.u1, white.v1, 0.04, 0.05, 0.08, a * 0.78);
+    }
 
     const drawPass = (ox: number, oy: number, pr: number, pg: number, pb: number, pa: number) => {
       let cursorX = startX + ox;
@@ -5074,6 +5522,21 @@ export class WebGL2Renderer {
     if (state.player.powerActiveTicks > 0) {
       batch.drawLight(px, py - 10, 132, 1.0, 0.82, 0.28, 0.82, 1.55, 2.2);
     }
+    if (state.screenMode === 'combat' && state.roomTransition) {
+      const rt = state.roomTransition;
+      const t = Math.max(0, Math.min(1, rt.ticksElapsed / Math.max(1, rt.durationTicks)));
+      const env = rt.phase === 'port_in' ? Math.max(0, 1 - t * 0.9) : Math.sin(t * Math.PI);
+      const lx = rt.phase === 'port_out' ? state.map.exitX : px;
+      const ly = rt.phase === 'port_out' ? state.map.exitY : py - 10;
+      if (rt.phase === 'port_in') {
+        batch.drawLight(lx, ly, 196, 0.26, 0.94, 1.0, 1.25 * env, 1.45, 0.5);
+        batch.drawLight(lx, ly - 52, 148, 0.34, 0.92, 1.0, 0.92 * env, 1.6, 1.1);
+        batch.drawLight(lx, ly + 2, 92, 1.0, 0.86, 0.36, 1.05 * env, 2.0, 1.9);
+      } else {
+        batch.drawLight(lx, ly, 184, 0.22, 1.0, 0.64, 1.25 * env, 1.45, 0.7);
+        batch.drawLight(lx, ly - 44, 132, 0.85, 1.0, 0.54, 0.85 * env, 1.7, 1.4);
+      }
+    }
 
     // Active projectiles vivid multi-radius colored glow pools on floors & nearby walls (sub-tick interpolated)
     for (let i = 0; i < state.projectiles.length; i++) {
@@ -5137,6 +5600,11 @@ export class WebGL2Renderer {
         if (e.defId !== 'training_dummy') {
           batch.drawLight(ex, ey - 10, 26, 1.0, 0.42, 0.28, 0.28, 2.2, e.id * 0.5);
         }
+        if (e.aiState === 'telegraph') {
+          const mx = ex + Math.cos(e.aimAngle) * (e.radius + 4);
+          const my = ey - 10 + Math.sin(e.aimAngle) * (e.radius + 4);
+          batch.drawLight(mx, my, 46, 1.0, 0.28, 0.24, 0.82, 1.85, e.id * 0.9);
+        }
         if (e.status.burnTicks > 0) batch.drawLight(ex, ey - 6, 48, 1.0, 0.48, 0.14, 0.74, 1.75, e.id);
         if (e.status.freezeTicks > 0) batch.drawLight(ex, ey - 6, 44, 0.36, 0.92, 1.0, 0.68, 1.75, 0);
         if (e.status.acidTicks > 0 || e.status.radTicks > 0) {
@@ -5161,7 +5629,7 @@ export class WebGL2Renderer {
       }
     }
 
-    // Pickups & Chests warm glint pools (sub-tick interpolated)
+    // Pickups & Chests color-coded glint pools (sub-tick interpolated)
     for (let i = 0; i < state.pickups.length; i++) {
       const pk = state.pickups[i];
       const pkx = this.interpCoord(pk.prevX ?? pk.x, pk.x, alpha, settings.pixelSnap60);
@@ -5169,13 +5637,21 @@ export class WebGL2Renderer {
       const isChest = pk.kind === 'chest_weapon' || pk.kind === 'chest_mod' || pk.kind === 'chest_gold';
       const c =
         pk.kind === 'hp'
-          ? ([1.0, 0.28, 0.36] as const)
-          : pk.kind === 'gold' || pk.kind === 'chest_gold' || pk.kind === 'chest_weapon'
-            ? ([1.0, 0.80, 0.26] as const)
+          ? ([1.0, 0.24, 0.36] as const)
+          : pk.kind === 'gold' || pk.kind === 'chest_gold' || pk.kind === 'chest_weapon' || pk.golden
+            ? ([1.0, 0.84, 0.24] as const)
             : pk.kind === 'xp'
-              ? ([0.28, 0.92, 1.0] as const)
-              : ([0.78, 0.46, 1.0] as const);
-      batch.drawLight(pkx, pky, isChest ? 44 : 28, c[0], c[1], c[2], isChest ? 0.44 : 0.36, 2.0, pk.id * 0.4);
+              ? ([0.24, 0.94, 1.0] as const)
+              : pk.kind === 'ammo'
+                ? pk.ammoType === 4
+                  ? ([1.0, 0.56, 0.14] as const)
+                  : ([1.0, 0.72, 0.22] as const)
+                : pk.kind === 'weapon'
+                  ? ([0.34, 0.94, 0.88] as const)
+                  : ([0.92, 0.34, 1.0] as const);
+      const lightR = isChest ? 48 : pk.kind === 'weapon' || pk.kind === 'mod' ? 40 : pk.kind === 'gold' && pk.value >= 25 ? 36 : 30;
+      const intensity = isChest || pk.kind === 'weapon' || pk.kind === 'mod' ? 0.52 : 0.42;
+      batch.drawLight(pkx, pky, lightR, c[0], c[1], c[2], intensity, 1.9, pk.id * 0.4);
     }
 
     // Frost Crystals icy glare

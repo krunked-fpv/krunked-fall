@@ -8,7 +8,9 @@
 import {
   LOGICAL_HEIGHT,
   LOGICAL_WIDTH,
+  type ActId,
   type AmmoType,
+  type BiomeNodeDef,
   type HubPanel,
   type InputFrame,
   type OutcastId,
@@ -32,7 +34,7 @@ import {
   updateCompanions,
   updateInputBuffers,
 } from './abilities.js';
-import { stepEnemies } from './ai.js';
+import { stepEnemies, stepEnemiesCalmIdle } from './ai.js';
 import {
   clearBossHazards,
   createEmptyBossHazards,
@@ -45,6 +47,7 @@ import {
   checkPlayerLavaHazard,
   createEnemyState,
   emitLokiComment,
+  findNearestFloorInteractable,
   markNodeCleared,
   pickRandomModForNode,
   pickRandomWeaponForNode,
@@ -81,6 +84,47 @@ const BASE_MAX_AMMO: readonly [number, number, number, number, number, number] =
   180, // 4: Energy
   36, // 5: Explosives
 ];
+
+export const PORT_IN_DURATION_TICKS = 50; // ~0.83s Bifrost beam-down arrival beat at 60 Hz
+export const PORT_IN_EARLY_RELEASE_TICK = 24; // 0.40s speedrunner early release once moving/firing
+export const PORT_OUT_DURATION_TICKS = 27; // 0.45s hatch dive-in / Bifrost beam-out wipe
+export const EXIT_DWELL_REQUIRED_TICKS = 33; // 0.55s deliberate charge dwell on open floor hatch
+export const EXIT_DWELL_RADIUS = 16;
+export const EXIT_INTERACT_RADIUS = 32;
+export const STAGE_BANNER_DURATION_TICKS = 126; // ~2.1s slide-in/hold/fade stage intro banner
+
+export function formatActRoman(act: ActId): string {
+  if (act === 1) return 'ACT I';
+  if (act === 2) return 'ACT II';
+  if (act === 3) return 'ACT III';
+  return 'OUTPOST';
+}
+
+function startRoomPortIn(state: SimState, node: BiomeNodeDef): void {
+  const actLabel = formatActRoman(node.act);
+  const loopSuffix = state.loopCount > 0 ? ` · LOOP ${state.loopCount}` : '';
+  const bannerTitle = `${node.displayName}${loopSuffix}`;
+  state.roomTransition = {
+    phase: 'port_in',
+    ticksElapsed: 0,
+    durationTicks: PORT_IN_DURATION_TICKS,
+    earlyReleaseTick: PORT_IN_EARLY_RELEASE_TICK,
+    bannerActLabel: actLabel,
+    bannerTitle,
+  };
+  state.exitDwellTicks = 0;
+  state.stageBannerTicks = STAGE_BANNER_DURATION_TICKS;
+  state.stageBannerActLabel = actLabel;
+  state.stageBannerTitle = bannerTitle;
+  state.player.iframes = Math.max(state.player.iframes, PORT_IN_DURATION_TICKS);
+  state.events.push({
+    type: 'bifrost_port_in',
+    x: state.player.x,
+    y: state.player.y,
+    actLabel,
+    title: bannerTitle,
+  });
+}
 
 // Deterministic per-SimState counter tracking consecutive ticks with all equipped weapons dry in combat
 const combatDryTicksMap = new WeakMap<SimState, number>();
@@ -331,6 +375,7 @@ export function createInitialSimState(
     animTimer: 0,
     stepTimer: 0,
     modDetach: null,
+    postDashBonusTicks: 0,
     shopCritBonus: 0,
     shopAmmoCapBonus: 0,
   };
@@ -387,6 +432,11 @@ export function createInitialSimState(
       runUnlocks: [],
     },
     lokiToast: null,
+    roomTransition: null,
+    exitDwellTicks: 0,
+    stageBannerTicks: 0,
+    stageBannerActLabel: '',
+    stageBannerTitle: '',
     godMode: false,
     nextEntityId: 10,
   };
@@ -445,6 +495,12 @@ export function enterHub(state: SimState): SimState {
   p.hp = p.maxHp;
   p.shield = p.maxShield;
   state.lokiToast = null;
+  state.roomTransition = null;
+  state.exitDwellTicks = 0;
+  state.stageBannerTicks = 0;
+  state.stageBannerActLabel = '';
+  state.stageBannerTitle = '';
+  p.postDashBonusTicks = 0;
   p.iframes = 0;
   p.dashTicks = 0;
   p.isInvisible = false;
@@ -484,6 +540,10 @@ export function enterOverworld(state: SimState): SimState {
   state.activeBossId = null;
   clearBossHazards(state);
   state.lokiToast = null;
+  state.roomTransition = null;
+  state.exitDwellTicks = 0;
+  state.stageBannerTicks = 0;
+  state.player.postDashBonusTicks = 0;
   state.player.modDetach = null;
   state.projectiles.length = 0;
   state.companions.length = 0;
@@ -516,6 +576,11 @@ export function enterNode(state: SimState, nodeId: string): SimState {
   state.activeBossId = null;
   clearBossHazards(state);
   state.lokiToast = null;
+  state.roomTransition = null;
+  state.exitDwellTicks = 0;
+  state.stageBannerTicks = 0;
+  state.stageBannerActLabel = '';
+  state.stageBannerTitle = '';
   state.enemies = [];
   state.projectiles = [];
   state.pickups = [];
@@ -540,6 +605,7 @@ export function enterNode(state: SimState, nodeId: string): SimState {
   p.vy = 0;
   p.prevAimAngle = p.aimAngle;
   p.modDetach = null;
+  p.postDashBonusTicks = 0;
   p.dashTicks = 0;
   p.iframes = 30;
   p.isInvisible = false;
@@ -565,6 +631,7 @@ export function enterNode(state: SimState, nodeId: string): SimState {
   }
 
   state.screenMode = 'combat';
+  startRoomPortIn(state, node);
 
   // Spawn guaranteed perimeter/arena ammo supply pickups for Boss Arenas and Combat rooms
   spawnArenaAmmoSupplies(state, world.ammoPoints);
@@ -583,15 +650,20 @@ export function enterNode(state: SimState, nodeId: string): SimState {
   }
 
   // Spawn enemies scaled cleanly by node difficulty, room count, and loop count
+  // Round 2 pacing trims Act 1-2 density (~18%) so fights flow pocket-by-pocket
   const pool = node.enemyPool.length > 0 ? node.enemyPool : ['bandit'];
-  const baseCount =
+  const rawBaseCount =
     node.nodeType === 'stash'
       ? 2
       : node.nodeType === 'training'
-        ? 5
+        ? 4
         : node.nodeType === 'arena'
-          ? 12 + node.difficultyTier
+          ? Math.round((12 + node.difficultyTier) * (node.act <= 2 ? 0.82 : 1.0))
           : 5 + node.roomCount * 2 + Math.floor(node.difficultyTier * 0.75);
+  const baseCount =
+    node.nodeType === 'combat' && node.act <= 2
+      ? Math.max(5, Math.round(rawBaseCount * 0.82))
+      : rawBaseCount;
   const totalEnemies = Math.min(
     MAX_ENEMIES - 12,
     Math.round(baseCount * (1 + state.loopCount * 0.25)),
@@ -621,14 +693,6 @@ export function enterNode(state: SimState, nodeId: string): SimState {
     trackKey: node.musicKey,
     stem: 'a',
     ambienceKey: node.ambienceKey,
-  });
-  state.events.push({
-    type: 'floating_text',
-    x: p.x,
-    y: p.y - 22,
-    text: node.displayName,
-    color: '#ffd700',
-    scale: 1.25,
   });
 
   if (node.act !== prevAct && (node.act === 1 || node.act === 2 || node.act === 3)) {
@@ -1344,11 +1408,72 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
   p.prevY = p.y;
   p.prevAimAngle = p.aimAngle;
 
+  if (state.screenMode === 'combat' && (state.stageBannerTicks ?? 0) > 0) {
+    state.stageBannerTicks = (state.stageBannerTicks ?? 1) - 1;
+  }
+
+  // 0. Deliberate Bifrost Port-In arrival beat & Exit Hatch dive-out wipe
+  if (state.screenMode === 'combat' && state.roomTransition) {
+    const rt = state.roomTransition;
+    rt.ticksElapsed += 1;
+    const aimDxT = input.aimWorldX - p.x;
+    const aimDyT = input.aimWorldY - p.y;
+    if (aimDxT * aimDxT + aimDyT * aimDyT > 1e-4) {
+      p.aimAngle = Math.atan2(aimDyT, aimDxT);
+      p.facing = aimDxT >= 0 ? 1 : -1;
+    }
+    p.vx = 0;
+    p.vy = 0;
+    p.animFrame = 0;
+    p.animTimer = 0;
+    stepEnemiesCalmIdle(state);
+
+    if (rt.phase === 'port_in') {
+      const remaining = Math.max(0, rt.durationTicks - rt.ticksElapsed);
+      p.iframes = Math.max(p.iframes, remaining + 1);
+      const engaged =
+        Math.hypot(input.moveX, input.moveY) > 0.15 ||
+        input.firePrimary ||
+        input.firePrimaryPressed ||
+        input.abilityPressed;
+      if (
+        rt.ticksElapsed >= rt.durationTicks ||
+        (rt.ticksElapsed >= rt.earlyReleaseTick && engaged)
+      ) {
+        state.roomTransition = null;
+        p.iframes = 6;
+      }
+      updateCamera(state, input);
+      return state;
+    }
+
+    // phase === 'port_out': draw hero smoothly into glowing emerald floor hatch before room handoff
+    p.iframes = Math.max(p.iframes, Math.max(1, rt.durationTicks - rt.ticksElapsed));
+    p.x += (state.map.exitX - p.x) * 0.28;
+    p.y += (state.map.exitY - p.y) * 0.28;
+    if (rt.ticksElapsed >= rt.durationTicks) {
+      const dest = rt.destination ?? 'overworld';
+      state.roomTransition = null;
+      state.exitDwellTicks = 0;
+      if (dest === 'victory') {
+        state.screenMode = 'victory';
+      } else {
+        enterOverworld(state);
+      }
+      return state;
+    }
+    updateCamera(state, input);
+    return state;
+  }
+
   // 1. Update 6-tick input buffers and status timers
   updateInputBuffers(state, input);
   if (p.iframes > 0) p.iframes -= 1;
   if (p.hitFlashTicks > 0) p.hitFlashTicks -= 1;
   if (p.speedBonusTicks > 0) p.speedBonusTicks -= 1;
+  if ((p.postDashBonusTicks ?? 0) > 0 && p.dashTicks === 0) {
+    p.postDashBonusTicks = (p.postDashBonusTicks ?? 1) - 1;
+  }
 
   // 2. Buffered weapon swap
   if (p.bufferedInput.swap > 0) {
@@ -1482,7 +1607,8 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
   // 10b. Soft player-vs-enemy/boss separation pushout (tilemap-safe, deterministic)
   applyPlayerEnemySeparation(state);
 
-  // 11. Pickups, Chests & Lava Hazards
+  // 11. Pickups, Chests & Lava Hazards (track whether [E] interacted with a floor gun/mod beside exit hatch)
+  const consumedFloorInteract = input.interactPressed && findNearestFloorInteractable(state) !== null;
   stepPickups(state, input);
   checkPlayerLavaHazard(state);
 
@@ -1579,16 +1705,38 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
       });
     }
 
-    // Entering unlocked floor exit hatch returns to Overworld (or Victory for Krunked END RUN hatch)
-    if (state.map.exitUnlocked) {
+    // Intentional floor exit hatch descent: require pressing [E] (when not looting nearby)
+    // or standing centered on the open hatch for a deliberate 0.55s (33-tick) charge ring.
+    if (state.map.exitUnlocked && !state.roomTransition) {
       const distToExit = Math.hypot(p.x - state.map.exitX, p.y - state.map.exitY);
-      if (distToExit <= 20 || (distToExit <= 34 && input.interactPressed)) {
-        if (state.map.exitKind === 'end_run') {
-          state.screenMode = 'victory';
-        } else {
-          enterOverworld(state);
-        }
-        return state;
+      const dest: 'overworld' | 'victory' =
+        state.map.exitKind === 'end_run' ? 'victory' : 'overworld';
+      const interactTrigger =
+        !consumedFloorInteract && distToExit <= EXIT_INTERACT_RADIUS && input.interactPressed;
+      if (distToExit <= EXIT_DWELL_RADIUS) {
+        state.exitDwellTicks = Math.min(
+          EXIT_DWELL_REQUIRED_TICKS,
+          (state.exitDwellTicks ?? 0) + 1,
+        );
+      } else if ((state.exitDwellTicks ?? 0) > 0) {
+        state.exitDwellTicks = Math.max(0, (state.exitDwellTicks ?? 0) - 2);
+      }
+      if (interactTrigger || (state.exitDwellTicks ?? 0) >= EXIT_DWELL_REQUIRED_TICKS) {
+        state.exitDwellTicks = EXIT_DWELL_REQUIRED_TICKS;
+        state.roomTransition = {
+          phase: 'port_out',
+          ticksElapsed: 0,
+          durationTicks: PORT_OUT_DURATION_TICKS,
+          earlyReleaseTick: PORT_OUT_DURATION_TICKS,
+          destination: dest,
+        };
+        p.iframes = Math.max(p.iframes, PORT_OUT_DURATION_TICKS);
+        state.events.push({
+          type: 'bifrost_port_out',
+          x: state.map.exitX,
+          y: state.map.exitY,
+          destination: dest,
+        });
       }
     }
   }

@@ -1209,8 +1209,8 @@ export function stepBossAI(state: SimState, boss: EnemyState): void {
       boss.vx *= 0.25;
       boss.vy *= 0.25;
       boss.aiState = 'chase';
-      boss.stateTimer = p2 ? 22 : 34;
-      boss.attackCooldown = p2 ? 34 : 48;
+      boss.stateTimer = p2 ? 28 : 42;
+      boss.attackCooldown = p2 ? 40 : 56;
       if (res.hitX || res.hitY) {
         addCameraTrauma(state, 0.35, 0, 1);
       }
@@ -1230,7 +1230,7 @@ export function stepBossAI(state: SimState, boss: EnemyState): void {
   // Telegraph windup state: clear visual warning before unleashing pattern
   if (boss.aiState === 'telegraph') {
     const isKrunked = boss.bossId === 'krunked';
-    const windupTotal = isKrunked ? (p2 ? 22 : 30) : (p2 ? 30 : 40);
+    const windupTotal = isKrunked ? (p2 ? 22 : 30) : (p2 ? 34 : 46);
     boss.stateTimer -= 1;
     if (boss.bossTelegraph) {
       boss.bossTelegraph.x = boss.x;
@@ -1302,7 +1302,7 @@ export function stepBossAI(state: SimState, boss: EnemyState): void {
   if (boss.attackCooldown <= 0 && !p.isInvisible) {
     const isKrunked = boss.bossId === 'krunked';
     const kind = getPatternKind(pattern);
-    const windupTotal = isKrunked ? (p2 ? 22 : 30) : (p2 ? 30 : 40);
+    const windupTotal = isKrunked ? (p2 ? 22 : 30) : (p2 ? 34 : 46);
     const kSlot = boss.bossPatternIndex % 3;
     const telegraphKind: 'line' | 'circle' | 'cone' | 'ring' = isKrunked
       ? kSlot === 1

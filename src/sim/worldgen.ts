@@ -507,6 +507,7 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
   );
 
   const rooms: RoomRect[] = [];
+  const placedClusters: Array<{ tx: number; ty: number }> = [];
 
   if (isArena) {
     // Open coliseum with radial destructible cover rings
@@ -515,8 +516,8 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
       const ry = i < 2 ? 7 : height - 10;
       setTileAt(map, rx, ry, TileKind.WallDestructible, 70);
       setTileAt(map, rx + 1, ry, TileKind.WallDestructible, 70);
-      setTileAt(map, rx, ry + 1, TileKind.CoverCrate, 35);
-      setTileAt(map, rx + 1, ry + 1, TileKind.CoverCrate, 35);
+      setTileAt(map, rx, ry + 1, TileKind.CoverCrate, 48);
+      setTileAt(map, rx + 1, ry + 1, TileKind.CoverCrate, 48);
     }
     map.spawnX = tileToWorldCenter(6, TILE_SIZE);
     map.spawnY = tileToWorldCenter(Math.floor(height / 2), TILE_SIZE);
@@ -614,7 +615,6 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
       4,
       Math.min(11, Math.round((floorCount / 115) * (0.85 + Math.min(0.6, node.destructibleRatio * 0.5)))),
     );
-    const placedClusters: Array<{ tx: number; ty: number }> = [];
     const hasOpenClusterFootprint = (ax: number, ay: number): boolean => {
       for (let dy = -1; dy <= 2; dy++) {
         for (let dx = -1; dx <= 2; dx++) {
@@ -639,21 +639,21 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
 
       if (chance(rng, 0.42)) {
         // Chunky 2x2 destructible pillar with wide firing lanes on all four sides
-        setTileAt(map, ax, ay, TileKind.WallDestructible, 70);
-        setTileAt(map, ax + 1, ay, TileKind.WallDestructible, 70);
-        setTileAt(map, ax, ay + 1, TileKind.WallDestructible, 70);
-        setTileAt(map, ax + 1, ay + 1, TileKind.WallDestructible, 70);
+        setTileAt(map, ax, ay, TileKind.WallDestructible, 78);
+        setTileAt(map, ax + 1, ay, TileKind.WallDestructible, 78);
+        setTileAt(map, ax, ay + 1, TileKind.WallDestructible, 78);
+        setTileAt(map, ax + 1, ay + 1, TileKind.WallDestructible, 78);
       } else {
-        // Compact 2-3 piece cover crate/barrel cluster
+        // Compact 2-3 piece cover crate/barrel cluster sturdy enough to soak enemy salvos
         const shape = nextInt(rng, 0, 2);
-        setTileAt(map, ax, ay, TileKind.CoverCrate, 35);
+        setTileAt(map, ax, ay, TileKind.CoverCrate, 52);
         if (shape === 0) {
-          setTileAt(map, ax + 1, ay, TileKind.CoverCrate, 35);
+          setTileAt(map, ax + 1, ay, TileKind.CoverCrate, 52);
         } else if (shape === 1) {
-          setTileAt(map, ax, ay + 1, TileKind.CoverCrate, 35);
+          setTileAt(map, ax, ay + 1, TileKind.CoverCrate, 52);
         } else {
-          setTileAt(map, ax + 1, ay, TileKind.CoverCrate, 35);
-          setTileAt(map, ax, ay + 1, TileKind.CoverCrate, 35);
+          setTileAt(map, ax + 1, ay, TileKind.CoverCrate, 52);
+          setTileAt(map, ax, ay + 1, TileKind.CoverCrate, 52);
         }
       }
       placedClusters.push({ tx: ax, ty: ay });
@@ -732,8 +732,67 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
   }
 
   if (allReachableTiles.length > 0) {
-    const desiredSpawns = Math.min(24, Math.max(10, Math.floor(allReachableTiles.length / 26)));
-    const pickedSpawns = pickSpacedTiles(rng, openSightlineTiles, allReachableTiles, desiredSpawns, 4.2);
+    const desiredSpawns = Math.min(20, Math.max(9, Math.floor(allReachableTiles.length / 28)));
+    let pickedSpawns: Array<{ tx: number; ty: number }> = [];
+    if (!isArena) {
+      // Distribute enemies into 2-3 distinct tactical pockets guarding cover clusters/alcoves
+      const pocketCount = rc <= 1 ? 2 : 3;
+      const farPrimary = openSightlineTiles.filter(
+        (pt) => Math.hypot(pt.tx - spawnTx, pt.ty - spawnTy) >= 8.0,
+      );
+      const farFallback = allReachableTiles.filter(
+        (pt) => Math.hypot(pt.tx - spawnTx, pt.ty - spawnTy) >= 7.0,
+      );
+      const nearCoverPrimary =
+        placedClusters.length > 0
+          ? farPrimary.filter((pt) =>
+              placedClusters.some((c) => {
+                const d = Math.hypot(pt.tx - (c.tx + 0.5), pt.ty - (c.ty + 0.5));
+                return d >= 2.0 && d <= 4.8;
+              }),
+            )
+          : farPrimary;
+      const pocketCenters = pickSpacedTiles(
+        rng,
+        nearCoverPrimary.length >= pocketCount ? nearCoverPrimary : farPrimary,
+        farFallback.length > 0 ? farFallback : allReachableTiles,
+        pocketCount,
+        10.5,
+      ).sort((a, b) => a.tx - b.tx);
+
+      const perPocket = Math.max(3, Math.ceil(desiredSpawns / Math.max(1, pocketCenters.length)));
+      const pocketBuckets: Array<Array<{ tx: number; ty: number }>> = [];
+      const priorPocketTiles: Array<{ tx: number; ty: number }> = [];
+      for (const center of pocketCenters) {
+        const localPrimary = farPrimary.filter(
+          (pt) => Math.hypot(pt.tx - center.tx, pt.ty - center.ty) <= 4.8,
+        );
+        const localFallback = allReachableTiles.filter(
+          (pt) => Math.hypot(pt.tx - center.tx, pt.ty - center.ty) <= 7.2,
+        );
+        const squad = pickSpacedTiles(
+          rng,
+          localPrimary,
+          localFallback,
+          perPocket,
+          2.6,
+          priorPocketTiles,
+          4.8,
+        );
+        pocketBuckets.push(squad);
+        priorPocketTiles.push(...squad);
+      }
+      // Interleave round-robin across pockets so even trimmed Act 1 rooms populate every pocket evenly
+      for (let slot = 0; slot < perPocket && pickedSpawns.length < desiredSpawns; slot++) {
+        for (let b = 0; b < pocketBuckets.length && pickedSpawns.length < desiredSpawns; b++) {
+          const tile = pocketBuckets[b][slot];
+          if (tile) pickedSpawns.push(tile);
+        }
+      }
+    }
+    if (pickedSpawns.length === 0) {
+      pickedSpawns = pickSpacedTiles(rng, openSightlineTiles, allReachableTiles, desiredSpawns, 4.2);
+    }
     for (const chosen of pickedSpawns) {
       spawnPoints.push({
         x: tileToWorldCenter(chosen.tx, TILE_SIZE),

@@ -599,6 +599,7 @@ export interface PlayerState {
   animTimer: number;
   stepTimer: number;
   modDetach?: ModDetachProgress | null;
+  postDashBonusTicks?: number;
   shopCritBonus?: number;
   shopAmmoCapBonus?: number;
 }
@@ -661,6 +662,7 @@ export interface ProjectileState {
   meleeArc?: number;
   meleeAngle?: number;
   canReflect?: boolean;
+  isDeflected?: boolean;
   burnTier: number;
   freezeTier: number;
   acidTier: number;
@@ -912,6 +914,8 @@ export type SimEvent =
       phase: 1 | 2;
     }
   | { type: 'portal_open'; x: number; y: number }
+  | { type: 'bifrost_port_in'; x: number; y: number; actLabel: string; title: string }
+  | { type: 'bifrost_port_out'; x: number; y: number; destination: 'overworld' | 'victory' }
   | { type: 'freeze_warning'; intensity: number }
   | { type: 'freeze_crystal_spawn'; x: number; y: number }
   | { type: 'floating_text'; x: number; y: number; text: string; color: string; scale?: number }
@@ -964,6 +968,16 @@ export interface RunStats {
   runUnlocks?: RunUnlockEntry[];
 }
 
+export interface RoomTransitionState {
+  phase: 'port_in' | 'port_out';
+  ticksElapsed: number;
+  durationTicks: number;
+  earlyReleaseTick: number;
+  destination?: 'overworld' | 'victory';
+  bannerActLabel?: string;
+  bannerTitle?: string;
+}
+
 export interface SimState {
   seed: number;
   rngState: number;
@@ -994,6 +1008,11 @@ export interface SimState {
   events: SimEvent[];
   runStats: RunStats;
   lokiToast: { text: string; ticksLeft: number } | null;
+  roomTransition?: RoomTransitionState | null;
+  exitDwellTicks?: number;
+  stageBannerTicks?: number;
+  stageBannerActLabel?: string;
+  stageBannerTitle?: string;
   godMode: boolean;
   nextEntityId: number;
 }

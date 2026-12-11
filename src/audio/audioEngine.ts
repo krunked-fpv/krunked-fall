@@ -607,6 +607,34 @@ export class AudioEngine {
           break;
         }
 
+        case 'bifrost_port_in': {
+          this.dispatchSfx({
+            key: 'bifrost_port_in',
+            customKeys: ['sfx_bifrost_in', 'sfx_portal_open'],
+            priority: 4,
+            eventX: listenerX,
+            listenerX,
+            volume: 0.88,
+            pitch: 1.0,
+            synth: (dest, vol) => this.synthSfx.playBifrostPortIn(dest, { volume: vol }),
+          });
+          break;
+        }
+
+        case 'bifrost_port_out': {
+          this.dispatchSfx({
+            key: 'bifrost_port_out',
+            customKeys: ['sfx_bifrost_out', 'sfx_portal_open'],
+            priority: 4,
+            eventX: ev.x,
+            listenerX,
+            volume: 0.9,
+            pitch: 1.0,
+            synth: (dest, vol) => this.synthSfx.playBifrostPortOut(dest, { volume: vol }),
+          });
+          break;
+        }
+
         case 'freeze_warning': {
           if (!this.checkCooldown('freeze_warning', 45)) break;
           this.dispatchSfx({

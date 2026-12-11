@@ -115,7 +115,19 @@ export {
   type ModDetachTarget,
 } from './combat.js';
 
-export { stepEnemies } from './ai.js';
+export {
+  ENEMY_ALERT_LOS_RANGE,
+  ENEMY_SNIPER_ALERT_LOS_RANGE,
+  ENEMY_ALERT_PROXIMITY_RANGE,
+  ENEMY_CHAIN_AGGRO_RANGE,
+  ENEMY_DEAGGRO_RANGE,
+  CHARGER_TELEGRAPH_TICKS,
+  SNIPER_TELEGRAPH_TICKS,
+  BOMBER_TELEGRAPH_TICKS,
+  getRangedTelegraphTicks,
+  stepEnemies,
+  stepEnemiesCalmIdle,
+} from './ai.js';
 
 export {
   createEmptyBossHazards,
@@ -146,6 +158,14 @@ export {
 } from './worldgen.js';
 
 export {
+  PORT_IN_DURATION_TICKS,
+  PORT_IN_EARLY_RELEASE_TICK,
+  PORT_OUT_DURATION_TICKS,
+  EXIT_DWELL_REQUIRED_TICKS,
+  EXIT_DWELL_RADIUS,
+  EXIT_INTERACT_RADIUS,
+  STAGE_BANNER_DURATION_TICKS,
+  formatActRoman,
   createNeutralInput,
   createInitialSimState,
   drainSimEvents,

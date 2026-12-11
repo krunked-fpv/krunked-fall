@@ -51,6 +51,7 @@ describe('Wave 4A — Gameplay Feel, Mob Speed, AI Cadence & Combat Balance', ()
     // Verify charger (wolf) telegraphs, bursts faster than Britta during charge, then enters recovery
     const state = createInitialSimState(401, 'britta');
     enterNode(state, 'act1_canyon');
+    state.roomTransition = null;
     state.godMode = true;
     state.map = createEmptyTileMap(32, 20, 'canyon', TileKind.Floor);
     state.player.x = 120;
@@ -95,6 +96,7 @@ describe('Wave 4A — Gameplay Feel, Mob Speed, AI Cadence & Combat Balance', ()
   it('keeps distant mobs idle until alert radius, telegraphs ranged fire for 18-28 ticks, shoots dodgeable Act 1 projectiles, and enforces a post-fire cooldown pause', () => {
     const state = createInitialSimState(402, 'britta');
     enterNode(state, 'act1_canyon');
+    state.roomTransition = null;
     state.godMode = true;
     state.map = createEmptyTileMap(40, 20, 'canyon', TileKind.Floor);
     state.player.x = 80;
@@ -138,10 +140,10 @@ describe('Wave 4A — Gameplay Feel, Mob Speed, AI Cadence & Combat Balance', ()
     }
 
     const expectedWindup = getRangedTelegraphTicks(getEnemyDef('bandit'));
-    expect(expectedWindup).toBeGreaterThanOrEqual(18);
-    expect(expectedWindup).toBeLessThanOrEqual(28);
-    expect(telegraphTicks).toBeGreaterThanOrEqual(18);
-    expect(telegraphTicks).toBeLessThanOrEqual(28);
+    expect(expectedWindup).toBeGreaterThanOrEqual(25);
+    expect(expectedWindup).toBeLessThanOrEqual(36);
+    expect(telegraphTicks).toBeGreaterThanOrEqual(25);
+    expect(telegraphTicks).toBeLessThanOrEqual(36);
     expect(firstProjSpeed).toBeGreaterThanOrEqual(2.4);
     expect(firstProjSpeed).toBeLessThanOrEqual(3.8);
     expect(postFireCooldown).toBeGreaterThanOrEqual(35);
@@ -176,6 +178,7 @@ describe('Wave 4A — Gameplay Feel, Mob Speed, AI Cadence & Combat Balance', ()
     // Starter AXE hits a point-blank enemy right in front of the player (zero close-range dead zone)
     const meleeState = createInitialSimState(403, 'britta');
     enterNode(meleeState, 'act1_canyon');
+    meleeState.roomTransition = null;
     meleeState.godMode = true;
     meleeState.map = createEmptyTileMap(24, 16, 'canyon', TileKind.Floor);
     meleeState.player.x = 160;
@@ -198,6 +201,7 @@ describe('Wave 4A — Gameplay Feel, Mob Speed, AI Cadence & Combat Balance', ()
     // Contact damage triggers exact 36-tick i-frames and prevents rapid multi-tick drain
     const dmgState = createInitialSimState(404, 'britta');
     enterNode(dmgState, 'act1_canyon');
+    dmgState.roomTransition = null;
     dmgState.map = createEmptyTileMap(24, 16, 'canyon', TileKind.Floor);
     dmgState.player.x = 160;
     dmgState.player.y = 128;
@@ -227,6 +231,7 @@ describe('Wave 4A — Gameplay Feel, Mob Speed, AI Cadence & Combat Balance', ()
       const state = createInitialSimState(405, outcast.id);
       setPlayerOutcast(state, outcast.id);
       enterNode(state, 'act1_canyon');
+      state.roomTransition = null;
       state.map = createEmptyTileMap(32, 20, 'canyon', TileKind.Floor);
       state.enemies = [];
       state.player.x = 160;
@@ -256,6 +261,7 @@ describe('Wave 4A — Gameplay Feel, Mob Speed, AI Cadence & Combat Balance', ()
     const state = createInitialSimState(406, 'britta');
     state.godMode = true;
     enterNode(state, 'act1_darkcity');
+    state.roomTransition = null;
     const boss = state.enemies.find((e) => e.bossId === 'fenrir') ?? spawnBossById(state, 'fenrir');
     const neutral = { ...createNeutralInput(), aimWorldX: boss.x, aimWorldY: boss.y };
 
