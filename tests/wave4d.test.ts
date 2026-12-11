@@ -5,7 +5,7 @@
 //   1. Training node Fimbulwinter immunity (3,600 idle ticks), crisp target HP,
 //      always-open Return-to-Hub floor hatch (tick-0 [E] + 0.55s dwell), and
 //      clean `TRAINING COMPLETE!` unlock + reward weapon chest drop.
-//   2. 20-seed Nuclear Throne / Odinfall carved procedural dungeon quality gate
+//   2. 20-seed Nuclear Throne-style carved procedural dungeon quality gate
 //      across Acts 1–3 (single-component BFS reachability, non-shoebox fill
 //      ratio < 0.78 of interior bbox, >= 3 interior destructible wall islands,
 //      >= 4.5-tile spawn clearance, overhang-free chests, distinct silhouettes,

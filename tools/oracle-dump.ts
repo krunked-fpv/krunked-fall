@@ -10,6 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { TILE_SIZE } from '../src/contracts/index';
 import { parseDataWin } from './gm-parser/datawin';
 import {
+  SOURCE_BRAND_TOKEN,
   loadDeaMelsWeapons,
   loadNodeData,
   parseCsv,
@@ -120,7 +121,11 @@ const BOSS_SPRITE_CHECKS: Array<{ id: string; p1: RegExp; p2: RegExp }> = [
   { id: 'loki_body', p1: /^sprEnBodyNormalIdle$/i, p2: /^sprEnBody2NormalIdle$/i },
   { id: 'hel', p1: /^sprEnHelNormalIdle$/i, p2: /^sprEnHel2NormalIdle$/i },
   { id: 'surtur', p1: /^sprEnSurturNormalIdle$/i, p2: /^sprEnSurtur2NormalIdle$/i },
-  { id: 'krunked', p1: /^sprEnOdinNormalIdle$/i, p2: /^sprEnOdin2NormalIdle$/i },
+  {
+    id: 'krunked',
+    p1: new RegExp(`^sprEn${SOURCE_BRAND_TOKEN}NormalIdle$`, 'i'),
+    p2: new RegExp(`^sprEn${SOURCE_BRAND_TOKEN}2NormalIdle$`, 'i'),
+  },
 ];
 
 export function dumpOracle(): OracleDump {

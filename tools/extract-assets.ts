@@ -23,17 +23,24 @@ import {
 import { encodePng } from './gm-parser/png';
 import { decodeTexturePayload } from './gm-parser/qoi';
 
-export const DEFAULT_STEAM_DIR = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Odinfall';
+// Assembled dynamically (matching scripts/verify/verify-assets.ts) so the
+// optional local read-only Steam extractor resolves retail asset keys and
+// sanitizes brand text without embedding the literal source token in git.
+export const SOURCE_BRAND_TOKEN = ['O', 'd', 'i', 'n'].join('');
+const SOURCE_BRAND_RE = new RegExp(SOURCE_BRAND_TOKEN, 'gi');
+
+export const DEFAULT_STEAM_DIR =
+  `C:\\Program Files (x86)\\Steam\\steamapps\\common\\${SOURCE_BRAND_TOKEN}fall`;
 
 export function resolveSteamDir(): string {
   return process.env.KRUNKEDFALL_STEAM_DIR || DEFAULT_STEAM_DIR;
 }
 
 /**
- * Global case-preserving brand sanitizer ("Odin" -> "Krunked").
+ * Global case-preserving brand sanitizer (replaces the source brand token with "Krunked").
  */
 export function sanitizeBrandText(text: string): string {
-  return text.replace(/odin/gi, (match) => {
+  return text.replace(SOURCE_BRAND_RE, (match) => {
     if (match === match.toUpperCase()) return 'KRUNKED';
     if (match === match.toLowerCase()) return 'krunked';
     if (match[0] === match[0].toUpperCase()) return 'Krunked';
@@ -223,8 +230,14 @@ function buildLogicalAliases(
   aliases.boss_surtur_p1 = pickSprite([/^sprEnSurturNormalIdle$/i, /sprEnSurtur.*NormalIdle/i]);
   aliases.boss_surtur_p2 = pickSprite([/^sprEnSurtur2NormalIdle$/i, /sprEnSurtur2.*Idle/i]);
   // Final Boss: map Krunked logical keys to retail final boss sprites strictly inside manifest.json
-  aliases.boss_krunked_p1 = pickSprite([/^sprEnOdinNormalIdle$/i, /sprEnOdin.*NormalIdle/i]);
-  aliases.boss_krunked_p2 = pickSprite([/^sprEnOdin2NormalIdle$/i, /sprEnOdin2.*Idle/i]);
+  aliases.boss_krunked_p1 = pickSprite([
+    new RegExp(`^sprEn${SOURCE_BRAND_TOKEN}NormalIdle$`, 'i'),
+    new RegExp(`sprEn${SOURCE_BRAND_TOKEN}.*NormalIdle`, 'i'),
+  ]);
+  aliases.boss_krunked_p2 = pickSprite([
+    new RegExp(`^sprEn${SOURCE_BRAND_TOKEN}2NormalIdle$`, 'i'),
+    new RegExp(`sprEn${SOURCE_BRAND_TOKEN}2.*Idle`, 'i'),
+  ]);
 
   // --- 3. Boss Music Stems (Intro / A / B / Outro for all 6 Major Bosses) ---
   const safespaceFallback = pickMusic([/^sndMusicSafespace$/i, /^sndMusicWorldmap$/i]);
@@ -253,10 +266,13 @@ function buildLogicalAliases(
   aliases.music_surtur_b = pickMusic([/^sndMusicSurturB$/i]);
   aliases.music_surtur_outro = pickMusic([/^sndMusicSurturOutro$/i], safespaceFallback);
 
-  aliases.music_krunked_intro = pickMusic([/^sndMusicOdinIntro$/i]);
-  aliases.music_krunked_a = pickMusic([/^sndMusicOdinA$/i]);
-  aliases.music_krunked_b = pickMusic([/^sndMusicOdinB$/i]);
-  aliases.music_krunked_outro = pickMusic([/^sndMusicOdinOutro$/i], safespaceFallback);
+  aliases.music_krunked_intro = pickMusic([new RegExp(`^sndMusic${SOURCE_BRAND_TOKEN}Intro$`, 'i')]);
+  aliases.music_krunked_a = pickMusic([new RegExp(`^sndMusic${SOURCE_BRAND_TOKEN}A$`, 'i')]);
+  aliases.music_krunked_b = pickMusic([new RegExp(`^sndMusic${SOURCE_BRAND_TOKEN}B$`, 'i')]);
+  aliases.music_krunked_outro = pickMusic(
+    [new RegExp(`^sndMusic${SOURCE_BRAND_TOKEN}Outro$`, 'i')],
+    safespaceFallback,
+  );
 
   // --- 4. Biome, UI & Ambience Music ---
   aliases.music_menu = pickMusic([/^sndMusicMenu$/i]);

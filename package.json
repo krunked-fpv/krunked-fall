@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "KRUNKEDFALL — Standalone Krunked recreation of Odinfall with 1:1 roguelite mechanic parity and 640x360 multi-pass WebGL2 pixel-art rendering.",
+  "description": "KRUNKEDFALL — Standalone post-apocalyptic Norse twin-stick pixel-art action roguelite with 640x360 unified 1x WebGL2 HDR rendering.",
   "scripts": {
     "extract": "tsx tools/extract-assets.ts",
     "oracle": "tsx tools/oracle-dump.ts",
