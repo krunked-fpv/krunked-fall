@@ -387,8 +387,8 @@ export class GameApp {
     // Expose strict DebugBridge on window.__KRUNKED_DEBUG__
     window.__KRUNKED_DEBUG__ = this.debugBridge;
 
-    // Queue menu theme (activates immediately on first user gesture)
-    this.audio.setMusic('music_menu', 'a');
+    // Queue title music (activates immediately on first user gesture)
+    this.syncMusic();
 
     this.lastRafMs = performance.now();
     this.lastRenderMs = this.lastRafMs;
@@ -481,6 +481,7 @@ export class GameApp {
     // Drain simulation events into WebGL2Renderer, AudioEngine, Haptics & Save progression
     this.flushSimEvents();
     this.checkRoomTransitionAndRunEnd(prevScreenMode, prevWasHatchPortOut);
+    this.syncMusic();
 
     // Frame-paced rendering supporting 30 | 60 | 90 | 120 FPS (real cap at 90 and 120 FPS)
     const renderSettings = this.saveManager.getData().renderSettings;
@@ -577,6 +578,11 @@ export class GameApp {
     this.audio.handleEvents(events, this.state.player.x);
     this.triggerHapticsForEvents(events);
     this.processProgressionEvents(events);
+  }
+
+  /** Music follows danger: battle only while threats live, calm everywhere else. */
+  private syncMusic(): void {
+    this.audio.syncMusic(this.state, this.workbenchReturnMode);
   }
 
   private triggerHapticsForEvents(events: readonly SimEvent[]): void {
@@ -946,7 +952,7 @@ export class GameApp {
     this.state.hubPanel = 'none';
     this.state.screenMode = 'title';
     this.syncRoomSignature();
-    this.audio.setMusic('music_menu', 'a');
+    this.syncMusic();
   }
 
   private warpToNodeInternal(nodeId: string, triggerWipe = true): void {

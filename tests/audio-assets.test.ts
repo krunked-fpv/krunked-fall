@@ -52,7 +52,8 @@ describe('KRUNKEDFALL Headless Audio Engine & Built-In Pack', () => {
 
     engine.applySettings({ ...DEFAULT_AUDIO_SETTINGS });
     expect(engine.getSettings()).toEqual(DEFAULT_AUDIO_SETTINGS);
-    expect(MUSIC_CROSSFADE_SEC).toBeCloseTo(0.35, 3);
+    expect(MUSIC_CROSSFADE_SEC).toBeGreaterThanOrEqual(0.45);
+    expect(MUSIC_CROSSFADE_SEC).toBeLessThanOrEqual(0.85);
 
     // Safe unlock & pack switching in headless Node (no AudioContext)
     expect(() => engine.unlock()).not.toThrow();

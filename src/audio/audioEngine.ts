@@ -3,15 +3,17 @@
 // ============================================================================
 // Manages lazy Web Audio unlock, GainNode bus hierarchy + DynamicsCompressor
 // limiter, 24-voice polyphony cap, 25–45ms per-key micro-cooldowns, +/-6–12%
-// pitch jitter, stereo panning + distance attenuation, Intro -> A -> B -> Outro
-// 350ms crossfade music state machine, and Custom Pack .ogg/.wav playback with
-// zero-stutter automatic fallback to Built-In Krunked Synth.
+// pitch jitter, stereo panning + distance attenuation, danger-driven music
+// cues with crossfaded Intro -> A -> B -> Outro stems, and Custom Pack
+// .ogg/.wav playback with zero-stutter fallback to Built-In Krunked Synth.
 
 import type {
   AssetPackMode,
   AudioSettings,
+  ScreenMode,
   SimEvent,
 } from '../contracts/index.js';
+import { MusicDirector, type MusicCue, type MusicSnapshot, type MusicState } from './musicDirector.js';
 import {
   MUSIC_CROSSFADE_SEC,
   SynthMusicEngine,
@@ -49,6 +51,7 @@ interface CustomBufferDeck {
   gain: GainNode;
   key: string;
   stem: MusicStem;
+  url: string;
 }
 
 type AudioContextCtor = new () => AudioContext;
@@ -123,6 +126,13 @@ export class AudioEngine {
   private activeStem: MusicStem = 'a';
   private activeTrackHadSuffix = false;
   private activeAmbienceKey = '';
+  /** Built-In composition backing the active track. */
+  private activeThemeKey = '';
+  private activeCue: MusicCue | null = null;
+  /** Present once the game state, rather than sim events, drives the music. */
+  private director: MusicDirector | null = null;
+  /** Music was requested but has not been started on a live context yet. */
+  private musicArmed = false;
   private musicTransitionToken = 0;
   private ambienceTransitionToken = 0;
 
@@ -156,6 +166,7 @@ export class AudioEngine {
         this.activeTrackKey = `${this.activeBaseKey}_${nextStem}`;
       }
     });
+    this.synthMusic.setTrackEndedCallback(() => this.onMusicEnded());
   }
 
   /**
@@ -181,8 +192,8 @@ export class AudioEngine {
     }
 
     // Start any music/ambience requested prior to unlock (idempotent across repeated gestures)
-    if (this.activeTrackKey && !this.customMusicDeck && !this.synthMusic.isPlaying()) {
-      this.startActiveMusic(0.15);
+    if (this.musicArmed) {
+      this.startActiveMusic(MUSIC_CROSSFADE_SEC);
     }
     if (this.activeAmbienceKey && !this.customAmbienceDeck && !this.synthMusic.hasAmbience()) {
       this.startActiveAmbience(0.2);
@@ -232,8 +243,8 @@ export class AudioEngine {
   }
 
   /**
-   * Transition the dynamic soundtrack state machine (Intro -> Loop A -> Loop B -> Outro)
-   * with a smooth 350ms crossfade and optional biome ambience bed.
+   * Play a logical track directly, with an optional biome ambience bed. The game
+   * itself uses `syncMusic`, which derives the track from danger.
    */
   public setMusic(
     trackKey: string,
@@ -243,9 +254,12 @@ export class AudioEngine {
     if (this.disposed) return;
 
     const trimmed = trackKey.trim();
+    this.activeCue = null;
     if (!trimmed) {
       this.activeTrackKey = '';
       this.activeBaseKey = '';
+      this.activeThemeKey = '';
+      this.musicArmed = false;
       this.activeStem = 'a';
       this.activeTrackHadSuffix = false;
       this.musicTransitionToken++;
@@ -267,6 +281,7 @@ export class AudioEngine {
     this.activeBaseKey = parsed.baseKey;
     this.activeStem = parsed.stem;
     this.activeTrackHadSuffix = parsed.hadSuffix;
+    this.activeThemeKey = parsed.baseKey;
 
     if (ambienceKey !== undefined) {
       this.updateAmbience(ambienceKey);
@@ -276,9 +291,44 @@ export class AudioEngine {
       return;
     }
 
-    if (this.ctx) {
-      this.startActiveMusic(MUSIC_CROSSFADE_SEC);
-    }
+    this.musicArmed = true;
+    this.startActiveMusic(MUSIC_CROSSFADE_SEC);
+  }
+
+  /**
+   * Keep the soundtrack in step with the game: call every frame. Battle music
+   * plays only while danger lives; cheap no-op when nothing needs to change.
+   * `underlying` is the screen a Workbench overlay was opened from.
+   */
+  public syncMusic(snapshot: MusicSnapshot, underlying?: ScreenMode): void {
+    if (this.disposed) return;
+    this.director ??= new MusicDirector();
+    const cue = this.director.next(snapshot, underlying);
+    if (cue) this.applyCue(cue);
+  }
+
+  /** The danger-driven music state now playing (null until `syncMusic` runs). */
+  public getMusicState(): MusicState | null {
+    return this.activeCue?.state ?? null;
+  }
+
+  private applyCue(cue: MusicCue): void {
+    this.activeCue = cue;
+    this.activeTrackKey = cue.trackKey;
+    this.activeBaseKey = cue.trackKey;
+    this.activeThemeKey = cue.themeKey;
+    this.activeStem = cue.stem;
+    this.activeTrackHadSuffix = false;
+    this.updateAmbience(cue.ambienceKey);
+    this.musicArmed = true;
+    this.startActiveMusic(cue.fadeSec, cue.swellSec);
+  }
+
+  /** A one-shot outro finished: move on to whatever should follow it. */
+  private onMusicEnded(): void {
+    if (this.disposed) return;
+    const next = this.activeCue?.then;
+    if (next) this.applyCue(next);
   }
 
   public getActiveTrack(): { trackKey: string; stem: string } {
@@ -301,7 +351,7 @@ export class AudioEngine {
       const ev = events[i];
       switch (ev.type) {
         case 'music_change':
-          this.setMusic(ev.trackKey, ev.stem, ev.ambienceKey);
+          if (!this.director) this.setMusic(ev.trackKey, ev.stem, ev.ambienceKey);
           break;
 
         case 'weapon_fire': {
@@ -570,7 +620,7 @@ export class AudioEngine {
             pitch: 1.0,
             synth: (dest, vol) => this.synthSfx.playBossPhase2(dest, { volume: vol }),
           });
-          if (!hasExplicitMusicChange) {
+          if (!hasExplicitMusicChange && !this.director) {
             this.setMusic(`music_${ev.bossId}`, 'b');
           }
           break;
@@ -587,7 +637,11 @@ export class AudioEngine {
             pitch: 1.0,
             synth: (dest, vol) => this.synthSfx.playBossDefeated(dest, { volume: vol }),
           });
-          if (!hasExplicitMusicChange && this.activeBaseKey.includes(ev.bossId)) {
+          if (
+            !hasExplicitMusicChange &&
+            !this.director &&
+            this.activeBaseKey.includes(ev.bossId)
+          ) {
             this.setMusic(`music_${ev.bossId}`, 'outro');
           }
           break;
@@ -1136,38 +1190,35 @@ export class AudioEngine {
     return null;
   }
 
-  private startActiveMusic(crossfadeSec: number): void {
+  private startActiveMusic(fadeOutSec: number, fadeInSec = fadeOutSec): void {
     const ctx = this.ctx;
     const musicBus = this.musicBus;
     if (!ctx || !musicBus || !this.activeBaseKey) return;
 
+    this.musicArmed = false;
     const token = ++this.musicTransitionToken;
     const baseKey = this.activeBaseKey;
-    const fullKey = this.activeTrackKey;
+    const themeKey = this.activeThemeKey;
     const stem = this.activeStem;
 
-    const customUrl = this.resolveCustomMusicUrl(baseKey, fullKey, stem);
-    if (!customUrl) {
-      this.stopCustomMusicDeck(crossfadeSec);
-      this.synthMusic.play(baseKey, stem, crossfadeSec);
+    const customUrl = this.resolveCustomMusicUrl(baseKey, this.activeTrackKey, stem);
+    const deck = this.customMusicDeck;
+    if (customUrl && deck && deck.source.loop && deck.url === customUrl) {
+      return; // This very .ogg is already looping (e.g. two calm rooms sharing a track)
+    }
+
+    const cached = customUrl ? this.musicBufferCache.get(customUrl) : undefined;
+    if (customUrl && cached) {
+      this.playCustomMusicBuffer(cached, customUrl, baseKey, stem, fadeOutSec, fadeInSec, token);
       return;
     }
 
-    // If buffer is already decoded in cache, crossfade directly!
-    if (this.musicBufferCache.has(customUrl)) {
-      const buf = this.musicBufferCache.get(customUrl);
-      if (buf) {
-        this.playCustomMusicBuffer(buf, baseKey, stem, crossfadeSec, token);
-      } else {
-        this.stopCustomMusicDeck(crossfadeSec);
-        this.synthMusic.play(baseKey, stem, crossfadeSec);
-      }
-      return;
-    }
-
-    // Start Built-In Synth immediately so there is zero silence during async fetch,
-    // then crossfade smoothly into the Custom Pack .ogg once decoded!
-    this.synthMusic.play(baseKey, stem, crossfadeSec);
+    // Built-In plays immediately: either it is the track, or it covers the gap
+    // until the Custom Pack .ogg is ready. The outgoing .ogg fades either way, so
+    // battle music never hangs around waiting on a slow load.
+    this.stopCustomMusicDeck(fadeOutSec);
+    this.synthMusic.play(themeKey, stem, fadeOutSec, fadeInSec);
+    if (!customUrl || cached === null) return;
 
     void this.fetchAndDecodeBuffer(customUrl, 'music').then((buf) => {
       if (this.disposed || token !== this.musicTransitionToken || this.packMode !== 'custom') {
@@ -1176,15 +1227,17 @@ export class AudioEngine {
       if (!buf || !this.ctx || !this.musicBus) {
         return; // Keep Built-In Synth running seamlessly
       }
-      this.playCustomMusicBuffer(buf, baseKey, stem, crossfadeSec, token);
+      this.playCustomMusicBuffer(buf, customUrl, baseKey, stem, fadeOutSec, fadeInSec, token);
     });
   }
 
   private playCustomMusicBuffer(
     buffer: AudioBuffer,
+    url: string,
     baseKey: string,
     stem: MusicStem,
-    crossfadeSec: number,
+    fadeOutSec: number,
+    fadeInSec: number,
     token: number
   ): void {
     const ctx = this.ctx;
@@ -1192,8 +1245,8 @@ export class AudioEngine {
     if (!ctx || !musicBus) return;
 
     const now = ctx.currentTime;
-    this.synthMusic.stop(crossfadeSec);
-    this.stopCustomMusicDeck(crossfadeSec);
+    this.synthMusic.stop(fadeOutSec);
+    this.stopCustomMusicDeck(fadeOutSec);
 
     const src = ctx.createBufferSource();
     src.buffer = buffer;
@@ -1201,13 +1254,13 @@ export class AudioEngine {
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(1.0, now + Math.max(0.02, crossfadeSec));
+    gain.gain.linearRampToValueAtTime(1.0, now + Math.max(0.02, fadeInSec));
 
     src.connect(gain);
     gain.connect(musicBus);
     src.start(now);
 
-    const deck: CustomBufferDeck = { source: src, gain, key: baseKey, stem };
+    const deck: CustomBufferDeck = { source: src, gain, key: baseKey, stem, url };
     this.customMusicDeck = deck;
 
     if (stem === 'intro') {
@@ -1230,6 +1283,7 @@ export class AudioEngine {
       src.onended = () => {
         if (this.customMusicDeck === deck) {
           this.customMusicDeck = null;
+          this.onMusicEnded();
         }
       };
     }
@@ -1309,7 +1363,7 @@ export class AudioEngine {
       gain.connect(this.ambienceBus);
       src.start(now);
 
-      this.customAmbienceDeck = { source: src, gain, key, stem: 'a' };
+      this.customAmbienceDeck = { source: src, gain, key, stem: 'a', url: customUrl };
     });
   }
 
