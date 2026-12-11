@@ -722,7 +722,7 @@ export class Overlays {
     }
 
     const modal = document.createElement('div');
-    modal.className = `kf-panel kf-panel-cyan kf-modal${isFreshOpen ? ' kf-entering' : ''}`;
+    modal.className = `kf-panel kf-panel-cyan kf-modal kf-modal-workbench${isFreshOpen ? ' kf-entering' : ''}`;
     modal.dataset.testid = 'workbench-modal';
 
     const activeDevice = controllerStatus?.activeDevice ?? 'keyboard';
@@ -821,9 +821,7 @@ export class Overlays {
 
     // Left column: Weapon Showcase + Mod Sockets + Live Telemetry
     const leftCol = document.createElement('div');
-    leftCol.style.display = 'flex';
-    leftCol.style.flexDirection = 'column';
-    leftCol.style.gap = '10px';
+    leftCol.className = 'kf-wb-left-col';
 
     const wepThumb = getWeaponThumbUrl(
       def.ammoType,
@@ -842,13 +840,13 @@ export class Overlays {
       <div class="kf-wb-weapon-stage">
         ${wepThumb ? `<img class="kf-pixel-img" src="${wepThumb}" width="126" height="68" alt="${def.name}">` : svgIcon('weapondex', 28)}
       </div>
-      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:5px;">
-        <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
-          <strong style="font-family:var(--kf-font-display);font-size:17px;letter-spacing:0.08em;color:${inst.golden ? 'var(--kf-amber)' : '#fff'};">
+      <div class="kf-wb-showcase-info">
+        <div class="kf-wb-showcase-name-row">
+          <strong class="kf-wb-showcase-name" style="color:${inst.golden ? 'var(--kf-amber)' : '#fff'};">
             ${inst.golden ? '★ ' : ''}${def.name}
           </strong>
         </div>
-        <div style="display:flex;flex-wrap:wrap;gap:6px;">
+        <div class="kf-wb-showcase-pills">
           <span class="kf-pill kf-pill-cyan">TIER ${def.weaponTier}</span>
           <span class="kf-pill">${getWeaponAmmoLabel(def)}</span>
           ${weaponReflectsProjectiles(def) ? '<span class="kf-pill kf-pill-reflect">REFLECTS SHOTS</span>' : ''}
@@ -915,17 +913,18 @@ export class Overlays {
 
     // Visual 1-Click Attached Mod Sockets Card (click anywhere on socket to detach)
     const socketsCard = document.createElement('div');
-    socketsCard.className = 'kf-card';
+    socketsCard.className = 'kf-card kf-wb-sockets-card';
     socketsCard.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
-        <strong style="font-family:var(--kf-font-display);font-size:13px;letter-spacing:0.1em;color:var(--kf-cyan);">ATTACHED MOD SOCKETS</strong>
-        <span style="font-size:11.5px;color:var(--kf-text-dim);margin-left:auto;">Click socket to detach</span>
-        <span class="kf-pill">${inst.mods.length} / ${modLimit}</span>
+      <div class="kf-wb-sockets-head">
+        <strong style="font-family:var(--kf-font-display);font-size:12.5px;letter-spacing:0.1em;color:var(--kf-cyan);">ATTACHED MOD SOCKETS</strong>
+        <span style="font-size:11px;color:var(--kf-text-dim);margin-left:auto;">Click socket to detach</span>
+        <span class="kf-pill kf-wb-sockets-count">${inst.mods.length} / ${modLimit}</span>
       </div>
     `;
 
     const socketsGrid = document.createElement('div');
     socketsGrid.className = 'kf-mod-sockets';
+    socketsGrid.dataset.testid = 'workbench-sockets-grid';
 
     for (let i = 0; i < modLimit; i++) {
       const modId = inst.mods[i];
@@ -938,6 +937,7 @@ export class Overlays {
         sock.style.borderLeft = `3px solid ${catVis.color}`;
         sock.style.setProperty('--mod-accent', catVis.color);
         sock.dataset.testid = `workbench-socket-${i}`;
+        sock.dataset.socketIndex = String(i);
         sock.dataset.modId = modId;
         sock.setAttribute('aria-label', `Detach ${mDef.name}`);
         sock.innerHTML = `
@@ -969,6 +969,7 @@ export class Overlays {
       } else {
         const emptySock = document.createElement('div');
         emptySock.className = 'kf-mod-socket empty';
+        emptySock.dataset.socketIndex = String(i);
         emptySock.textContent = `+ EMPTY SOCKET ${i + 1}`;
         socketsGrid.appendChild(emptySock);
       }
@@ -1340,11 +1341,20 @@ export class Overlays {
         return;
       }
       const canAfford = !offer.purchased && p.gold >= offer.price;
+      const isEquippedOffer =
+        offer.purchased &&
+        ((offer.kind === 'weapon' &&
+          offer.weaponUniqueId !== undefined &&
+          (p.weapons[0]?.uniqueId === offer.weaponUniqueId ||
+            p.weapons[1]?.uniqueId === offer.weaponUniqueId)) ||
+          (offer.kind === 'mod' && Boolean(offer.modId && activeWep?.mods.includes(offer.modId))));
       const statusHtml = offer.purchased
-        ? '<span class="kf-pill">SOLD OUT</span>'
+        ? isEquippedOffer
+          ? '<span class="kf-pill kf-pill-emerald kf-shop-insp-cta" data-testid="shop-inspector-cta">EQUIPPED</span>'
+          : `<span class="kf-pill kf-shop-insp-cta" data-testid="shop-inspector-cta">${offer.kind === 'weapon' ? 'SOLD' : 'OWNED'}</span>`
         : canAfford
-          ? `<span class="kf-pill kf-pill-gold">${buyKey} · ${offer.price}G</span>`
-          : `<span class="kf-pill kf-pill-danger">NEED ${offer.price - p.gold}G MORE</span>`;
+          ? `<span class="kf-pill kf-pill-gold kf-shop-insp-cta" data-testid="shop-inspector-cta">${buyKey} · ${offer.price}G</span>`
+          : `<span class="kf-pill kf-pill-danger kf-shop-insp-cta" data-testid="shop-inspector-cta">NEED ${offer.price - p.gold}G MORE</span>`;
 
       if (offer.kind === 'weapon' && offer.weaponUniqueId !== undefined) {
         const wDef = getWeaponDef(offer.weaponUniqueId);
@@ -1387,10 +1397,12 @@ export class Overlays {
           .join('');
         inspector.innerHTML = `
           <div class="kf-shop-insp-lead">
-            <div class="kf-shop-insp-thumb">${thumb ? `<img class="kf-pixel-img" src="${thumb}" width="64" height="32" alt="">` : svgIcon('sword', 20)}</div>
+            <div class="kf-shop-insp-thumb">${thumb ? `<img class="kf-pixel-img" src="${thumb}" width="60" height="30" alt="">` : svgIcon('sword', 20)}</div>
             <div class="kf-shop-insp-title">
               <div class="kf-shop-insp-name-row">
                 <strong style="color:${tierCol};">${wDef.name}</strong>
+              </div>
+              <div class="kf-shop-insp-meta-row" data-testid="shop-inspector-meta-row">
                 <span class="kf-pill">T${wDef.weaponTier} · ${getWeaponAmmoLabel(wDef)}</span>
                 ${reflects ? '<span class="kf-pill kf-pill-reflect">REFLECTS SHOTS</span>' : ''}
               </div>
@@ -1411,15 +1423,15 @@ export class Overlays {
             ? computeModAttachPreview(activeDef, activeWep.mods, activeWep.golden, offer.modId, state.skillRanks)
             : null;
         const pills = (preview?.rows ?? [])
-          .slice(0, 5)
+          .slice(0, 4)
           .map((row) => {
             const cls = row.sentiment === 'pos' ? 'kf-delta-pos' : 'kf-delta-neg';
             const arrow = row.delta > 0 ? '▲' : '▼';
-            return `<div class="kf-shop-delta-chip"><span>${row.label}</span><strong>${row.currentText} → ${row.candidateText}</strong><em class="${cls}">${arrow}</em></div>`;
+            return `<div class="kf-shop-delta-chip mod"><span>${row.label}</span><strong>${row.currentText} → ${row.candidateText}</strong><em class="${cls}">${arrow}</em></div>`;
           })
           .join('');
         const tags = (preview?.highlights ?? [])
-          .slice(0, 3)
+          .slice(0, 2)
           .map((h) => `<span class="kf-gc-tag rune">${h}</span>`)
           .join('');
         const destHint = hasOpenSocket
@@ -1427,10 +1439,12 @@ export class Overlays {
           : 'Sockets full — stores cleanly in backpack';
         inspector.innerHTML = `
           <div class="kf-shop-insp-lead">
-            ${renderModCategoryEmblem(mDef.category, 22, mDef.tier)}
+            <div class="kf-shop-insp-thumb mod">${renderModCategoryEmblem(mDef.category, 22, mDef.tier)}</div>
             <div class="kf-shop-insp-title">
               <div class="kf-shop-insp-name-row">
                 <strong style="color:${catVis.color};">${mDef.name}</strong>
+              </div>
+              <div class="kf-shop-insp-meta-row" data-testid="shop-inspector-meta-row">
                 ${renderModCategoryBadge(mDef.category, mDef.tier)}
                 ${tags}
               </div>
@@ -1446,10 +1460,12 @@ export class Overlays {
       const upg = getUpgradeVisual(offer.kind);
       inspector.innerHTML = `
         <div class="kf-shop-insp-lead">
-          <div class="kf-shop-insp-thumb upg" style="color:${upg.color};border-color:${upg.color}88;">${svgIcon(upg.icon, 24)}</div>
+          <div class="kf-shop-insp-thumb upg" style="color:${upg.color};border-color:${upg.color}88;">${svgIcon(upg.icon, 22)}</div>
           <div class="kf-shop-insp-title">
             <div class="kf-shop-insp-name-row">
               <strong style="color:${upg.color};">${offer.name}</strong>
+            </div>
+            <div class="kf-shop-insp-meta-row" data-testid="shop-inspector-meta-row">
               <span class="kf-pill">${upg.badge}</span>
             </div>
             <div class="kf-shop-insp-sub">${offer.description ?? 'Permanent reinforcement for the current run.'}</div>
@@ -1784,7 +1800,7 @@ export class Overlays {
     ];
 
     const grid = document.createElement('div');
-    grid.className = 'kf-grid-2';
+    grid.className = 'kf-grid-2 kf-campfire-grid';
 
     for (const c of choices) {
       const card = document.createElement('div');
@@ -1956,7 +1972,6 @@ export class Overlays {
 
     const modal = document.createElement('div');
     modal.className = `kf-panel kf-panel-cyan kf-modal kf-modal-options${isFreshOpen ? ' kf-entering' : ''}`;
-    modal.style.width = 'min(980px, 95vw)';
     modal.dataset.testid = 'options-modal';
 
     const header = document.createElement('div');
@@ -2503,6 +2518,7 @@ export class Overlays {
     valLabel.style.fontFamily = 'var(--kf-font)';
     valLabel.style.fontSize = '11px';
     valLabel.style.fontWeight = '800';
+    valLabel.style.fontVariantNumeric = 'tabular-nums';
     valLabel.style.color = 'var(--kf-cyan)';
     valLabel.textContent = format(value);
 
@@ -2566,7 +2582,6 @@ export class Overlays {
   ): void {
     const modal = document.createElement('div');
     modal.className = `kf-panel kf-panel-cyan kf-modal kf-modal-keybinds${isFreshOpen ? ' kf-entering' : ''}`;
-    modal.style.width = 'min(940px, 95vw)';
     modal.dataset.testid = 'keybinds-modal';
 
     const activeDevice = controllerStatus?.activeDevice ?? 'keyboard';

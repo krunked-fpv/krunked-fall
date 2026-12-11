@@ -1014,9 +1014,9 @@ export class HubUi {
     infoCol.className = 'kf-outcast-info-col';
     infoCol.innerHTML = `
       <div>
-        <div style="display:flex;align-items:center;gap:9px;margin-bottom:9px;flex-wrap:wrap;">
-          <span style="display:inline-block;width:11px;height:11px;border-radius:2px;background:${selected.accentColor};box-shadow:0 0 10px ${selected.accentColor};"></span>
-          <strong style="font-family:var(--kf-font-display);font-size:17px;letter-spacing:0.1em;color:#fff;">${selected.name} — ${selected.title}</strong>
+        <div class="kf-outcast-title-row">
+          <span style="display:inline-block;width:10px;height:10px;border-radius:1px;flex:0 0 10px;background:${selected.accentColor};box-shadow:0 0 8px ${selected.accentColor};"></span>
+          <strong class="kf-outcast-title-text">${selected.name} — ${selected.title}</strong>
         </div>
 
         <div class="kf-outcast-stats-bars">
@@ -1128,10 +1128,7 @@ export class HubUi {
 
     // Skins Section
     const skinHeader = document.createElement('div');
-    skinHeader.style.display = 'flex';
-    skinHeader.style.justifyContent = 'space-between';
-    skinHeader.style.alignItems = 'center';
-    skinHeader.style.marginBottom = '8px';
+    skinHeader.className = 'kf-skin-header';
     skinHeader.innerHTML = `
       <strong style="font-family:var(--kf-font-display);font-size:13px;color:var(--kf-amber);letter-spacing:0.12em;">ARMOR SKINS (${SKINS.length} TOTAL · LIVE SWAP)</strong>
       <span class="kf-pill kf-pill-gold">EARNED ${save.unlockedSkins.length}/${SKINS.length}</span>
@@ -1484,7 +1481,8 @@ export class HubUi {
 
     // Spotlight Telemetry Inspector
     const spotlightEl = document.createElement('div');
-    spotlightEl.style.marginBottom = '12px';
+    spotlightEl.className = 'kf-dex-spotlight';
+    spotlightEl.dataset.testid = 'weapondex-spotlight';
 
     const renderSpotlight = (w: WeaponDef): void => {
       const seen = discoveredSet.has(w.uniqueId);
@@ -1500,20 +1498,20 @@ export class HubUi {
 
       const isPureMelee = w.ammoType === 0 && w.class === 1;
       spotlightEl.innerHTML = `
-        <div class="kf-wb-showcase" style="border-color:${tierCol}66;padding:10px 14px;">
-          <div class="kf-wb-weapon-stage" style="width:130px;height:70px;border-color:${tierCol}88;">
-            ${thumb ? `<img class="kf-pixel-img" src="${thumb}" width="126" height="68" alt="${w.name}">` : svgIcon('weapondex', 24)}
+        <div class="kf-wb-showcase kf-dex-spotlight-card" style="border-color:${tierCol}66;">
+          <div class="kf-wb-weapon-stage" style="width:128px;height:68px;border-color:${tierCol}88;">
+            ${thumb ? `<img class="kf-pixel-img" src="${thumb}" width="122" height="64" alt="${w.name}">` : svgIcon('weapondex', 24)}
           </div>
-          <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:5px;">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <strong style="font-family:var(--kf-font-display);font-size:16px;letter-spacing:0.08em;color:#fff;">${w.name}</strong>
+          <div class="kf-wb-showcase-info">
+            <div class="kf-dex-spotlight-title-row">
+              <strong class="kf-wb-showcase-name" style="color:#fff;">${w.name}</strong>
               <span class="kf-pill" style="border-color:${tierCol};color:${tierCol};">TIER ${w.weaponTier}</span>
               <span class="kf-pill kf-pill-cyan">${getWeaponAmmoLabel(w)}</span>
               ${isPureMelee ? '' : `<span class="kf-pill">${w.class === 1 ? 'MELEE' : 'RANGED'}</span>`}
               <span class="kf-pill ${seen ? 'kf-pill-emerald' : ''}">${seen ? 'DISCOVERED' : 'UNSEEN'}</span>
               ${elems.map((e) => `<span class="kf-pill kf-pill-gold">${e}</span>`).join('')}
             </div>
-            <div style="display:flex;flex-wrap:wrap;gap:14px;font-family:var(--kf-font);font-size:11px;color:var(--kf-text-dim);">
+            <div class="kf-dex-spotlight-stats">
               <span>ID <strong style="color:#fff;">#${w.uniqueId}</strong></span>
               <span>DMG <strong style="color:var(--kf-emerald);">${w.baseDamage}</strong></span>
               <span>ROF <strong style="color:var(--kf-cyan);">${rof}/s</strong></span>
@@ -1648,10 +1646,10 @@ export class HubUi {
             <strong style="font-family:var(--kf-font-display);font-size:12px;letter-spacing:0.04em;color:${seen ? '#fff' : 'var(--kf-text-dim)'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${w.name}</strong>
             <span class="kf-pill" style="font-size:9px;padding:1px 5px;border-color:${tierCol};color:${tierCol};">T${w.weaponTier}</span>
           </div>
-          <div style="font-family:var(--kf-font);font-size:9.5px;color:var(--kf-text-dim);">
+          <div class="kf-dex-card-meta">
             #${w.uniqueId} · ${getWeaponAmmoLabel(w)}${w.ammoType === 0 && w.class === 1 ? '' : ` · ${w.class === 1 ? 'MELEE' : 'RANGED'}`}
           </div>
-          <div style="font-family:var(--kf-font);font-size:9.5px;color:var(--kf-text-muted);">
+          <div class="kf-dex-card-meta muted">
             DMG <strong style="color:#dce8f8;">${w.baseDamage}</strong> · ${rof}/s · ${w.price}G
             ${elems.length > 0 ? ` · <span style="color:var(--kf-amber);">${elems.join('/')}</span>` : ''}
           </div>
@@ -1796,10 +1794,10 @@ export class HubUi {
             <strong style="font-family:var(--kf-font-display);font-size:12px;color:${e.tintColor};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${e.name}</strong>
             <span class="kf-pill ${e.isBoss ? 'kf-pill-crimson' : ''}" style="font-size:8.5px;padding:1px 5px;">${e.archetype.toUpperCase()}</span>
           </div>
-          <div style="font-family:var(--kf-font);font-size:9.5px;color:var(--kf-text-dim);">
+          <div class="kf-dex-card-meta">
             HP ${e.maxHp} · DMG ${Math.max(e.contactDamage, e.projectileDamage)} · ACT ${e.actMin}${e.actMax > e.actMin ? `-${e.actMax}` : ''}
           </div>
-          <div style="font-family:var(--kf-font);font-size:9.5px;color:var(--kf-text-muted);">
+          <div class="kf-dex-card-meta muted">
             XP ${e.xpValue} · ${e.goldValue}G${e.elementResist ? ` · RES ${e.elementResist.toUpperCase()}` : ''}
           </div>
         </div>
@@ -1818,8 +1816,7 @@ export class HubUi {
     const overallPct = Math.round((doneCount / Math.max(1, totalCount)) * 100);
 
     const summaryCard = document.createElement('div');
-    summaryCard.className = 'kf-card';
-    summaryCard.style.marginBottom = '12px';
+    summaryCard.className = 'kf-card kf-challenges-summary';
     summaryCard.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
         <strong style="font-family:var(--kf-font-display);font-size:13px;letter-spacing:0.1em;color:var(--kf-amber);">

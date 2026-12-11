@@ -8830,5 +8830,1576 @@ input[type='range'].kf-gp-focus {
   text-shadow: 0 2px 0 #000000, 0 0 8px rgba(61, 242, 153, 0.55);
 }
 
+/* ============================================================================
+ * WAVE 5B — ZERO-LAYOUT-SHIFT LOCKED MENU GEOMETRY
+ * ============================================================================ */
+
+/* Track 1.1: Primary Full-Modal Shell (ONE shared locked frame across all 7
+ * Hub station modals, Weapon Workbench, and Midgard Bazaar) */
+.kf-modal,
+.kf-modal.kf-modal-skill,
+.kf-modal.kf-modal-shop,
+.kf-modal.kf-modal-workbench,
+.kf-modal[data-testid="workbench-modal"] {
+  box-sizing: border-box;
+  width: min(1140px, 94vw);
+  min-width: 0;
+  max-width: min(1140px, 94vw);
+  height: min(640px, 88vh);
+  min-height: 0;
+  max-height: min(640px, 88vh);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.kf-modal > .kf-modal-header,
+.kf-modal.kf-modal-shop > .kf-shop-header,
+.kf-modal[data-testid="workbench-modal"] > .kf-modal-header,
+.kf-modal.kf-modal-options > .kf-modal-header,
+.kf-modal.kf-modal-keybinds > .kf-modal-header {
+  flex: 0 0 54px;
+  height: 54px;
+  min-height: 54px;
+  max-height: 54px;
+  padding: 7px 16px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.kf-modal-title-group {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.kf-modal-title-group > div:last-child {
+  min-width: 0;
+}
+
+.kf-modal-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.1;
+}
+
+.kf-modal-subtitle {
+  font-size: 11.5px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-modal-header > .kf-btn,
+.kf-modal-header > div:last-child {
+  flex: 0 0 auto;
+}
+
+.kf-hub-switcher {
+  flex: 0 0 40px;
+  height: 40px;
+  min-height: 40px;
+  max-height: 40px;
+  padding: 5px 14px;
+  box-sizing: border-box;
+}
+
+.kf-hub-switch-btn:hover {
+  transform: none;
+}
+
+.kf-scroll {
+  scrollbar-gutter: stable;
+}
+
+.kf-modal > .kf-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  box-sizing: border-box;
+  padding: 10px 14px;
+}
+
+.kf-modal > .kf-modal-footer {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+}
+
+/* Track 1.2: Secondary Fixed-Size Modals */
+.kf-modal.kf-modal-options,
+.kf-modal.kf-modal-keybinds {
+  width: min(980px, 92vw);
+  max-width: min(980px, 92vw);
+  height: min(580px, 86vh);
+  max-height: min(580px, 86vh);
+}
+
+.kf-modal.kf-modal-sm {
+  width: min(460px, 92vw);
+  max-width: min(460px, 92vw);
+  height: min(430px, 84vh);
+  max-height: min(430px, 84vh);
+}
+
+.kf-modal.kf-modal-md {
+  width: min(820px, 92vw);
+  max-width: min(820px, 92vw);
+  height: min(430px, 84vh);
+  max-height: min(430px, 84vh);
+}
+
+.kf-campfire-grid {
+  height: 100%;
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+}
+
+.kf-campfire-grid > .kf-card {
+  height: 100%;
+  box-sizing: border-box;
+}
+
+.kf-pause-dossier {
+  height: 62px;
+  min-height: 62px;
+  max-height: 62px;
+  box-sizing: border-box;
+  flex: 0 0 62px;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-toggle {
+  min-width: 102px;
+  justify-content: flex-start;
+  box-sizing: border-box;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.kf-keybind-row {
+  min-height: 38px;
+  box-sizing: border-box;
+}
+
+.kf-keybind-row button {
+  min-width: 112px;
+  justify-content: center;
+  text-align: center;
+  box-sizing: border-box;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.kf-modal.kf-modal-options .kf-modal-body,
+.kf-modal.kf-modal-keybinds .kf-modal-body {
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+/* CRT Run Summary — exact viewport-clamped locked shell */
+.kf-crt-summary-shell {
+  box-sizing: border-box;
+  width: min(980px, 92vw);
+  min-width: 0;
+  max-width: min(980px, 92vw);
+  height: min(560px, 84vh);
+  min-height: 0;
+  max-height: min(560px, 84vh);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+}
+
+.kf-crt-summary-shell .kf-unlock-reveal-strip {
+  flex: 0 0 auto;
+  max-height: 82px;
+  overflow: hidden;
+}
+
+.kf-crt-summary-shell .kf-crt-bezel {
+  flex: 1 1 0;
+  min-height: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+}
+
+.kf-crt-summary-shell .kf-crt-screen {
+  flex: 1 1 0;
+  min-height: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.kf-crt-summary-shell .kf-crt-header,
+.kf-crt-summary-shell .kf-crt-footer {
+  flex: 0 0 auto;
+}
+
+.kf-crt-summary-shell .kf-crt-stage {
+  flex: 1 1 0;
+  min-height: 0;
+  align-items: stretch;
+  overflow: hidden;
+}
+
+.kf-crt-summary-shell .kf-crt-portrait-col,
+.kf-crt-summary-shell .kf-crt-center-col {
+  min-height: 0;
+  height: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.kf-crt-summary-shell .kf-crt-tally-box {
+  flex: 0 0 140px;
+  height: 140px;
+  min-height: 140px;
+  max-height: 140px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.kf-tier-val,
+.kf-crt-meta-cell strong,
+.kf-crt-xp-head strong,
+.kf-crt-pills {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Track 2.1: Midgard Bazaar (3 uniform stalls + locked 86px inspector + locked 66px dialogue) */
+.kf-shop-header-right {
+  flex-wrap: nowrap;
+  flex: 0 0 auto;
+  gap: 8px;
+}
+
+.kf-shop-equipped-chip {
+  height: 36px;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  overflow: hidden;
+}
+
+.kf-shop-equipped-meta {
+  min-width: 0;
+}
+
+.kf-shop-equipped-meta span {
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.kf-shop-equipped-meta strong {
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 196px;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-shop-gold-pill {
+  height: 32px;
+  box-sizing: border-box;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.kf-modal.kf-modal-shop > .kf-shop-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 14px;
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+
+.kf-shop-stalls {
+  flex: 1 1 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.48fr) minmax(0, 1fr) minmax(0, 1.04fr);
+  gap: 10px;
+  align-items: stretch;
+  overflow: hidden;
+}
+
+.kf-shop-stall {
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px 7px;
+}
+
+.kf-shop-stall-head {
+  flex: 0 0 22px;
+  height: 22px;
+  font-size: 12px;
+  overflow: hidden;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-shop-stall-head em {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-shop-weapons-grid {
+  flex: 1 1 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.kf-shop-stack {
+  flex: 1 1 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.kf-shop-wep-card,
+.kf-shop-upg-card,
+.kf-shop-mod-card {
+  height: 100%;
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.kf-shop-item:hover:not(:disabled),
+.kf-shop-item:focus-visible:not(:disabled),
+.kf-shop-item.selected:not(:disabled),
+.kf-shop-item.kf-gp-focus:not(:disabled),
+.kf-shop-item:active:not(:disabled) {
+  transform: none;
+}
+
+.kf-shop-wep-top,
+.kf-shop-wep-foot,
+.kf-shop-row-head,
+.kf-shop-mod-meta-row {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.kf-shop-stars {
+  font-size: 11px;
+  line-height: 1;
+}
+
+.kf-shop-ammo-tag,
+.kf-shop-tier-lbl {
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.kf-shop-reflect-dot {
+  font-size: 9.5px;
+  line-height: 1.15;
+  padding: 1px 4px;
+  white-space: nowrap;
+}
+
+.kf-shop-item-name {
+  font-size: 12.5px;
+  line-height: 1.2;
+}
+
+.kf-shop-price {
+  font-size: 11.5px;
+  line-height: 1.2;
+  padding: 1px 6px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-shop-wep-art {
+  height: 36px;
+  flex: 0 0 36px;
+}
+
+.kf-shop-upg-crest,
+.kf-shop-mod-icon {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+}
+
+.kf-shop-row-desc {
+  font-size: 11.5px;
+  line-height: 1.25;
+}
+
+.kf-shop-upg-stat {
+  font-size: 9.5px;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-shop-mod-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.kf-shop-mod-meta-row .kf-mod-cat-badge {
+  font-size: 9.5px;
+  padding: 1px 5px;
+  flex: 0 0 auto;
+}
+
+.kf-shop-mod-dest {
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Locked 86px 3-column Inspector Strip */
+.kf-shop-inspector {
+  flex: 0 0 86px;
+  height: 86px;
+  min-height: 86px;
+  max-height: 86px;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 8px 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.45fr) 210px;
+  align-items: center;
+  gap: 12px;
+}
+
+.kf-shop-insp-lead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.kf-shop-insp-thumb,
+.kf-shop-insp-thumb.mod,
+.kf-shop-insp-thumb.upg {
+  width: 68px;
+  min-width: 68px;
+  max-width: 68px;
+  height: 46px;
+  flex: 0 0 68px;
+  box-sizing: border-box;
+}
+
+.kf-shop-insp-title {
+  min-width: 0;
+  flex: 1 1 0;
+  height: 62px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  overflow: hidden;
+}
+
+.kf-shop-insp-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow: hidden;
+  height: 18px;
+  min-height: 18px;
+  max-height: 18px;
+}
+
+.kf-shop-insp-name-row strong {
+  font-size: 13.5px;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kf-shop-insp-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow: hidden;
+  height: 20px;
+  min-height: 20px;
+  max-height: 20px;
+}
+
+.kf-shop-insp-meta-row .kf-pill,
+.kf-shop-insp-meta-row .kf-mod-cat-badge,
+.kf-shop-insp-meta-row .kf-gc-tag {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-size: 10px;
+  line-height: 1.2;
+  padding: 1px 6px;
+}
+
+.kf-shop-insp-sub {
+  font-size: 11px;
+  line-height: 15px;
+  height: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kf-shop-insp-empty {
+  grid-column: 1 / -1;
+  text-align: center;
+}
+
+.kf-shop-insp-deltas {
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+  height: 62px;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-shop-delta-chip {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 110px;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 3px 5px;
+  justify-content: center;
+  gap: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-shop-delta-chip.mod {
+  max-width: 210px;
+}
+
+.kf-shop-delta-chip.wide {
+  max-width: none;
+  flex: 1 1 auto;
+  padding: 4px 12px;
+}
+
+.kf-shop-delta-chip span {
+  font-size: 9.5px;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kf-shop-delta-chip strong {
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-shop-delta-chip em {
+  font-size: 10.5px;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-shop-insp-status {
+  width: 210px;
+  min-width: 210px;
+  max-width: 210px;
+  flex: 0 0 210px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.kf-shop-insp-cta,
+.kf-shop-insp-status > .kf-pill {
+  box-sizing: border-box;
+  width: 210px;
+  min-width: 210px;
+  max-width: 210px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 0 10px;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-shop-insp-cta.kf-pill-danger {
+  background: #3d1118;
+  color: #ff9ca6;
+  box-shadow: inset 2px 0 0 #d93b47;
+}
+
+/* Locked 66px Bottom Loki Dialogue Strip */
+.kf-shop-dialogue {
+  flex: 0 0 66px;
+  height: 66px;
+  min-height: 66px;
+  max-height: 66px;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 6px 14px;
+  gap: 12px;
+  align-items: center;
+}
+
+.kf-shop-portrait {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 48px;
+  box-sizing: border-box;
+}
+
+.kf-shop-portrait img {
+  width: 42px;
+  height: 42px;
+  object-fit: contain;
+}
+
+.kf-shop-dialogue-body {
+  height: 50px;
+  min-height: 0;
+  justify-content: center;
+  gap: 2px;
+  overflow: hidden;
+}
+
+.kf-shop-speaker-row {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow: hidden;
+  line-height: 1.15;
+}
+
+.kf-shop-speaker {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.kf-shop-controls-hint {
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kf-shop-dialogue-text {
+  font-size: 12.5px;
+  line-height: 1.24;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Track 2.2: Weapon Workbench (92px showcase + 2x2 92px uniform sockets + fixed telemetry) */
+.kf-modal.kf-modal-workbench > .kf-modal-body,
+.kf-modal[data-testid="workbench-modal"] > .kf-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 14px 8px;
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+
+.kf-wb-tabs-row {
+  flex: 0 0 30px;
+  height: 30px;
+  min-height: 30px;
+  max-height: 30px;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 0;
+  overflow: hidden;
+}
+
+.kf-wb-tabs-row .kf-btn {
+  height: 28px;
+  padding: 2px 10px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-workbench-grid {
+  flex: 1 1 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  gap: 10px;
+  align-items: stretch;
+  overflow: hidden;
+}
+
+.kf-wb-left-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.kf-wb-showcase,
+.kf-modal[data-testid="workbench-modal"] .kf-wb-showcase {
+  box-sizing: border-box;
+  flex: 0 0 92px;
+  height: 92px;
+  min-height: 92px;
+  max-height: 92px;
+  padding: 8px 10px;
+  overflow: hidden;
+}
+
+.kf-wb-showcase-info {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  overflow: hidden;
+}
+
+.kf-wb-showcase-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.kf-wb-showcase-name {
+  font-family: var(--kf-font-display);
+  font-size: 16.5px;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kf-wb-showcase-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.kf-wb-showcase-pills .kf-pill {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-size: 10.5px;
+  padding: 1px 6px;
+  line-height: 1.25;
+}
+
+.kf-modal[data-testid="workbench-modal"] .kf-wb-sockets-card {
+  flex: 0 0 auto;
+  padding: 5px 8px 6px;
+  gap: 4px;
+  box-sizing: border-box;
+}
+
+.kf-wb-sockets-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  height: 18px;
+  overflow: hidden;
+}
+
+.kf-wb-sockets-count {
+  font-size: 10.5px;
+  padding: 0 6px;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  flex: 0 0 auto;
+}
+
+.kf-mod-sockets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, 92px);
+  grid-auto-rows: 92px;
+  gap: 5px;
+  margin-top: 0;
+  max-height: 189px;
+  overflow-y: auto;
+}
+
+.kf-mod-sockets > .kf-mod-socket,
+.kf-mod-sockets > .kf-mod-socket.empty,
+.kf-mod-sockets > .kf-mod-socket-btn.attached {
+  box-sizing: border-box;
+  height: 92px;
+  min-height: 92px;
+  max-height: 92px;
+  overflow: hidden;
+  margin: 0;
+}
+
+.kf-mod-sockets > .kf-mod-socket-btn.attached div > div {
+  -webkit-line-clamp: 3;
+}
+
+.kf-mod-socket-btn:hover:not(:disabled),
+.kf-mod-socket-btn:focus-visible:not(:disabled),
+.kf-mod-socket-btn.previewing:not(:disabled),
+.kf-mod-socket-btn:active:not(:disabled) {
+  transform: none;
+}
+
+.kf-modal[data-testid="workbench-modal"] .kf-wb-telemetry-card {
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 5px 9px;
+  gap: 2px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.kf-wb-telemetry-head {
+  height: 16px;
+  line-height: 16px;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 1px;
+}
+
+.kf-wb-telemetry-card .kf-stat-table {
+  table-layout: fixed;
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-wb-telemetry-card .kf-stat-table tr {
+  height: 17px;
+}
+
+.kf-wb-telemetry-card .kf-stat-table td {
+  font-size: 10.5px;
+  padding: 1.5px 5px;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kf-wb-telemetry-card .kf-stat-table td:first-child {
+  width: 39%;
+  font-size: 11px;
+}
+
+.kf-wb-telemetry-card .kf-stat-table td:last-child {
+  width: 61%;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-wb-backpack-card {
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.kf-wb-backpack-list {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding-right: 4px;
+}
+
+.kf-wb-backpack-list > .kf-mod-socket.backpack {
+  flex: 0 0 auto;
+  min-height: 58px;
+  box-sizing: border-box;
+}
+
+/* Track 2.3: Hub Station Internals (zero-jitter panes & zero-scroll Jotunn-Matic at 1280x720) */
+.kf-loki-layout {
+  height: 100%;
+  min-height: 0;
+  max-height: 100%;
+  grid-template-columns: 290px minmax(0, 1fr);
+  gap: 14px;
+  overflow: hidden;
+}
+
+.kf-loki-topics {
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.kf-loki-speech {
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  box-sizing: border-box;
+}
+
+.kf-loki-portrait-row {
+  flex: 0 0 80px;
+  height: 80px;
+  min-height: 80px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+/* Jotunn-Matic 3000: 8 Outcasts + locked 204px telemetry/Cryo-Chamber + all 10 skins in view */
+.kf-outcast-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(2, 56px);
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.kf-outcast-card {
+  height: 56px;
+  min-height: 56px;
+  max-height: 56px;
+  padding: 5px 8px;
+  gap: 8px;
+  box-sizing: border-box;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-outcast-card:hover {
+  transform: none;
+}
+
+.kf-outcast-thumb {
+  width: 38px;
+  height: 38px;
+}
+
+.kf-outcast-thumb img {
+  width: 34px;
+  height: 34px;
+}
+
+.kf-outcast-card-info {
+  gap: 1px;
+  line-height: 1.15;
+}
+
+.kf-outcast-detail {
+  height: 204px;
+  min-height: 204px;
+  max-height: 204px;
+  grid-template-columns: minmax(0, 1fr) 224px;
+  gap: 12px;
+  padding: 9px 12px;
+  margin-bottom: 8px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.kf-outcast-info-col {
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  gap: 6px;
+  justify-content: space-between;
+  overflow: hidden;
+}
+
+.kf-outcast-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 5px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow: hidden;
+  height: 21px;
+}
+
+.kf-outcast-title-text {
+  font-family: var(--kf-font-display);
+  font-size: 15.5px;
+  letter-spacing: 0.09em;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kf-outcast-stats-bars {
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-mini-stat {
+  padding: 4px 8px;
+  gap: 3px;
+}
+
+.kf-mini-stat-top {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-outcast-loadout-row {
+  flex: 0 0 30px;
+  height: 30px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow: hidden;
+  gap: 7px;
+}
+
+.kf-loadout-chip {
+  height: 26px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  box-sizing: border-box;
+  white-space: nowrap;
+}
+
+.kf-outcast-kit-grid {
+  flex: 0 0 66px;
+  height: 66px;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.kf-kit-box {
+  height: 100%;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  gap: 2px;
+  overflow: hidden;
+}
+
+.kf-kit-box > div:last-child {
+  font-size: 10.5px !important;
+  line-height: 1.26 !important;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.kf-outcast-preview-panel {
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  padding: 6px 10px;
+  gap: 4px;
+  justify-content: space-between;
+  overflow: hidden;
+}
+
+.kf-outcast-preview-header {
+  flex: 0 0 18px;
+  height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.kf-outcast-preview-stage {
+  width: 96px;
+  height: 96px;
+  flex: 0 0 96px;
+}
+
+.kf-outcast-preview-canvas {
+  width: 82px;
+  height: 82px;
+}
+
+.kf-outcast-preview-foot {
+  gap: 4px;
+  flex: 0 0 35px;
+  height: 35px;
+  overflow: hidden;
+}
+
+.kf-outcast-preview-foot > div:last-child {
+  font-size: 9.5px !important;
+  line-height: 1.18 !important;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.kf-skin-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 22px;
+  margin-bottom: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-skin-header .kf-pill {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-skin-grid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-rows: repeat(2, 64px);
+  gap: 6px;
+}
+
+.kf-skin-card {
+  height: 64px;
+  min-height: 64px;
+  max-height: 64px;
+  padding: 6px 8px;
+  gap: 4px;
+  box-sizing: border-box;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.kf-skin-card:hover {
+  transform: none;
+}
+
+/* Yggdrasil Skill Tree: locked constellation & fixed inspector column */
+.kf-skill-layout {
+  height: 100%;
+  min-height: 460px;
+  max-height: 100%;
+  grid-template-columns: minmax(0, 1fr) 292px;
+  gap: 12px;
+  overflow: hidden;
+}
+
+.kf-skill-canvas-wrap {
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.kf-skill-inspector {
+  height: 100%;
+  min-height: 0;
+  max-height: 100%;
+  box-sizing: border-box;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-rank-step {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Run Modifiers & Trials */
+.kf-threat-bar {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  height: 60px;
+  min-height: 60px;
+  max-height: 60px;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  box-sizing: border-box;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-threat-stat {
+  padding: 4px 8px;
+  box-sizing: border-box;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-threat-stat-lbl {
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.kf-threat-stat-val {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-modal[data-testid="hub-modal-modifiers"] .kf-grid-2 {
+  grid-auto-rows: 112px;
+  align-items: stretch;
+}
+
+.kf-modal[data-testid="hub-modal-modifiers"] .kf-grid-2 > .kf-card {
+  height: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.kf-challenges-summary {
+  height: 58px;
+  min-height: 58px;
+  max-height: 58px;
+  margin-bottom: 10px;
+  box-sizing: border-box;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-modal[data-testid="hub-modal-challenges"] .kf-grid-2 {
+  grid-auto-rows: 94px;
+  align-items: stretch;
+}
+
+.kf-modal[data-testid="hub-modal-challenges"] .kf-grid-2 > .kf-card {
+  height: 100%;
+  box-sizing: border-box;
+  justify-content: space-between;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Arsenal (Weapondex) & Bestiary (Enemydex) */
+.kf-dex-spotlight {
+  flex: 0 0 92px;
+  height: 92px;
+  min-height: 92px;
+  max-height: 92px;
+  margin-bottom: 10px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.kf-dex-spotlight-card {
+  height: 92px;
+  min-height: 92px;
+  max-height: 92px;
+  padding: 8px 12px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.kf-dex-spotlight-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow: hidden;
+  height: 22px;
+}
+
+.kf-dex-spotlight-title-row .kf-pill {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-size: 10px;
+  padding: 1px 6px;
+}
+
+.kf-dex-spotlight-stats {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 14px;
+  font-family: var(--kf-font);
+  font-size: 11px;
+  color: var(--kf-text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-filter-bar {
+  height: 46px;
+  min-height: 46px;
+  max-height: 46px;
+  padding: 6px 10px;
+  margin-bottom: 10px;
+  flex-wrap: nowrap;
+  box-sizing: border-box;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-filter-bar > .kf-pill {
+  min-width: 96px;
+  justify-content: center;
+  text-align: center;
+  white-space: nowrap;
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-dex-card {
+  height: 66px;
+  min-height: 66px;
+  max-height: 66px;
+  padding: 7px 10px;
+  box-sizing: border-box;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-dex-card.clickable:hover {
+  transform: none;
+}
+
+.kf-dex-card-meta {
+  font-family: var(--kf-font);
+  font-size: 9.5px;
+  color: var(--kf-text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-dex-card-meta.muted {
+  color: var(--kf-text-muted);
+}
+
+.kf-boss-trophy-card {
+  height: 74px;
+  min-height: 74px;
+  max-height: 74px;
+  padding: 8px 10px;
+  box-sizing: border-box;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-hub-stat-row,
+.kf-dock-badge {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Track 2.4: Overworld Destination Banner (exact fixed width & height) */
+.kf-ow-stat-tag {
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-ow-banner {
+  box-sizing: border-box;
+  width: min(860px, 92vw);
+  min-width: 0;
+  max-width: min(860px, 92vw);
+  height: 54px;
+  min-height: 54px;
+  max-height: 54px;
+  padding: 5px 10px;
+  gap: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.kf-ow-banner-emblem,
+.kf-ow-banner-emblem.boss {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  box-sizing: border-box;
+}
+
+.kf-ow-banner-line {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.kf-ow-banner-name {
+  flex: 0 0 auto;
+  max-width: 210px;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kf-ow-banner-boss-tag {
+  flex: 0 0 auto;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.kf-ow-threat {
+  flex: 0 0 auto;
+  font-size: 11.5px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-ow-banner-hostiles {
+  flex: 1 1 0;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.kf-ow-hostiles-lbl {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.kf-ow-hostile-chip {
+  flex: 0 0 auto;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kf-ow-hostile-more {
+  flex: 0 0 auto;
+  font-size: 11px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-ow-deploy-btn {
+  box-sizing: border-box;
+  width: 220px;
+  min-width: 220px;
+  max-width: 220px;
+  height: 34px;
+  flex: 0 0 220px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 0 10px !important;
+  font-size: 12px !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 780px) {
+  .kf-ow-banner {
+    flex-wrap: nowrap;
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+    height: 54px;
+    padding: 5px 8px;
+    gap: 6px;
+  }
+  .kf-ow-banner-hostiles {
+    display: none;
+  }
+  .kf-ow-deploy-btn {
+    width: 150px;
+    min-width: 150px;
+    max-width: 150px;
+    flex: 0 0 150px;
+  }
+}
+
+/* Track 2.5: Combat Ground Comparison Cards (fixed 416px width + tabular-nums deltas) */
+.kf-ground-card {
+  box-sizing: border-box;
+  width: 416px;
+  min-width: min(416px, calc(100vw - 24px));
+  max-width: min(416px, calc(100vw - 24px));
+  font-variant-numeric: tabular-nums;
+}
+
+.kf-gc-meta {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.kf-gc-stat-val,
+.kf-gc-mod-row,
+.kf-gc-sock-lbl,
+.kf-delta-pos,
+.kf-delta-neg,
+.kf-delta-flat {
+  font-variant-numeric: tabular-nums;
+}
+
+
 
 

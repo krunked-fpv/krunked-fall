@@ -1191,7 +1191,7 @@ export class CombatHud {
 
       this.groundCardEl.style.display = 'block';
       const screen = worldToScreen(pk.x, pk.y - 28, state);
-      const cw = this.groundCardEl.offsetWidth || 296;
+      const cw = this.groundCardEl.offsetWidth || 416;
       const ch = this.groundCardEl.offsetHeight || 128;
       const pos = this.clampToViewport(screen.x, screen.y - 12, cw, ch);
       this.groundCardEl.style.transform = `translate3d(${Math.round(pos.left)}px, ${Math.round(pos.top)}px, 0)`;
@@ -1267,7 +1267,7 @@ export class CombatHud {
 
       this.groundCardEl.style.display = 'block';
       const screen = worldToScreen(pk.x, pk.y - 26, state);
-      const cw = this.groundCardEl.offsetWidth || 296;
+      const cw = this.groundCardEl.offsetWidth || 416;
       const ch = this.groundCardEl.offsetHeight || 106;
       const pos = this.clampToViewport(screen.x, screen.y - 12, cw, ch);
       this.groundCardEl.style.transform = `translate3d(${Math.round(pos.left)}px, ${Math.round(pos.top)}px, 0)`;
