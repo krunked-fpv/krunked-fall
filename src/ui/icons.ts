@@ -4,6 +4,8 @@
 // Pure deterministic SVG strings (zero external assets, instant crisp render
 // at any DPR, currentColor inheritance).
 
+import type { ModDef } from '../contracts/index.js';
+
 export type IconName =
   | 'play'
   | 'continue'
@@ -50,7 +52,13 @@ export type IconName =
   | 'stash'
   | 'arena'
   | 'target'
-  | 'rune';
+  | 'rune'
+  | 'mod_trigger'
+  | 'mod_barrel'
+  | 'mod_mag'
+  | 'mod_rune'
+  | 'mod_defense'
+  | 'mod_utility';
 
 const ICON_PATHS: Readonly<Record<IconName, string>> = {
   play: '<polygon points="6,3.5 19.5,12 6,20.5" fill="currentColor"/>',
@@ -131,7 +139,109 @@ const ICON_PATHS: Readonly<Record<IconName, string>> = {
   target:
     '<circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/>',
   rune: '<path d="M12 3v18M12 4.5 17.5 9 12 13.5M12 10.5 6.5 15l5.5 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+  mod_trigger:
+    '<path d="M4.5 5.5h15v4.2h-4.6c-1.8 0-3 1.4-2.8 3.6.2 1.8.8 3.5 1.8 5.2l-3.1 1.2c-1.7-2.2-2.7-4.8-2.8-7.5H4.5V5.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><polygon points="17.8,11 13.5,16 16.5,16 15.6,20.8 20.5,14.8 17.3,14.8" fill="currentColor"/>',
+  mod_barrel:
+    '<rect x="2.8" y="8.6" width="11.8" height="6.8" rx="1.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M6.2 8.6v6.8M10.2 8.6v6.8M14.6 7l3.2 1.6v6.8L14.6 17Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M19.4 6.5 21.8 4.8M19.8 12h2.4M19.4 17.5l2.4 1.7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  mod_mag:
+    '<path d="M6.5 3.8h9.2l1.8 10.6-3.4 6-8.4-1.5 2.1-5.2-1.3-9.9Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8.8 7.5h4.8M9.3 11.2h4.8M9.4 15h4.2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  mod_rune:
+    '<polygon points="12,2.4 20.2,12 12,21.6 3.8,12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><path d="M12 5.4v13.2M8.8 8.8 15.2 15.2M15.2 8.8 8.8 15.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="12" r="2" fill="currentColor"/>',
+  mod_defense:
+    '<path d="M12 2.6 4.2 5.8v5.8c0 4.9 3.3 8.6 7.8 9.9 4.5-1.3 7.8-5 7.8-9.9V5.8L12 2.6Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8.5 11.8 12 8.2l3.5 3.6-3.5 4.8-3.5-4.8Z" fill="currentColor"/>',
+  mod_utility:
+    '<circle cx="12" cy="12" r="3.4" fill="currentColor"/><path d="M12 3l1.7 2.6 3-.6.5 3 2.7 1.4-1.3 2.6 1.3 2.6-2.7 1.4-.5 3-3-.6L12 21l-1.7-2.6-3 .6-.5-3-2.7-1.4L5.4 12 4.1 9.4 6.8 8l.5-3 3 .6L12 3Z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/>',
 };
+
+export interface ModCategoryVisual {
+  category: ModDef['category'];
+  label: string;
+  shortLabel: string;
+  icon: IconName;
+  color: string;
+  bgTint: string;
+  borderTint: string;
+}
+
+export const MOD_CATEGORY_VISUALS: Readonly<Record<ModDef['category'], ModCategoryVisual>> = {
+  trigger: {
+    category: 'trigger',
+    label: 'TRIGGER',
+    shortLabel: 'TRG',
+    icon: 'mod_trigger',
+    color: '#ffb703',
+    bgTint: 'rgba(255, 183, 3, 0.16)',
+    borderTint: 'rgba(255, 183, 3, 0.72)',
+  },
+  barrel: {
+    category: 'barrel',
+    label: 'BARREL',
+    shortLabel: 'BRL',
+    icon: 'mod_barrel',
+    color: '#ff5d38',
+    bgTint: 'rgba(255, 93, 56, 0.16)',
+    borderTint: 'rgba(255, 93, 56, 0.72)',
+  },
+  mag: {
+    category: 'mag',
+    label: 'MAG',
+    shortLabel: 'MAG',
+    icon: 'mod_mag',
+    color: '#38e0ff',
+    bgTint: 'rgba(56, 224, 255, 0.16)',
+    borderTint: 'rgba(56, 224, 255, 0.72)',
+  },
+  rune: {
+    category: 'rune',
+    label: 'RUNE',
+    shortLabel: 'RUNE',
+    icon: 'mod_rune',
+    color: '#c77dff',
+    bgTint: 'rgba(199, 125, 255, 0.18)',
+    borderTint: 'rgba(199, 125, 255, 0.74)',
+  },
+  defense: {
+    category: 'defense',
+    label: 'DEFENSE',
+    shortLabel: 'DEF',
+    icon: 'mod_defense',
+    color: '#3df299',
+    bgTint: 'rgba(61, 242, 153, 0.16)',
+    borderTint: 'rgba(61, 242, 153, 0.72)',
+  },
+  utility: {
+    category: 'utility',
+    label: 'UTILITY',
+    shortLabel: 'UTL',
+    icon: 'mod_utility',
+    color: '#f472b6',
+    bgTint: 'rgba(244, 114, 182, 0.16)',
+    borderTint: 'rgba(244, 114, 182, 0.72)',
+  },
+};
+
+export function getModCategoryVisual(category: ModDef['category']): ModCategoryVisual {
+  return MOD_CATEGORY_VISUALS[category] ?? MOD_CATEGORY_VISUALS.rune;
+}
+
+export function renderModCategoryEmblem(
+  category: ModDef['category'],
+  size = 22,
+  tier?: number,
+): string {
+  const vis = getModCategoryVisual(category);
+  const tierPip =
+    typeof tier === 'number'
+      ? `<span class="kf-mod-emblem-tier" style="background:${vis.color};">T${tier}</span>`
+      : '';
+  return `<div class="kf-mod-emblem cat-${vis.category}" style="color:${vis.color};background:${vis.bgTint};border-color:${vis.borderTint};box-shadow:inset 0 0 12px ${vis.bgTint}, 0 0 10px ${vis.bgTint};" data-mod-category="${vis.category}" data-mod-icon="${vis.icon}">${svgIcon(vis.icon, size)}<span class="kf-mod-emblem-code">${vis.shortLabel}</span>${tierPip}</div>`;
+}
+
+export function renderModCategoryBadge(category: ModDef['category'], tier?: number): string {
+  const vis = getModCategoryVisual(category);
+  const suffix = typeof tier === 'number' ? ` · T${tier}` : '';
+  return `<span class="kf-mod-cat-badge cat-${vis.category}" style="color:${vis.color};background:${vis.bgTint};border-color:${vis.borderTint};">${svgIcon(vis.icon, 10)}<span>${vis.label}${suffix}</span></span>`;
+}
 
 export function svgIcon(name: IconName, size = 15, extraClass = ''): string {
   const path = ICON_PATHS[name] ?? ICON_PATHS.spark;

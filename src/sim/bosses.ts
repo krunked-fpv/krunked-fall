@@ -7,6 +7,7 @@
 
 import type {
   AmmoType,
+  BossHazardState,
   BossId,
   EnemyState,
   ProjectileState,
@@ -22,6 +23,8 @@ import {
   createEnemyState,
   emitLokiComment,
   markNodeCleared,
+  pickRandomModForNode,
+  pickRandomWeaponForNode,
   spawnPickup,
   triggerExplosion,
   triggerHitstop,
@@ -31,6 +34,403 @@ import { nextRange } from './rng.js';
 import { damageTilesInRadius, findNearestWalkablePos } from './tilemap.js';
 
 const BOSS_AMMO_SUPPLY_INTERVAL_TICKS = 420;
+const MAX_BOSS_FLAME_LANES = 5;
+const MAX_BOSS_ARTILLERY_STRIKES = 6;
+const MAX_BOSS_SWEEPING_BEAMS = 4;
+
+export function createEmptyBossHazards(): BossHazardState {
+  return {
+    flameLanes: [],
+    strikes: [],
+    beams: [],
+  };
+}
+
+export function ensureBossHazards(state: SimState): BossHazardState {
+  if (!state.bossHazards) {
+    state.bossHazards = createEmptyBossHazards();
+  }
+  return state.bossHazards;
+}
+
+export function clearBossHazards(state: SimState): void {
+  if (!state.bossHazards) {
+    state.bossHazards = createEmptyBossHazards();
+    return;
+  }
+  state.bossHazards.flameLanes.length = 0;
+  state.bossHazards.strikes.length = 0;
+  state.bossHazards.beams.length = 0;
+}
+
+function pointToSegmentDist(
+  px: number,
+  py: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+): number {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 1e-6) return Math.hypot(px - x0, py - y0);
+  const t = Math.max(0, Math.min(1, ((px - x0) * dx + (py - y0) * dy) / lenSq));
+  return Math.hypot(px - (x0 + dx * t), py - (y0 + dy * t));
+}
+
+function clampToArenaInterior(
+  state: SimState,
+  x: number,
+  y: number,
+  padTiles = 2.5,
+): { x: number; y: number } {
+  const ts = state.map.tileSize;
+  const minX = ts * padTiles;
+  const maxX = Math.max(minX + 16, state.map.width * ts - ts * padTiles);
+  const minY = ts * padTiles;
+  const maxY = Math.max(minY + 16, state.map.height * ts - ts * padTiles);
+  return {
+    x: Math.max(minX, Math.min(maxX, x)),
+    y: Math.max(minY, Math.min(maxY, y)),
+  };
+}
+
+function spawnKrunkedFlameLane(
+  state: SimState,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  phase: 1 | 2,
+): void {
+  const bh = ensureBossHazards(state);
+  const a = clampToArenaInterior(state, x0, y0, 2.2);
+  const b = clampToArenaInterior(state, x1, y1, 2.2);
+  const color = phase === 2 ? '#ff3b5c' : '#ff8c24';
+  const lifeTicks = phase === 2 ? 165 : 140;
+  if (bh.flameLanes.length >= MAX_BOSS_FLAME_LANES) {
+    bh.flameLanes.shift();
+  }
+  bh.flameLanes.push({
+    id: state.nextEntityId++,
+    x0: a.x,
+    y0: a.y,
+    x1: b.x,
+    y1: b.y,
+    halfWidth: phase === 2 ? 8 : 7,
+    lifeTicks,
+    maxLifeTicks: lifeTicks,
+    damage: phase === 2 ? 16 : 12,
+    color,
+  });
+  state.events.push({
+    type: 'boss_flame_lane',
+    bossId: 'krunked',
+    x0: a.x,
+    y0: a.y,
+    x1: b.x,
+    y1: b.y,
+    color,
+    phase,
+  });
+}
+
+function spawnKrunkedArtilleryCluster(
+  state: SimState,
+  boss: EnemyState,
+  phase: 1 | 2,
+): void {
+  const bh = ensureBossHazards(state);
+  const p = state.player;
+  const count = phase === 2 ? 5 : 3;
+  const baseDelay = phase === 2 ? 46 : 56;
+  const radius = phase === 2 ? 42 : 36;
+  const color = '#ff2846';
+  const aimAngle = Math.atan2(p.y - boss.y, p.x - boss.x);
+
+  for (let i = 0; i < count; i++) {
+    let tx: number;
+    let ty: number;
+    if (i === 0) {
+      tx = p.x + p.vx * 10;
+      ty = p.y + p.vy * 10;
+    } else {
+      const ang = aimAngle + ((i - 1) / Math.max(1, count - 1)) * Math.PI * 2 + (phase === 2 ? 0.35 : 0);
+      const dist = phase === 2 ? 68 + (i % 2) * 34 : 76;
+      tx = p.x + Math.cos(ang) * dist;
+      ty = p.y + Math.sin(ang) * dist;
+    }
+    const clamped = clampToArenaInterior(state, tx, ty, 3.0);
+    const delayTicks = baseDelay + i * 7;
+    if (bh.strikes.length >= MAX_BOSS_ARTILLERY_STRIKES) {
+      bh.strikes.shift();
+    }
+    bh.strikes.push({
+      id: state.nextEntityId++,
+      x: clamped.x,
+      y: clamped.y,
+      radius,
+      ticksLeft: delayTicks,
+      maxTicks: delayTicks,
+      damage: phase === 2 ? 26 : 20,
+      color,
+    });
+    state.events.push({
+      type: 'boss_artillery_mark',
+      bossId: 'krunked',
+      x: clamped.x,
+      y: clamped.y,
+      radius,
+      delayTicks,
+      color,
+      phase,
+    });
+  }
+}
+
+function spawnKrunkedSweepingBeam(
+  state: SimState,
+  boss: EnemyState,
+  aimAngle: number,
+  phase: 1 | 2,
+): void {
+  const bh = ensureBossHazards(state);
+  const beamCount = phase === 2 ? 2 : 1;
+  const lifeTicks = phase === 2 ? 68 : 58;
+  const sweepDir = boss.bossPatternIndex % 2 === 0 ? 1 : -1;
+  const sweepRad = (phase === 2 ? 1.82 : 1.38) * sweepDir;
+  const angularVel = sweepRad / lifeTicks;
+  const length = phase === 2 ? 390 : 340;
+  const halfWidth = phase === 2 ? 8 : 6.5;
+  const color = phase === 2 ? '#ff1f5a' : '#ffd700';
+
+  for (let i = 0; i < beamCount; i++) {
+    const startAngle = aimAngle - sweepRad * 0.5 + (i === 1 ? Math.PI * 0.78 : 0);
+    if (bh.beams.length >= MAX_BOSS_SWEEPING_BEAMS) {
+      bh.beams.shift();
+    }
+    bh.beams.push({
+      id: state.nextEntityId++,
+      originX: boss.x,
+      originY: boss.y,
+      angle: startAngle,
+      angularVel,
+      length,
+      halfWidth,
+      lifeTicks,
+      maxLifeTicks: lifeTicks,
+      damage: phase === 2 ? 24 : 18,
+      color,
+      phase2: phase === 2,
+    });
+    state.events.push({
+      type: 'boss_beam_sweep',
+      bossId: 'krunked',
+      x: boss.x,
+      y: boss.y,
+      startAngle,
+      sweepRad,
+      length,
+      color,
+      phase,
+    });
+  }
+  addCameraTrauma(state, phase === 2 ? 0.48 : 0.32, Math.cos(aimAngle), Math.sin(aimAngle));
+}
+
+function executeKrunkedPattern(
+  state: SimState,
+  boss: EnemyState,
+  aimAngle: number,
+  baseDmg: number,
+  baseSpd: number,
+  color: string,
+): void {
+  const p = state.player;
+  const p2 = boss.bossPhase === 2;
+  const phase: 1 | 2 = p2 ? 2 : 1;
+  const slot = boss.bossPatternIndex % 3;
+  const elemOpts = { burnTier: 2, radius: 5.5, lifeTicks: 112 };
+
+  if (slot === 0) {
+    // Reposition across the throne gauntlet leaving crisscrossing molten flame trails
+    const prevX = boss.x;
+    const prevY = boss.y;
+    const arenaMidX = state.map.width * state.map.tileSize * 0.5;
+    const arenaMidY = state.map.height * state.map.tileSize * 0.44;
+    if (p2) {
+      const blinkAngle = aimAngle + (boss.bossPatternIndex % 2 === 0 ? 1.35 : -1.35);
+      const cand = clampToArenaInterior(
+        state,
+        arenaMidX + Math.cos(blinkAngle) * 140,
+        arenaMidY + Math.sin(blinkAngle) * 78,
+        4.2,
+      );
+      const dest = findNearestWalkablePos(state.map, cand.x, cand.y);
+      boss.x = dest.x;
+      boss.y = dest.y;
+      boss.prevX = dest.x;
+      boss.prevY = dest.y;
+      // Twin teleport wake flame scar
+      const perpX = -(dest.y - prevY);
+      const perpY = dest.x - prevX;
+      const plen = Math.hypot(perpX, perpY) || 1;
+      const ox = (perpX / plen) * 14;
+      const oy = (perpY / plen) * 14;
+      spawnKrunkedFlameLane(state, prevX + ox, prevY + oy, dest.x + ox, dest.y + oy, 2);
+      spawnKrunkedFlameLane(state, prevX - ox, prevY - oy, dest.x - ox, dest.y - oy, 2);
+      addCameraTrauma(state, 0.38, 0, 1);
+    }
+
+    // Crisscrossing molten X-lanes centered near the player's combat lane
+    const cx = p.x * 0.65 + arenaMidX * 0.35;
+    const cy = p.y * 0.65 + arenaMidY * 0.35;
+    const span = p2 ? 175 : 148;
+    spawnKrunkedFlameLane(state, cx - span, cy - span * 0.62, cx + span, cy + span * 0.62, phase);
+    spawnKrunkedFlameLane(state, cx - span, cy + span * 0.62, cx + span, cy - span * 0.62, phase);
+    if (p2) {
+      spawnKrunkedArtilleryCluster(state, boss, 2);
+    }
+
+    const fanCount = p2 ? 8 : 5;
+    for (let i = 0; i < fanCount; i++) {
+      const frac = i / (fanCount - 1) - 0.5;
+      fireBossProjectile(state, boss, aimAngle + frac * 1.15, baseSpd, baseDmg * 0.9, color, elemOpts);
+    }
+    boss.aiState = 'chase';
+    boss.stateTimer = p2 ? 18 : 26;
+    boss.bossTelegraph = null;
+    return;
+  }
+
+  if (slot === 1) {
+    // Sweeping golden (P1) or twin crimson (P2) Ragnarok energy beam
+    if (p2) {
+      const prevX = boss.x;
+      const prevY = boss.y;
+      const side = (state.tick % 2 === 0 ? 1 : -1) * 96;
+      const cand = clampToArenaInterior(
+        state,
+        state.map.width * state.map.tileSize * 0.5 + side,
+        state.map.height * state.map.tileSize * 0.32,
+        4.0,
+      );
+      const dest = findNearestWalkablePos(state.map, cand.x, cand.y);
+      boss.x = dest.x;
+      boss.y = dest.y;
+      boss.prevX = dest.x;
+      boss.prevY = dest.y;
+      spawnKrunkedFlameLane(state, prevX, prevY, dest.x, dest.y, 2);
+    }
+    const updatedAim = Math.atan2(p.y - boss.y, p.x - boss.x);
+    spawnKrunkedSweepingBeam(state, boss, updatedAim, phase);
+    if (p2) {
+      spawnKrunkedArtilleryCluster(state, boss, 2);
+    }
+    for (let k = -1; k <= 1; k++) {
+      fireBossProjectile(state, boss, updatedAim + k * 0.42, baseSpd * 0.95, baseDmg * 0.85, color, elemOpts);
+    }
+    boss.aiState = 'chase';
+    boss.stateTimer = p2 ? 24 : 32;
+    boss.bossTelegraph = null;
+    return;
+  }
+
+  // Slot 2: Red ground-reticle artillery salvo + flame corridor cross + thunder ring
+  spawnKrunkedArtilleryCluster(state, boss, phase);
+  const dx = Math.cos(aimAngle) * 165;
+  const dy = Math.sin(aimAngle) * 165;
+  spawnKrunkedFlameLane(state, boss.x, boss.y, boss.x + dx, boss.y + dy, phase);
+  if (p2) {
+    spawnKrunkedFlameLane(state, boss.x - dy * 0.72, boss.y + dx * 0.72, boss.x + dy * 0.72, boss.y - dx * 0.72, 2);
+  }
+  const ringCount = p2 ? 14 : 10;
+  const offset = (state.tick * 0.11) % (Math.PI * 2);
+  for (let i = 0; i < ringCount; i++) {
+    const a = offset + (Math.PI * 2 * i) / ringCount;
+    fireBossProjectile(state, boss, a, baseSpd * 0.88, baseDmg * 0.9, color, elemOpts);
+  }
+  boss.aiState = 'chase';
+  boss.stateTimer = p2 ? 20 : 28;
+  boss.bossTelegraph = null;
+}
+
+/**
+ * Steps persistent deterministic boss hazards (Krunked's molten flame lanes,
+ * shrinking ground-reticle artillery strikes, and sweeping energy beams).
+ */
+export function stepBossHazards(state: SimState): void {
+  const bh = state.bossHazards;
+  if (!bh) return;
+  const p = state.player;
+  const activeBoss = state.enemies.find((e) => e.isBoss && e.hp > 0);
+  const bossDef = state.activeBossId ? getBossDef(state.activeBossId) : null;
+  const killerName = bossDef
+    ? activeBoss?.bossPhase === 2
+      ? bossDef.phase2Name
+      : bossDef.phase1Name
+    : 'CORRUPTED KRUNKED';
+  const killerInfo = {
+    defId: activeBoss?.defId ?? 'boss_krunked_p2',
+    bossId: state.activeBossId ?? ('krunked' as BossId),
+    name: killerName,
+  };
+
+  // 1. Molten flame hazard lanes
+  for (let i = bh.flameLanes.length - 1; i >= 0; i--) {
+    const fl = bh.flameLanes[i];
+    fl.lifeTicks -= 1;
+    if (
+      state.screenMode === 'combat' &&
+      fl.lifeTicks > 8 &&
+      pointToSegmentDist(p.x, p.y, fl.x0, fl.y0, fl.x1, fl.y1) <= fl.halfWidth + p.radius * 0.6
+    ) {
+      applyDamageToPlayer(state, fl.damage, (fl.x0 + fl.x1) * 0.5, (fl.y0 + fl.y1) * 0.5, 'burn', killerInfo);
+    }
+    if (fl.lifeTicks <= 0) {
+      bh.flameLanes.splice(i, 1);
+    }
+  }
+
+  // 2. Ground-reticle artillery strikes
+  for (let i = bh.strikes.length - 1; i >= 0; i--) {
+    const st = bh.strikes[i];
+    st.ticksLeft -= 1;
+    if (st.ticksLeft <= 0) {
+      triggerExplosion(state, st.x, st.y, st.radius, st.damage, 'burn', 'enemy', false);
+      if (state.screenMode === 'gameover' && !state.runStats.killerBossId && state.activeBossId) {
+        state.runStats.killerBossId = killerInfo.bossId;
+        state.runStats.killerDefId = killerInfo.defId;
+        state.runStats.killerName = killerInfo.name;
+      }
+      bh.strikes.splice(i, 1);
+    }
+  }
+
+  // 3. Sweeping golden / crimson energy beams
+  for (let i = bh.beams.length - 1; i >= 0; i--) {
+    const bm = bh.beams[i];
+    bm.lifeTicks -= 1;
+    if (activeBoss) {
+      bm.originX = activeBoss.x;
+      bm.originY = activeBoss.y;
+    }
+    bm.angle += bm.angularVel;
+    const endX = bm.originX + Math.cos(bm.angle) * bm.length;
+    const endY = bm.originY + Math.sin(bm.angle) * bm.length;
+    if (
+      state.screenMode === 'combat' &&
+      bm.lifeTicks > 2 &&
+      pointToSegmentDist(p.x, p.y, bm.originX, bm.originY, endX, endY) <= bm.halfWidth + p.radius * 0.55
+    ) {
+      applyDamageToPlayer(state, bm.damage, bm.originX, bm.originY, 'burn', killerInfo);
+    }
+    if (bm.lifeTicks <= 0) {
+      bh.beams.splice(i, 1);
+    }
+  }
+}
 
 function getEquippedRangedAmmoTypes(state: SimState): AmmoType[] {
   const p = state.player;
@@ -79,6 +479,8 @@ function fireBossProjectile(
   const proj: ProjectileState = {
     id: state.nextEntityId++,
     owner: 'enemy',
+    sourceDefId: boss.defId,
+    sourceBossId: boss.bossId,
     x: boss.x + Math.cos(angle) * (boss.radius + 4),
     y: boss.y + Math.sin(angle) * (boss.radius + 4),
     prevX: boss.x,
@@ -214,8 +616,27 @@ export function transitionBossToPhase2(state: SimState, boss: EnemyState): void 
     color: bossDef.phase2Color,
   };
 
-  // Clear incoming enemy projectiles so player gets a fair phase shift beat
+  // Clear incoming enemy projectiles & prior boss hazard telegraphs so player gets a fair phase shift beat
   state.projectiles = state.projectiles.filter((pr) => pr.owner === 'player');
+  clearBossHazards(state);
+
+  if (boss.bossId === 'krunked') {
+    const midX = state.map.width * state.map.tileSize * 0.5;
+    const throneY = Math.max(state.map.tileSize * 6, state.map.height * state.map.tileSize * 0.34);
+    const centerSpot = findNearestWalkablePos(state.map, midX, throneY);
+    boss.x = centerSpot.x;
+    boss.y = centerSpot.y;
+    boss.prevX = centerSpot.x;
+    boss.prevY = centerSpot.y;
+    state.events.push({
+      type: 'floating_text',
+      x: boss.x,
+      y: boss.y - boss.radius - 30,
+      text: 'ARMOR SHATTERED!',
+      color: '#ffd700',
+      scale: 1.25,
+    });
+  }
 
   // Dramatic shockwave burst shattering nearby walls
   damageTilesInRadius(state, boss.x, boss.y, 88, 120);
@@ -299,10 +720,12 @@ export function onBossDefeated(state: SimState, boss: EnemyState): void {
   }
   state.activeBossId = null;
   state.map.exitUnlocked = true;
+  state.map.exitKind = bossId === 'krunked' ? 'end_run' : 'exit';
   state.runStats.roomsCleared += 1;
 
-  // Clear remaining boss projectiles & summons cleanly
+  // Clear remaining boss projectiles, hazards & summons cleanly
   state.projectiles = state.projectiles.filter((pr) => pr.owner === 'player');
+  clearBossHazards(state);
   markNodeCleared(state, state.currentNodeId);
 
   triggerHitstop(state, 4);
@@ -341,14 +764,58 @@ export function onBossDefeated(state: SimState, boss: EnemyState): void {
     color: '#ffd700',
     scale: 1.45,
   });
+  state.events.push({
+    type: 'floating_text',
+    x: state.map.exitX,
+    y: state.map.exitY - 22,
+    text: bossId === 'krunked' ? 'LEVEL CLEAR — END RUN HATCH!' : 'LEVEL CLEAR!',
+    color: '#3df299',
+    scale: 1.25,
+  });
 
-  // Celebratory boss treasure burst
-  for (let i = 0; i < 6; i++) {
-    spawnPickup(state, 'gold', boss.x, boss.y, { value: 35 + bossDef.act * 15 });
+  // Juicy radial post-kill loot fountain bursting outward across 360 degrees
+  const isFinale = bossId === 'krunked';
+  const goldCount = isFinale ? 20 : 12;
+  for (let i = 0; i < goldCount; i++) {
+    const a = (Math.PI * 2 * i) / goldCount + nextRange(state, -0.14, 0.14);
+    const spd = nextRange(state, 2.0, isFinale ? 4.6 : 3.8);
+    spawnPickup(state, 'gold', boss.x, boss.y, {
+      value: 28 + bossDef.act * 14,
+      vx: Math.cos(a) * spd,
+      vy: Math.sin(a) * spd,
+    });
   }
-  spawnPickup(state, 'chest_weapon', boss.x - 24, boss.y + 12);
-  spawnPickup(state, 'chest_mod', boss.x + 24, boss.y + 12);
-  spawnPickup(state, 'hp', boss.x, boss.y + 20, { value: 40 });
+  const xpCount = isFinale ? 16 : 10;
+  for (let i = 0; i < xpCount; i++) {
+    const a = (Math.PI * 2 * i) / xpCount + Math.PI / xpCount + nextRange(state, -0.14, 0.14);
+    const spd = nextRange(state, 1.8, isFinale ? 4.2 : 3.5);
+    spawnPickup(state, 'xp', boss.x, boss.y, {
+      value: 18 + bossDef.act * 8,
+      vx: Math.cos(a) * spd,
+      vy: Math.sin(a) * spd,
+    });
+  }
+  const looseDrops = isFinale ? 2 : 1;
+  for (let i = 0; i < looseDrops; i++) {
+    const wa = -Math.PI * 0.78 + i * 0.48;
+    const ma = -Math.PI * 0.22 - i * 0.48;
+    spawnPickup(state, 'weapon', boss.x, boss.y, {
+      weaponUniqueId: pickRandomWeaponForNode(state),
+      golden: isFinale && i === 0,
+      mods: [pickRandomModForNode(state)],
+      vx: Math.cos(wa) * 3.1,
+      vy: Math.sin(wa) * 3.1,
+    });
+    spawnPickup(state, 'mod', boss.x, boss.y, {
+      modId: pickRandomModForNode(state),
+      vx: Math.cos(ma) * 3.1,
+      vy: Math.sin(ma) * 3.1,
+    });
+  }
+  spawnPickup(state, 'chest_weapon', boss.x - 28, boss.y + 14, { vx: -1.4, vy: 0.9 });
+  spawnPickup(state, 'chest_mod', boss.x + 28, boss.y + 14, { vx: 1.4, vy: 0.9 });
+  spawnPickup(state, 'hp', boss.x - 10, boss.y + 22, { value: 35, vx: -0.9, vy: 1.8 });
+  spawnPickup(state, 'hp', boss.x + 10, boss.y + 22, { value: 35, vx: 0.9, vy: 1.8 });
 
   if (bossId === 'krunked') {
     emitLokiComment(state, 'krunked_defeat');
@@ -416,11 +883,15 @@ function executeBossPattern(
   const baseDmg = p2 ? 22 + (state.act * 3) : 16 + (state.act * 2);
   const baseSpd = p2 ? 5.6 : 4.6;
   const aimAngle = Math.atan2(p.y - boss.y, p.x - boss.x);
+  if (boss.bossId === 'krunked') {
+    executeKrunkedPattern(state, boss, aimAngle, baseDmg, baseSpd, color);
+    return;
+  }
   const kind = getPatternKind(pattern);
 
   const isFreeze = boss.bossId === 'skadi';
   const isRad = boss.bossId === 'fenrir';
-  const isBurn = boss.bossId === 'surtur' || boss.bossId === 'krunked';
+  const isBurn = boss.bossId === 'surtur';
   const elemOpts = {
     burnTier: isBurn ? 2 : 0,
     freezeTier: isFreeze ? 2 : 0,
@@ -652,8 +1123,13 @@ export function stepBossAI(state: SimState, boss: EnemyState): void {
     if (boss.stateTimer <= 0) {
       boss.aiState = 'chase';
       boss.bossTelegraph = null;
-      boss.stateTimer = 24;
-      boss.attackCooldown = 28;
+      boss.stateTimer = boss.bossId === 'krunked' ? 12 : 24;
+      boss.attackCooldown = boss.bossId === 'krunked' ? 10 : 28;
+      if (boss.bossId === 'krunked') {
+        const span = 160;
+        spawnKrunkedFlameLane(state, boss.x - span, boss.y - 44, boss.x + span, boss.y + 108, 2);
+        spawnKrunkedFlameLane(state, boss.x + span, boss.y - 44, boss.x - span, boss.y + 108, 2);
+      }
     }
     return;
   }
@@ -693,14 +1169,19 @@ export function stepBossAI(state: SimState, boss: EnemyState): void {
 
     // Contact collision with player during charge
     if (Math.hypot(p.x - boss.x, p.y - boss.y) <= boss.radius + p.radius) {
-      applyDamageToPlayer(state, p2 ? 32 : 24, boss.x, boss.y);
+      applyDamageToPlayer(state, p2 ? 32 : 24, boss.x, boss.y, 'none', {
+        defId: boss.defId,
+        bossId: boss.bossId,
+        name: p2 ? bossDef.phase2Name : bossDef.phase1Name,
+      });
     }
     return;
   }
 
   // Telegraph windup state: clear visual warning before unleashing pattern
   if (boss.aiState === 'telegraph') {
-    const windupTotal = p2 ? 28 : 38;
+    const isKrunked = boss.bossId === 'krunked';
+    const windupTotal = isKrunked ? (p2 ? 20 : 28) : (p2 ? 28 : 38);
     boss.stateTimer -= 1;
     if (boss.bossTelegraph) {
       boss.bossTelegraph.x = boss.x;
@@ -716,7 +1197,7 @@ export function stepBossAI(state: SimState, boss: EnemyState): void {
     if (boss.stateTimer <= 0) {
       executeBossPattern(state, boss, pattern, color);
       boss.bossPatternIndex = (boss.bossPatternIndex + 1) % patterns.length;
-      boss.attackCooldown = p2 ? 42 : 58;
+      boss.attackCooldown = isKrunked ? (p2 ? 26 : 38) : (p2 ? 42 : 58);
     }
     return;
   }
@@ -753,15 +1234,26 @@ export function stepBossAI(state: SimState, boss: EnemyState): void {
 
   // Contact damage
   if (Math.hypot(p.x - boss.x, p.y - boss.y) <= boss.radius + p.radius) {
-    applyDamageToPlayer(state, p2 ? 28 : 20, boss.x, boss.y);
+    applyDamageToPlayer(state, p2 ? 28 : 20, boss.x, boss.y, 'none', {
+      defId: boss.defId,
+      bossId: boss.bossId,
+      name: p2 ? bossDef.phase2Name : bossDef.phase1Name,
+    });
   }
 
   // Begin telegraphed attack pattern
   if (boss.attackCooldown <= 0 && !p.isInvisible) {
+    const isKrunked = boss.bossId === 'krunked';
     const kind = getPatternKind(pattern);
-    const windupTotal = p2 ? 28 : 38;
-    const telegraphKind: 'line' | 'circle' | 'cone' | 'ring' =
-      kind === 'charge' || kind === 'beam'
+    const windupTotal = isKrunked ? (p2 ? 20 : 28) : (p2 ? 28 : 38);
+    const kSlot = boss.bossPatternIndex % 3;
+    const telegraphKind: 'line' | 'circle' | 'cone' | 'ring' = isKrunked
+      ? kSlot === 1
+        ? 'line'
+        : kSlot === 2
+          ? 'circle'
+          : 'ring'
+      : kind === 'charge' || kind === 'beam'
         ? 'line'
         : kind === 'cone'
           ? 'cone'

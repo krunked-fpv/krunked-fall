@@ -703,6 +703,39 @@ export class AudioEngine {
           break;
         }
 
+        case 'boss_flame_lane': {
+          if (!this.checkCooldown('boss_flame_lane', 90)) break;
+          this.dispatchSfx({
+            key: 'boss_flame_lane',
+            customKeys: ['sfx_explosion_small', 'sfx_fire_ignite'],
+            priority: 2,
+            eventX: (ev.x0 + ev.x1) * 0.5,
+            listenerX,
+            volume: ev.phase === 2 ? 0.62 : 0.48,
+            pitch: this.nextPitchMult(0.1),
+            synth: (dest, vol, pitch) =>
+              this.synthSfx.playExplosion(dest, 44, 'burn', 0.45, { volume: vol * 0.65, pitch: pitch * 1.15 }),
+          });
+          break;
+        }
+
+        case 'boss_beam_sweep': {
+          if (!this.checkCooldown('boss_beam_sweep', 140)) break;
+          this.dispatchSfx({
+            key: 'boss_beam_sweep',
+            customKeys: ['sfx_boss_laser', 'sfx_power_activate'],
+            priority: 4,
+            eventX: ev.x,
+            listenerX,
+            volume: ev.phase === 2 ? 0.85 : 0.72,
+            pitch: ev.phase === 2 ? 0.88 : 1.05,
+            synth: (dest, vol, pitch) =>
+              this.synthSfx.playExplosion(dest, 68, 'explosive', 0.72, { volume: vol * 0.8, pitch }),
+          });
+          break;
+        }
+
+        case 'boss_artillery_mark':
         case 'floating_text':
         case 'loki_comment':
         case 'screen_shake':

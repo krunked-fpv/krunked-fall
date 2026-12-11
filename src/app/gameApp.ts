@@ -74,7 +74,11 @@ import {
 } from '../render/index.js';
 import { AudioEngine } from '../audio/index.js';
 import { InputManager, type KeybindAction } from '../input/index.js';
-import { UiManager } from '../ui/index.js';
+import {
+  UiManager,
+  buildRunUnlockReveals,
+  buildSampleRunUnlockReveals,
+} from '../ui/index.js';
 import { bindSpritePreviewPackManager } from '../ui/spritePreview.js';
 import { SaveManager } from './saveManager.js';
 
@@ -640,10 +644,20 @@ export class GameApp {
         case 'boss_phase2':
           this.saveManager.recordDiscoveredEnemy(`boss_${ev.bossId}_p2`);
           break;
-        case 'boss_defeated':
+        case 'boss_defeated': {
+          const prevSkins = new Set(save.unlockedSkins);
+          const isNewBoss = !save.defeatedBosses.includes(ev.bossId);
           this.saveManager.recordDefeatedBoss(ev.bossId);
+          const newSkins = save.unlockedSkins.filter((sid) => !prevSkins.has(sid));
+          this.appendRunUnlocks(
+            buildRunUnlockReveals({
+              memoryBossIds: isNewBoss ? [ev.bossId] : [],
+              skinIds: newSkins,
+            }),
+          );
           shouldCheckChallenges = true;
           break;
+        }
         case 'pickup_collect':
           if (ev.kind === 'weapon') {
             this.recordEquippedWeapons();
@@ -674,8 +688,16 @@ export class GameApp {
   private checkRoomTransitionAndRunEnd(prevScreenMode: ScreenMode): void {
     const roomSig = `${this.state.screenMode}:${this.state.currentNodeId}:${this.state.map.width}x${this.state.map.height}`;
     if (roomSig !== this.lastRoomSignature) {
+      const hadPrev = this.lastRoomSignature !== '';
       this.lastRoomSignature = roomSig;
       this.renderer.clearRoomDecals();
+      if (
+        hadPrev &&
+        (this.state.screenMode === 'combat' ||
+          (prevScreenMode === 'combat' && this.state.screenMode === 'overworld'))
+      ) {
+        this.ui.triggerLetterboxWipe();
+      }
       if (this.state.screenMode === 'combat') {
         this.recordVisibleEnemiesAndWeapons();
       }
@@ -783,6 +805,7 @@ export class GameApp {
     this.hydrateStateFromSave();
     enterNode(this.state, 'act1_canyon');
     this.renderer.clearRoomDecals();
+    this.ui.triggerLetterboxWipe();
     this.flushSimEvents();
   }
 
@@ -795,6 +818,7 @@ export class GameApp {
     this.saveManager.evaluateChallenges(this.state);
     this.saveManager.save();
     this.renderer.clearRoomDecals();
+    this.ui.triggerLetterboxWipe();
     this.flushSimEvents();
   }
 
@@ -817,6 +841,9 @@ export class GameApp {
     this.ui.openSystemOverlay('none');
     enterNode(this.state, nodeId);
     this.renderer.clearRoomDecals();
+    if (this.state.screenMode === 'combat') {
+      this.ui.triggerLetterboxWipe();
+    }
     this.recordVisibleEnemiesAndWeapons();
     this.flushSimEvents();
   }
@@ -989,10 +1016,33 @@ export class GameApp {
     });
   }
 
+  private appendRunUnlocks(entries: ReturnType<typeof buildRunUnlockReveals>): void {
+    if (entries.length === 0) return;
+    if (!this.state.runStats.runUnlocks) {
+      this.state.runStats.runUnlocks = [];
+    }
+    const existing = new Set(this.state.runStats.runUnlocks.map((u) => `${u.kind}:${u.id}`));
+    for (const entry of entries) {
+      const key = `${entry.kind}:${entry.id}`;
+      if (!existing.has(key)) {
+        existing.add(key);
+        this.state.runStats.runUnlocks.push(entry);
+      }
+    }
+  }
+
   private recordEquippedWeapons(): void {
     const [w0, w1] = this.state.player.weapons;
-    if (w0) this.saveManager.recordDiscoveredWeapon(w0.uniqueId);
-    if (w1) this.saveManager.recordDiscoveredWeapon(w1.uniqueId);
+    const newlyDiscovered: number[] = [];
+    if (w0 && this.saveManager.recordDiscoveredWeapon(w0.uniqueId)) {
+      newlyDiscovered.push(w0.uniqueId);
+    }
+    if (w1 && this.saveManager.recordDiscoveredWeapon(w1.uniqueId)) {
+      newlyDiscovered.push(w1.uniqueId);
+    }
+    if (newlyDiscovered.length > 0 && this.state.screenMode === 'combat') {
+      this.appendRunUnlocks(buildRunUnlockReveals({ weaponIds: newlyDiscovered }));
+    }
   }
 
   private recordVisibleEnemiesAndWeapons(): void {
@@ -1065,6 +1115,7 @@ export class GameApp {
         if (this.state.currentNodeId !== bossDef.nodeId || this.state.screenMode !== 'combat') {
           enterNode(this.state, bossDef.nodeId);
           this.renderer.clearRoomDecals();
+          this.ui.triggerLetterboxWipe();
         } else {
           spawnBossById(this.state, bossId);
         }
@@ -1151,6 +1202,41 @@ export class GameApp {
         if (hubPanel !== undefined) {
           this.state.hubPanel = hubPanel;
         }
+      },
+      previewRunSummary: (mode: 'victory' | 'gameover' = 'victory', withSampleUnlocks = true) => {
+        this.ui.openSystemOverlay('none');
+        this.state.paused = false;
+        this.state.hubPanel = 'none';
+        if (withSampleUnlocks) {
+          this.appendRunUnlocks(buildSampleRunUnlockReveals(this.state.player.outcastId));
+          const kt = this.state.runStats.killsByTier;
+          if (!kt || kt.normal + kt.elite + kt.legendary + kt.boss === 0) {
+            this.state.runStats.killsByTier = {
+              normal: 48,
+              elite: 14,
+              legendary: 4,
+              boss: mode === 'victory' ? 3 : 1,
+            };
+            this.state.player.kills = 48 + 14 + 4 + (mode === 'victory' ? 3 : 1);
+          }
+          if (!this.state.runStats.goldCollected) {
+            this.state.runStats.goldCollected = Math.max(840, this.state.player.gold);
+          }
+          if (this.state.runStats.elapsedTicks < 60 * 60) {
+            this.state.runStats.elapsedTicks = 60 * (11 * 60 + 42);
+          }
+          if (this.state.runStats.roomsCleared === 0) {
+            this.state.runStats.roomsCleared = mode === 'victory' ? 9 : 4;
+          }
+          if (this.state.runStats.score === 0) {
+            this.state.runStats.score = mode === 'victory' ? 18450 : 6920;
+          }
+          if (this.state.player.xp === 0) {
+            this.state.player.level = Math.max(4, this.state.player.level);
+            this.state.player.xp = Math.round(this.state.player.xpToNext * 0.72);
+          }
+        }
+        this.state.screenMode = mode;
       },
       resetSave: () => {
         const clean = this.saveManager.reset();

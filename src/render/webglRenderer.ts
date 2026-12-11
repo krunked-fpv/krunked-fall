@@ -157,6 +157,7 @@ interface FloatingTextFx {
   scale: number;
   life: number;
   maxLife: number;
+  outlinePx?: number;
 }
 
 interface FlashLightFx {
@@ -1414,23 +1415,56 @@ export class WebGL2Renderer {
           break;
         }
         case 'boss_phase2': {
-          this.spawnShockwave(ev.x, ev.y, 0.48, 1.35, 0.62);
-          this.spawnExplosion(ev.x, ev.y, 58, 1.0, 0.25, 0.68);
-          this.spawnFlashLight(ev.x, ev.y, 190, 1.0, 0.22, 0.65, 2.0, 0.65);
-          this.spawnFloatingText(ev.x, ev.y - 38, ev.name, 1.0, 0.28, 0.72, 1.45, 1.8);
+          this.spawnShockwave(ev.x, ev.y, 0.54, 1.45, 0.65);
+          this.spawnPulseRing(ev.x, ev.y, 12, 128, 4.0, 1.0, 0.22, 0.56, 0.42);
+          this.spawnExplosion(ev.x, ev.y, 64, 1.0, 0.25, 0.68);
+          this.spawnFlashLight(ev.x, ev.y, 200, 1.0, 0.22, 0.65, 2.0, 0.65);
+          if (ev.bossId === 'krunked') {
+            for (let s = 0; s < 18; s++) {
+              const a = (s / 18) * Math.PI * 2 + this.nextRand() * 0.2;
+              const spd = 65 + this.nextRand() * 95;
+              this.spawnParticle(
+                ev.x, ev.y, 12,
+                Math.cos(a) * spd, Math.sin(a) * spd, 45 + this.nextRand() * 50,
+                2.8, 0.55 + this.nextRand() * 0.28,
+                1.0, 0.84, 0.24, 1.0, 'spark', false,
+              );
+            }
+          }
+          this.spawnFloatingText(ev.x, ev.y - 38, ev.name, 1.0, 0.28, 0.72, 1.45, 1.8, 2);
+          break;
+        }
+        case 'boss_flame_lane': {
+          const rgb = parseHexRgb(ev.color, [1.0, 0.45, 0.16]);
+          const mx = (ev.x0 + ev.x1) * 0.5;
+          const my = (ev.y0 + ev.y1) * 0.5;
+          this.spawnFlashLight(mx, my, 96, rgb[0], rgb[1], rgb[2], 1.15, 0.28);
+          break;
+        }
+        case 'boss_artillery_mark': {
+          this.spawnPulseRing(ev.x, ev.y, ev.radius * 1.05, Math.max(6, ev.radius * 0.35), 1.8, 1.0, 0.18, 0.28, 0.25);
+          break;
+        }
+        case 'boss_beam_sweep': {
+          const rgb = parseHexRgb(ev.color, ev.phase === 2 ? [1.0, 0.16, 0.42] : [1.0, 0.85, 0.2]);
+          this.spawnShockwave(ev.x, ev.y, 0.34, 0.85, 0.35);
+          this.spawnFlashLight(ev.x, ev.y, 145, rgb[0], rgb[1], rgb[2], 1.75, 0.36);
           break;
         }
         case 'boss_defeated': {
-          this.spawnShockwave(ev.x, ev.y, 0.52, 1.4, 0.75);
-          this.spawnExplosion(ev.x, ev.y, 70, 1.0, 0.85, 0.25);
-          this.spawnFlashLight(ev.x, ev.y, 210, 1.0, 0.9, 0.4, 2.2, 0.8);
-          this.spawnFloatingText(ev.x, ev.y - 34, `${ev.name} SLAIN!`, 1.0, 0.92, 0.35, 1.4, 2.0);
+          this.spawnShockwave(ev.x, ev.y, 0.56, 1.45, 0.75);
+          this.spawnPulseRing(ev.x, ev.y, 10, 140, 4.5, 1.0, 0.88, 0.28, 0.48);
+          this.spawnExplosion(ev.x, ev.y, 74, 1.0, 0.85, 0.25);
+          this.spawnFlashLight(ev.x, ev.y, 215, 1.0, 0.9, 0.4, 2.2, 0.8);
+          this.spawnFloatingText(ev.x, ev.y - 34, `${ev.name} SLAIN!`, 1.0, 0.92, 0.35, 1.4, 2.0, 2);
           break;
         }
         case 'portal_open': {
-          this.spawnShockwave(ev.x, ev.y, 0.32, 0.85, 0.45);
-          this.spawnFlashLight(ev.x, ev.y, 120, 0.3, 0.95, 1.0, 1.6, 0.55);
-          this.spawnFloatingText(ev.x, ev.y - 20, 'BIFROST OPEN', 0.42, 0.98, 1.0, 1.15, 1.4);
+          this.spawnShockwave(ev.x, ev.y, 0.34, 0.88, 0.45);
+          this.spawnPulseRing(ev.x, ev.y, 6, 48, 3.0, 0.24, 0.96, 0.62, 0.45);
+          this.spawnFlashLight(ev.x, ev.y, 130, 0.22, 0.96, 0.62, 1.65, 0.55);
+          const hatchLabel = _state.map.exitKind === 'end_run' ? 'END RUN OPEN' : 'EXIT HATCH OPEN';
+          this.spawnFloatingText(ev.x, ev.y - 24, hatchLabel, 0.38, 1.0, 0.74, 1.0, 1.5, 1);
           break;
         }
         case 'freeze_warning': {
@@ -1448,8 +1482,15 @@ export class WebGL2Renderer {
           break;
         }
         case 'floating_text': {
-          const col = parseHexRgb(ev.color, [1, 1, 1]);
-          this.spawnFloatingText(ev.x, ev.y, ev.text, col[0], col[1], col[2], ev.scale ?? 1.0, 0.85);
+          const isDeflect = ev.text.trim().toUpperCase() === 'DEFLECT!';
+          if (isDeflect) {
+            // Lift clearly above the additive parry glow core with bold dark contour & icy cyan-white fill
+            this.spawnFloatingText(ev.x, ev.y - 22, 'DEFLECT!', 0.88, 1.0, 1.0, 1.0, 0.96, 2);
+          } else {
+            const col = parseHexRgb(ev.color, [1, 1, 1]);
+            const isHeroCallout = (ev.scale ?? 1.0) >= 1.2;
+            this.spawnFloatingText(ev.x, ev.y, ev.text, col[0], col[1], col[2], ev.scale ?? 1.0, 0.85, isHeroCallout ? 1 : 0);
+          }
           break;
         }
         case 'shell_eject': {
@@ -1565,7 +1606,8 @@ export class WebGL2Renderer {
 
   private spawnFloatingText(
     x: number, y: number, text: string,
-    r: number, g: number, b: number, scale: number, maxLife: number
+    r: number, g: number, b: number, scale: number, maxLife: number,
+    outlinePx = 0
   ): void {
     let slot = this.floatingTexts[0];
     for (let i = 0; i < this.floatingTexts.length; i++) {
@@ -1578,12 +1620,13 @@ export class WebGL2Renderer {
     slot.active = true;
     slot.x = x;
     slot.y = y;
-    slot.vy = -26;
+    slot.vy = outlinePx >= 2 ? -30 : -26;
     slot.text = text;
     slot.r = r; slot.g = g; slot.b = b;
     slot.scale = scale;
     slot.life = maxLife;
     slot.maxLife = maxLife;
+    slot.outlinePx = outlinePx;
   }
 
   private spawnFlashLight(
@@ -2483,63 +2526,144 @@ export class WebGL2Renderer {
       }
     }
 
-    // 1D. Bifrost Exit Portal (sh_bifrost rainbow vortex)
-    if (map.exitUnlocked && state.screenMode === 'combat') {
-      const bifrost = this.packManager.resolveSprite('fx_bifrost', animFrame4);
-      const maxDim = Math.max(bifrost.width, bifrost.height);
-      const baseScale = bifrost.sourcePack === 'custom' && maxDim > 48 ? 44 / maxDim : 1.0;
-      const isWideCustomArch =
-        bifrost.sourcePack === 'custom' && bifrost.width > bifrost.height * 1.35;
-      const pulse = baseScale * (1.0 + Math.sin(timeSec * 5) * 0.06);
-      if (isWideCustomArch) {
-        const halfYOffset = bifrost.height * pulse * 0.44;
-        batch.drawSprite(
-          bifrost.pageTexture,
-          map.exitX,
-          map.exitY - halfYOffset,
-          bifrost.width,
-          bifrost.height,
-          bifrost.width * 0.5,
-          bifrost.height * 0.5,
-          pulse,
-          -pulse,
-          0,
-          bifrost.u0, bifrost.v0, bifrost.u1, bifrost.v1,
-          1, 1, 1, 0.94, 0, FX_MODE_BIFROST
-        );
-        batch.drawSprite(
-          bifrost.pageTexture,
-          map.exitX,
-          map.exitY + halfYOffset - 1,
-          bifrost.width,
-          bifrost.height,
-          bifrost.width * 0.5,
-          bifrost.height * 0.5,
-          pulse,
-          pulse,
-          0,
-          bifrost.u0, bifrost.v0, bifrost.u1, bifrost.v1,
-          1, 1, 1, 1, 0, FX_MODE_BIFROST
-        );
-      } else {
-        batch.drawSprite(
-          bifrost.pageTexture,
-          map.exitX,
-          map.exitY,
-          bifrost.width,
-          bifrost.height,
-          bifrost.originX,
-          bifrost.originY,
-          pulse,
-          pulse,
-          timeSec * 1.2,
-          bifrost.u0,
-          bifrost.v0,
-          bifrost.u1,
-          bifrost.v1,
-          1, 1, 1, 1, 0, FX_MODE_BIFROST
+    // 1C-bis. Krunked's Gilded Norse Monolith & Gauntlet Runner Floor (Balder's Shrine)
+    if (state.screenMode === 'combat' && map.biomeId === 'shrine') {
+      const wp = this.packManager.getWhitePixel();
+      const wpu = (wp.u0 + wp.u1) * 0.5;
+      const wpv = (wp.v0 + wp.v1) * 0.5;
+      const activeKrunked = state.enemies.find((e) => e.bossId === 'krunked' && e.hp > 0);
+      const isP2 = activeKrunked?.bossPhase === 2;
+      const midX = Math.round(map.width * map.tileSize * 0.5);
+      const topY = map.tileSize * 3;
+      const botY = (map.height - 3) * map.tileSize;
+      const daisY = Math.round(map.height * map.tileSize * 0.34);
+      const trimR = isP2 ? 1.0 : 0.98;
+      const trimG = isP2 ? 0.24 : 0.80;
+      const trimB = isP2 ? 0.46 : 0.24;
+      const carpetR = isP2 ? 0.24 : 0.20;
+      const carpetG = isP2 ? 0.08 : 0.11;
+      const carpetB = isP2 ? 0.16 : 0.24;
+      const pulse = 0.72 + 0.28 * Math.sin(timeSec * (isP2 ? 6.5 : 3.2));
+
+      // Obsidian stone slab border + royal velvet gauntlet carpet runner
+      batch.drawQuad(wp.pageTexture, midX - 42, topY, 84, botY - topY, wp.u0, wp.v0, wp.u1, wp.v1, 0.09, 0.07, 0.12, 0.88);
+      batch.drawQuad(wp.pageTexture, midX - 34, topY + 4, 68, botY - topY - 8, wp.u0, wp.v0, wp.u1, wp.v1, carpetR, carpetG, carpetB, 0.9);
+      batch.drawQuad(wp.pageTexture, midX - 36, topY + 2, 3, botY - topY - 4, wp.u0, wp.v0, wp.u1, wp.v1, trimR, trimG, trimB, 0.85 * pulse);
+      batch.drawQuad(wp.pageTexture, midX + 33, topY + 2, 3, botY - topY - 4, wp.u0, wp.v0, wp.u1, wp.v1, trimR, trimG, trimB, 0.85 * pulse);
+      // Horizontal gilded gauntlet rung bars & chevron markers
+      for (let ry = topY + 36; ry < botY - 24; ry += 36) {
+        batch.drawQuad(wp.pageTexture, midX - 28, ry, 56, 2, wp.u0, wp.v0, wp.u1, wp.v1, trimR, trimG, trimB, 0.42);
+        batch.drawLine(wp.pageTexture, wpu, wpv, midX - 12, ry + 14, midX, ry + 6, 1.6, trimR, trimG, trimB, 0.55 * pulse);
+        batch.drawLine(wp.pageTexture, wpu, wpv, midX + 12, ry + 14, midX, ry + 6, 1.6, trimR, trimG, trimB, 0.55 * pulse);
+      }
+      // Concentric gilded throne awakening seal dais
+      batch.drawArcRibbon(wp.pageTexture, wpu, wpv, midX, daisY, 0, 58, 0, Math.PI * 2, 32, 0.12, 0.08, 0.16, 0.86);
+      batch.drawArcRibbon(wp.pageTexture, wpu, wpv, midX, daisY, 54, 58, 0, Math.PI * 2, 32, trimR, trimG, trimB, 0.92 * pulse);
+      batch.drawArcRibbon(wp.pageTexture, wpu, wpv, midX, daisY, 36, 39, 0, Math.PI * 2, 24, trimR, trimG, trimB, 0.72 * pulse);
+      // Engraved octagonal Nordic star conduits radiating from the dais
+      for (let k = 0; k < 8; k++) {
+        const a = (k / 8) * Math.PI * 2 + (isP2 ? timeSec * 0.25 : 0);
+        batch.drawLine(
+          wp.pageTexture, wpu, wpv,
+          midX + Math.cos(a) * 14, daisY + Math.sin(a) * 14,
+          midX + Math.cos(a) * 54, daisY + Math.sin(a) * 54,
+          1.6, trimR, trimG, trimB, 0.62 * pulse,
         );
       }
+      // Transverse energy inlay ducts linking flanking monolith pillars to the runner
+      const ductYs = [11 * map.tileSize, 17 * map.tileSize, 22 * map.tileSize];
+      for (const dy of ductYs) {
+        batch.drawQuad(wp.pageTexture, map.tileSize * 5, dy - 1, (map.width - 10) * map.tileSize, 3, wp.u0, wp.v0, wp.u1, wp.v1, 0.08, 0.06, 0.1, 0.75);
+        batch.drawQuad(wp.pageTexture, map.tileSize * 5, dy, (map.width - 10) * map.tileSize, 1, wp.u0, wp.v0, wp.u1, wp.v1, trimR, trimG, trimB, 0.45 * pulse);
+      }
+      // Towering gilded Norse Awakening Monolith altar flanking the north crown
+      const monY = map.tileSize * 2 + 8;
+      batch.drawQuad(wp.pageTexture, midX - 28, monY - 12, 56, 22, wp.u0, wp.v0, wp.u1, wp.v1, 0.05, 0.04, 0.08, 0.96);
+      batch.drawQuad(wp.pageTexture, midX - 25, monY - 10, 50, 18, wp.u0, wp.v0, wp.u1, wp.v1, 0.22, 0.17, 0.25, 1.0);
+      batch.drawQuad(wp.pageTexture, midX - 26, monY - 11, 52, 3, wp.u0, wp.v0, wp.u1, wp.v1, 0.98, 0.80, 0.26, 0.95);
+      // Horned twin gold flank spires
+      batch.drawQuad(wp.pageTexture, midX - 38, monY - 18, 10, 26, wp.u0, wp.v0, wp.u1, wp.v1, 0.05, 0.04, 0.08, 1.0);
+      batch.drawQuad(wp.pageTexture, midX - 36, monY - 16, 6, 22, wp.u0, wp.v0, wp.u1, wp.v1, 0.86, 0.66, 0.22, 1.0);
+      batch.drawQuad(wp.pageTexture, midX + 28, monY - 18, 10, 26, wp.u0, wp.v0, wp.u1, wp.v1, 0.05, 0.04, 0.08, 1.0);
+      batch.drawQuad(wp.pageTexture, midX + 30, monY - 16, 6, 22, wp.u0, wp.v0, wp.u1, wp.v1, 0.86, 0.66, 0.22, 1.0);
+      // Blazing awakening rune eye slit
+      batch.drawQuad(wp.pageTexture, midX - 10, monY - 5, 20, 8, wp.u0, wp.v0, wp.u1, wp.v1, 0.06, 0.03, 0.08, 1.0);
+      batch.drawQuad(wp.pageTexture, midX - 8, monY - 3, 16, 4, wp.u0, wp.v0, wp.u1, wp.v1, trimR, trimG, trimB, 0.98 * pulse);
+      batch.drawQuad(wp.pageTexture, midX - 4, monY - 2, 8, 2, wp.u0, wp.v0, wp.u1, wp.v1, 1.0, 0.97, 0.88, 0.95);
+    }
+
+    // 1D. Glowing Emerald Exit / END RUN Floor Hatch (+ Bifrost shimmer core)
+    if (map.exitUnlocked && state.screenMode === 'combat') {
+      const wp = this.packManager.getWhitePixel();
+      const wpu = (wp.u0 + wp.u1) * 0.5;
+      const wpv = (wp.v0 + wp.v1) * 0.5;
+      const hx = Math.round(map.exitX);
+      const hy = Math.round(map.exitY);
+      const hatchPulse = 0.82 + 0.18 * Math.sin(timeSec * 6.2);
+      const isEndRun = map.exitKind === 'end_run';
+
+      // Riveted iron recessed floor hatch ring
+      batch.drawQuad(wp.pageTexture, hx - 21, hy - 17, 42, 34, wp.u0, wp.v0, wp.u1, wp.v1, 0.03, 0.06, 0.05, 0.96);
+      batch.drawQuad(wp.pageTexture, hx - 19, hy - 15, 38, 30, wp.u0, wp.v0, wp.u1, wp.v1, 0.26, 0.34, 0.32, 1.0);
+      batch.drawQuad(wp.pageTexture, hx - 17, hy - 13, 34, 26, wp.u0, wp.v0, wp.u1, wp.v1, 0.12, 0.18, 0.17, 1.0);
+      // Glowing corner bolts (gold for END RUN finale hatch, mint-steel for regular EXIT)
+      const bR = isEndRun ? 1.0 : 0.58;
+      const bG = isEndRun ? 0.84 : 0.98;
+      const bB = isEndRun ? 0.30 : 0.82;
+      batch.drawQuad(wp.pageTexture, hx - 18, hy - 14, 3, 3, wp.u0, wp.v0, wp.u1, wp.v1, bR, bG, bB, 0.96);
+      batch.drawQuad(wp.pageTexture, hx + 15, hy - 14, 3, 3, wp.u0, wp.v0, wp.u1, wp.v1, bR, bG, bB, 0.96);
+      batch.drawQuad(wp.pageTexture, hx - 18, hy + 11, 3, 3, wp.u0, wp.v0, wp.u1, wp.v1, bR, bG, bB, 0.96);
+      batch.drawQuad(wp.pageTexture, hx + 15, hy + 11, 3, 3, wp.u0, wp.v0, wp.u1, wp.v1, bR, bG, bB, 0.96);
+      // Luminous emerald portal well inside open hatch doors
+      batch.drawQuad(wp.pageTexture, hx - 14, hy - 10, 28, 20, wp.u0, wp.v0, wp.u1, wp.v1, 0.05, 0.52, 0.34, 0.96);
+      batch.drawQuad(wp.pageTexture, hx - 11, hy - 7, 22, 14, wp.u0, wp.v0, wp.u1, wp.v1, 0.16, 0.94, 0.58, 0.95 * hatchPulse);
+      batch.drawQuad(wp.pageTexture, hx - 6, hy - 4, 12, 8, wp.u0, wp.v0, wp.u1, wp.v1, 0.78, 1.0, 0.92, 0.94);
+      // Open swung hatch trapdoor wings flanking left & right
+      batch.drawQuad(wp.pageTexture, hx - 27, hy - 14, 6, 28, wp.u0, wp.v0, wp.u1, wp.v1, 0.04, 0.07, 0.06, 0.94);
+      batch.drawQuad(wp.pageTexture, hx - 25, hy - 12, 3, 24, wp.u0, wp.v0, wp.u1, wp.v1, 0.34, 0.44, 0.41, 1.0);
+      batch.drawQuad(wp.pageTexture, hx + 21, hy - 14, 6, 28, wp.u0, wp.v0, wp.u1, wp.v1, 0.04, 0.07, 0.06, 0.94);
+      batch.drawQuad(wp.pageTexture, hx + 22, hy - 12, 3, 24, wp.u0, wp.v0, wp.u1, wp.v1, 0.34, 0.44, 0.41, 1.0);
+      // Concentric emerald beacon ripple
+      const rippleR = 16 + ((timeSec * 18) % 14);
+      const rippleA = Math.max(0, 1 - (rippleR - 16) / 14) * 0.78;
+      batch.drawArcRibbon(wp.pageTexture, wpu, wpv, hx, hy, rippleR - 1.5, rippleR, 0, Math.PI * 2, 24, 0.24, 1.0, 0.66, rippleA);
+      // Subtle etched Bifrost sprite shimmer nested inside the emerald hatch core
+      const bifrost = this.packManager.resolveSprite('fx_bifrost', animFrame4);
+      const maxDim = Math.max(bifrost.width, bifrost.height);
+      const baseScale = maxDim > 26 ? 24 / maxDim : 0.85;
+      const pulse = baseScale * (0.94 + Math.sin(timeSec * 5) * 0.06);
+      batch.drawSprite(
+        bifrost.pageTexture,
+        hx,
+        hy,
+        bifrost.width,
+        bifrost.height,
+        bifrost.originX,
+        bifrost.originY,
+        pulse,
+        pulse,
+        timeSec * 1.4,
+        bifrost.u0,
+        bifrost.v0,
+        bifrost.u1,
+        bifrost.v1,
+        0.55, 1.0, 0.78, 0.62, 0, FX_MODE_BIFROST
+      );
+      // Crisp floating pixel-art hatch callout directly above the open rim
+      const tagBob = Math.round(Math.sin(timeSec * 4.5) * 1.5);
+      this.drawPixelText(
+        batch,
+        isEndRun ? 'END RUN' : 'EXIT',
+        hx,
+        hy - 27 + tagBob,
+        1,
+        isEndRun ? 1.0 : 0.48,
+        isEndRun ? 0.94 : 1.0,
+        isEndRun ? 0.42 : 0.76,
+        0.98,
+        true,
+        1,
+      );
     }
 
     // 1E. Monumental Hub Outpost Landmarks (Carved Stone Bifrost Amphitheater + Shrines!)
@@ -2995,7 +3119,10 @@ export class WebGL2Renderer {
     gl.viewport(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
     batch.begin(shaders.sprite, this.worldProj, timeSec, 'normal');
 
-    // 4A. Boss Ground Telegraphs (below characters so silhouettes read cleanly)
+    // 4A. Boss Ground Telegraphs & Persistent Krunked Ground Hazards (flame lanes + red reticles)
+    if (state.bossHazards) {
+      this.drawBossGroundHazards(batch, white.pageTexture, wu, wv, state, timeSec);
+    }
     for (let i = 0; i < state.enemies.length; i++) {
       const e = state.enemies[i];
       if (e.bossTelegraph) {
@@ -3248,36 +3375,72 @@ export class WebGL2Renderer {
       }
     }
 
-    // 4E. Directional Melee Slash Arc Ribbons (Additive bright crescent)
-    batch.setBlend('additive');
+    // 4D-bis. Krunked Sweeping Golden / Crimson Energy Beams (above actors for high-energy spectacle)
+    if (state.bossHazards && state.bossHazards.beams.length > 0) {
+      this.drawBossSweepingBeams(batch, white.pageTexture, wu, wv, state, timeSec);
+    }
+
+    // 4E. Directional Melee Slash Arc Ribbons (High-contrast inked crescent + luminous leading edge)
     for (let i = 0; i < this.slashArcs.length; i++) {
       const sl = this.slashArcs[i];
       if (!sl.active) continue;
       const t = sl.life / sl.maxLife;
       const half = sl.arc * 0.5;
+      const innerR = sl.radius * (0.28 + (1 - t) * 0.34);
+      // Dark crisp ink backing sheath so melee arcs cut sharply over bright snow & ochre sand
+      batch.setBlend('normal');
       batch.drawArcRibbon(
         white.pageTexture, wu, wv,
         sl.x, sl.y,
-        sl.radius * (0.35 + (1 - t) * 0.35),
+        Math.max(4, innerR - 2.2),
+        sl.radius + 2.4,
+        sl.angle - half * 1.04,
+        sl.angle + half * 1.04,
+        14,
+        0.02, 0.04, 0.09, Math.min(0.86, t * 1.05),
+        true
+      );
+      // Bold opaque saturated sweep body
+      batch.drawArcRibbon(
+        white.pageTexture, wu, wv,
+        sl.x, sl.y,
+        innerR,
         sl.radius,
         sl.angle - half,
         sl.angle + half,
+        14,
+        Math.min(1, sl.r * 0.72 + 0.12),
+        Math.min(1, sl.g * 0.88 + 0.12),
+        1.0,
+        Math.min(0.95, t * 1.1),
+        true
+      );
+      // Additive outer steel-cyan flash bloom + razor blazing pure-white blade crest
+      batch.setBlend('additive');
+      batch.drawArcRibbon(
+        white.pageTexture, wu, wv,
+        sl.x, sl.y,
+        sl.radius * (0.52 + (1 - t) * 0.24),
+        sl.radius + 1.5,
+        sl.angle - half * 0.94,
+        sl.angle + half * 0.94,
         12,
-        sl.r, sl.g, sl.b, t * 0.9,
+        sl.r, sl.g, sl.b, t * 0.88,
         true
       );
       batch.drawArcRibbon(
         white.pageTexture, wu, wv,
         sl.x, sl.y,
         sl.radius * 0.78,
-        sl.radius,
-        sl.angle - half * 0.85,
-        sl.angle + half * 0.85,
-        10,
-        1, 1, 1, t * 0.85,
+        sl.radius + 0.8,
+        sl.angle - half * 0.9,
+        sl.angle + half * 0.9,
+        12,
+        1, 1, 1, Math.min(1, t * 1.18),
         true
       );
     }
+    batch.setBlend('additive');
     for (let i = 0; i < this.pulseRings.length; i++) {
       const pr = this.pulseRings[i];
       if (!pr.active) continue;
@@ -3499,8 +3662,45 @@ export class WebGL2Renderer {
     for (let i = 0; i < this.floatingTexts.length; i++) {
       const ft = this.floatingTexts[i];
       if (!ft.active) continue;
-      const a = Math.min(1, (ft.life / ft.maxLife) * 2.2);
-      this.drawPixelText(batch, ft.text, ft.x, ft.y, ft.scale, ft.r, ft.g, ft.b, a, true);
+      const a = Math.min(1, (ft.life / ft.maxLife) * 2.4);
+      const outline = ft.outlinePx ?? 0;
+      if (outline >= 2 && ft.text === 'DEFLECT!') {
+        // Subtle crisp dark backing badge + electric cyan under-rim keeping DEFLECT! piercing clear of glow core
+        const measured = measurePixelText(ft.text, Math.max(1, Math.round(ft.scale)));
+        const bx = Math.round(ft.x - measured.width * 0.5) - 3;
+        const by = Math.round(ft.y) - 2;
+        batch.drawQuad(
+          white.pageTexture,
+          bx,
+          by,
+          measured.width + 6,
+          measured.height + 4,
+          white.u0,
+          white.v0,
+          white.u1,
+          white.v1,
+          0.01,
+          0.04,
+          0.09,
+          a * 0.82,
+        );
+        batch.drawQuad(
+          white.pageTexture,
+          bx,
+          by + measured.height + 3,
+          measured.width + 6,
+          1,
+          white.u0,
+          white.v0,
+          white.u1,
+          white.v1,
+          0.32,
+          0.98,
+          1.0,
+          a * 0.95,
+        );
+      }
+      this.drawPixelText(batch, ft.text, ft.x, ft.y, ft.scale, ft.r, ft.g, ft.b, a, true, outline);
     }
 
     // 4I. Off-Screen Tactical Edge Indicators (Unlocked Bifrost Exit & Final <=3 Foes)
@@ -3558,7 +3758,15 @@ export class WebGL2Renderer {
       };
 
       if (state.map.exitUnlocked) {
-        drawEdgePointer(state.map.exitX, state.map.exitY, 0.24, 0.95, 0.78, 'EXIT');
+        const isEndRun = state.map.exitKind === 'end_run';
+        drawEdgePointer(
+          state.map.exitX,
+          state.map.exitY,
+          isEndRun ? 0.36 : 0.22,
+          1.0,
+          isEndRun ? 0.68 : 0.62,
+          isEndRun ? 'END RUN' : 'EXIT',
+        );
       } else if (state.enemies.length > 0 && state.enemies.length <= 3) {
         for (let i = 0; i < state.enemies.length; i++) {
           const e = state.enemies[i];
@@ -3799,6 +4007,157 @@ export class WebGL2Renderer {
     }
   }
 
+  private drawBossGroundHazards(
+    batch: SpriteBatch,
+    whiteTex: WebGLTexture,
+    wu: number,
+    wv: number,
+    state: SimState,
+    timeSec: number,
+  ): void {
+    const bh = state.bossHazards;
+    if (!bh) return;
+
+    // 1. Crisscrossing lingering molten flame hazard lanes
+    for (let i = 0; i < bh.flameLanes.length; i++) {
+      const fl = bh.flameLanes[i];
+      const fade = Math.min(1, fl.lifeTicks / 24);
+      const col = parseHexRgb(fl.color, [1.0, 0.42, 0.14]);
+      const dx = fl.x1 - fl.x0;
+      const dy = fl.y1 - fl.y0;
+      const len = Math.max(8, Math.hypot(dx, dy));
+      const ux = dx / len;
+      const uy = dy / len;
+      const nx = -uy;
+      const ny = ux;
+      const flicker = 0.84 + 0.16 * Math.sin(timeSec * 22 + fl.id * 1.7);
+      const w = fl.halfWidth * 2;
+
+      // Dark charred obsidian crust border
+      batch.setBlend('normal');
+      batch.drawLine(whiteTex, wu, wv, fl.x0, fl.y0, fl.x1, fl.y1, w + 3, 0.08, 0.02, 0.03, 0.72 * fade);
+      // Translucent deep magma trench bed
+      batch.drawLine(whiteTex, wu, wv, fl.x0, fl.y0, fl.x1, fl.y1, w * 0.92, col[0] * 0.72, col[1] * 0.24, col[2] * 0.22, 0.74 * fade);
+      // Vivid additive molten fissures & animated broken glowing ember core
+      batch.setBlend('additive');
+      batch.drawLine(whiteTex, wu, wv, fl.x0, fl.y0, fl.x1, fl.y1, w * 0.56 * flicker, col[0], Math.min(1, col[1] * 0.78 + 0.14), col[2] * 0.36, 0.58 * fade);
+      const veinStep = 16;
+      const veinOff = (timeSec * 32 + fl.id * 5) % veinStep;
+      for (let d = veinOff; d < len - 6; d += veinStep) {
+        const dEnd = Math.min(len - 2, d + 9);
+        const sway = Math.sin(timeSec * 14 + d * 0.2 + fl.id) * 2.2;
+        batch.drawLine(
+          whiteTex, wu, wv,
+          fl.x0 + ux * d + nx * sway, fl.y0 + uy * d + ny * sway,
+          fl.x0 + ux * dEnd - nx * sway, fl.y0 + uy * dEnd - ny * sway,
+          2.2, 1.0, 0.78, 0.30, 0.82 * fade,
+        );
+      }
+
+      // Serrated dancing pixel flame tongues marching along both rims of the lane
+      const step = 11;
+      for (let d = 5; d < len - 4; d += step) {
+        const wave = Math.sin(timeSec * 19 + d * 0.27 + fl.id * 1.3);
+        const side = wave * (fl.halfWidth * 0.64);
+        const fx = Math.round(fl.x0 + ux * d + nx * side);
+        const fy = Math.round(fl.y0 + uy * d + ny * side);
+        const h = wave > 0.2 ? 6 : 4;
+        batch.drawQuad(whiteTex, fx - 2, fy - h, 4, h, wu, wv, wu, wv, 1.0, 0.44, 0.12, 0.85 * fade);
+        batch.drawQuad(whiteTex, fx - 1, fy - h + 1, 2, Math.max(2, h - 2), wu, wv, wu, wv, 1.0, 0.88, 0.42, 0.9 * fade);
+      }
+    }
+    batch.setBlend('normal');
+
+    // 2. Red ground-reticle artillery strikes with shrinking lock-on rings
+    for (let i = 0; i < bh.strikes.length; i++) {
+      const st = bh.strikes[i];
+      const prog = Math.max(0, Math.min(1, 1 - st.ticksLeft / Math.max(1, st.maxTicks)));
+      const cx = Math.round(st.x);
+      const cy = Math.round(st.y);
+      const r = Math.max(12, Math.round(st.radius));
+      const lockR = Math.max(3, r * (1 - prog * 0.88));
+      const urgent = st.ticksLeft <= 12;
+      const flash = urgent ? 0.55 + 0.45 * Math.sin(timeSec * 48) : 0.78 + 0.22 * Math.sin(timeSec * 18 + st.id);
+
+      // Dark drop contour + ominous crimson hazard fill bed
+      batch.drawArcRibbon(whiteTex, wu, wv, cx, cy, r - 0.5, r + 2.2, 0, Math.PI * 2, 28, 0.08, 0.01, 0.03, 0.86);
+      batch.drawArcRibbon(whiteTex, wu, wv, cx, cy, 0, r, 0, Math.PI * 2, 24, 1.0, urgent ? 0.22 : 0.08, 0.18, (0.16 + prog * 0.24) * flash);
+      // Outer bright red lock circle
+      batch.drawArcRibbon(whiteTex, wu, wv, cx, cy, r - 2.0, r, 0, Math.PI * 2, 28, 1.0, 0.16, 0.28, 0.98 * flash);
+      // Unmistakable shrinking inner lock-on ring racing to bullseye
+      batch.drawArcRibbon(whiteTex, wu, wv, cx, cy, Math.max(1, lockR - 2.0), lockR, 0, Math.PI * 2, 24, 1.0, 0.92, 0.88, 0.96);
+      // 4 crisp diagonal artillery targeting bracket ticks + cardinal crosshair spokes
+      for (let k = 0; k < 4; k++) {
+        const a = (k / 4) * Math.PI * 2 + Math.PI * 0.25;
+        batch.drawLine(
+          whiteTex, wu, wv,
+          cx + Math.cos(a) * (r + 4), cy + Math.sin(a) * (r + 4),
+          cx + Math.cos(a) * Math.max(6, r - 7), cy + Math.sin(a) * Math.max(6, r - 7),
+          1.8, 1.0, 0.28, 0.36, 0.96,
+        );
+      }
+      batch.drawLine(whiteTex, wu, wv, cx - 7, cy, cx + 7, cy, 1.5, 1.0, 0.95, 0.92, 0.95);
+      batch.drawLine(whiteTex, wu, wv, cx, cy - 7, cx, cy + 7, 1.5, 1.0, 0.95, 0.92, 0.95);
+      batch.drawQuad(whiteTex, cx - 2, cy - 2, 4, 4, wu, wv, wu, wv, 1.0, 0.2, 0.3, 1.0);
+    }
+  }
+
+  private drawBossSweepingBeams(
+    batch: SpriteBatch,
+    whiteTex: WebGLTexture,
+    wu: number,
+    wv: number,
+    state: SimState,
+    timeSec: number,
+  ): void {
+    const beams = state.bossHazards?.beams;
+    if (!beams || beams.length === 0) return;
+
+    for (let i = 0; i < beams.length; i++) {
+      const bm = beams[i];
+      const fade = Math.min(1, bm.lifeTicks / 10);
+      const end = this.raycastLaser(state, bm.originX, bm.originY, bm.angle, bm.length);
+      const col = parseHexRgb(bm.color, bm.phase2 ? [1.0, 0.14, 0.38] : [1.0, 0.84, 0.16]);
+      const pulse = 0.88 + 0.12 * Math.sin(timeSec * 36 + bm.id);
+      const outerW = bm.halfWidth * 2.5 * pulse;
+      const midW = bm.halfWidth * 1.65 * pulse;
+      const coreW = Math.max(4, bm.halfWidth * 0.72);
+      const dx = end.x - bm.originX;
+      const dy = end.y - bm.originY;
+      const len = Math.max(12, Math.hypot(dx, dy));
+      const ux = dx / len;
+      const uy = dy / len;
+      const nx = -uy;
+      const ny = ux;
+
+      // Crisp dark ink edge contrast lining behind beam shaft
+      batch.setBlend('normal');
+      batch.drawLine(whiteTex, wu, wv, bm.originX, bm.originY, end.x, end.y, outerW + 4, 0.08, 0.01, 0.05, 0.72 * fade);
+      // Glowing outer beam halo + blazing saturated energy body + incandescent white core
+      batch.setBlend('additive');
+      batch.drawLine(whiteTex, wu, wv, bm.originX, bm.originY, end.x, end.y, outerW, col[0], col[1], col[2], 0.56 * fade);
+      batch.drawLine(whiteTex, wu, wv, bm.originX, bm.originY, end.x, end.y, midW, Math.min(1, col[0] + 0.12), Math.min(1, col[1] + 0.25), Math.min(1, col[2] + 0.18), 0.92 * fade);
+      batch.drawLine(whiteTex, wu, wv, bm.originX, bm.originY, end.x, end.y, coreW, 1.0, 0.98, 0.92, 0.98 * fade);
+
+      // Crackling speed chevrons firing outward along sweeping beam
+      const offset = (timeSec * 240) % 26;
+      for (let d = offset; d < len - 10; d += 26) {
+        const px = bm.originX + ux * d;
+        const py = bm.originY + uy * d;
+        const spread = bm.halfWidth * 1.15;
+        batch.drawLine(whiteTex, wu, wv, px - ux * 6 + nx * spread, py - uy * 6 + ny * spread, px + ux * 4, py + uy * 4, 1.8, 1.0, 0.94, 0.78, 0.85 * fade);
+        batch.drawLine(whiteTex, wu, wv, px - ux * 6 - nx * spread, py - uy * 6 - ny * spread, px + ux * 4, py + uy * 4, 1.8, 1.0, 0.94, 0.78, 0.85 * fade);
+      }
+
+      // Origin emission core flare & wall terminal detonation bloom
+      batch.drawArcRibbon(whiteTex, wu, wv, bm.originX, bm.originY, 0, bm.halfWidth * 1.9 * pulse, 0, Math.PI * 2, 18, col[0], col[1], col[2], 0.85 * fade);
+      batch.drawArcRibbon(whiteTex, wu, wv, bm.originX, bm.originY, 0, bm.halfWidth * 0.95, 0, Math.PI * 2, 14, 1.0, 0.98, 0.92, 0.98 * fade);
+      batch.drawArcRibbon(whiteTex, wu, wv, end.x, end.y, 0, bm.halfWidth * 1.65 * pulse, 0, Math.PI * 2, 16, col[0], col[1], col[2], 0.82 * fade);
+      batch.drawArcRibbon(whiteTex, wu, wv, end.x, end.y, 0, bm.halfWidth * 0.75, 0, Math.PI * 2, 12, 1.0, 0.96, 0.84, 0.95 * fade);
+    }
+    batch.setBlend('normal');
+  }
+
   private drawBossTelegraph(
     batch: SpriteBatch,
     whiteTex: WebGLTexture,
@@ -3985,7 +4344,7 @@ export class WebGL2Renderer {
         key = wDef.spriteKey;
         customSpriteId = wDef.spriteId;
       } else if (wDef) {
-        key = selectWeaponArchetypeKey(wDef.ammoType, wDef.class, wDef.uniqueId, Boolean(p.golden));
+        key = selectWeaponArchetypeKey(wDef.ammoType, wDef.class, wDef.uniqueId, Boolean(p.golden), wDef.name);
       } else {
         key = p.weaponUniqueId ? `wep_${p.weaponUniqueId}` : 'pickup_weapon';
       }
@@ -4338,7 +4697,7 @@ export class WebGL2Renderer {
     }
     // In Built-In mode, match exact class/ammo archetype + golden tint variant
     if (def) {
-      const archKey = selectWeaponArchetypeKey(def.ammoType, def.class, def.uniqueId, wep.golden);
+      const archKey = selectWeaponArchetypeKey(def.ammoType, def.class, def.uniqueId, wep.golden, def.name);
       return this.packManager.resolveSprite(archKey, 0);
     }
     return this.packManager.resolveSprite(`wep_${wep.uniqueId}`, 0);
@@ -4382,7 +4741,8 @@ export class WebGL2Renderer {
     g: number,
     b: number,
     a: number,
-    centered = true
+    centered = true,
+    outlinePx = 0
   ): void {
     const fontTex = this.packManager.getFontTexture();
     if (!fontTex) return;
@@ -4391,31 +4751,46 @@ export class WebGL2Renderer {
     const atlas = getBuiltinFontAtlas();
     const upper = text.toUpperCase();
     const measured = centered ? measurePixelText(upper, intScale) : { width: 0, height: 0 };
-    let cursorX = Math.round(centered ? cx - measured.width * 0.5 : cx);
+    const startX = Math.round(centered ? cx - measured.width * 0.5 : cx);
     const drawY = Math.round(y);
 
-    for (let i = 0; i < upper.length; i++) {
-      const ch = upper[i];
-      const glp = atlas.glyphs[ch] ?? atlas.glyphs[' '];
-      if (ch !== ' ') {
-        batch.drawQuad(
-          fontTex,
-          cursorX,
-          drawY,
-          glp.w * intScale,
-          glp.h * intScale,
-          glp.u0,
-          glp.v0,
-          glp.u1,
-          glp.v1,
-          r,
-          g,
-          b,
-          a
-        );
+    const drawPass = (ox: number, oy: number, pr: number, pg: number, pb: number, pa: number) => {
+      let cursorX = startX + ox;
+      for (let i = 0; i < upper.length; i++) {
+        const ch = upper[i];
+        const glp = atlas.glyphs[ch] ?? atlas.glyphs[' '];
+        if (ch !== ' ') {
+          batch.drawQuad(
+            fontTex,
+            cursorX,
+            drawY + oy,
+            glp.w * intScale,
+            glp.h * intScale,
+            glp.u0,
+            glp.v0,
+            glp.u1,
+            glp.v1,
+            pr,
+            pg,
+            pb,
+            pa
+          );
+        }
+        cursorX += glp.advance * intScale;
       }
-      cursorX += glp.advance * intScale;
+    };
+
+    if (outlinePx > 0) {
+      const rad = Math.min(2, Math.round(outlinePx));
+      for (let dy = -rad; dy <= rad; dy++) {
+        for (let dx = -rad; dx <= rad; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          if (rad === 2 && Math.abs(dx) === 2 && Math.abs(dy) === 2) continue;
+          drawPass(dx, dy, 0.01, 0.02, 0.05, a);
+        }
+      }
     }
+    drawPass(0, 0, r, g, b, a);
   }
 
   // --------------------------------------------------------------------------
@@ -4580,9 +4955,50 @@ export class WebGL2Renderer {
       batch.drawLight(cr.x, cr.y - 8, 70, 0.36, 0.94, 1.0, 0.78, 1.7, cr.id);
     }
 
-    // Bifrost Exit Portal luminous cyan-teal aura
+    // Dynamic lights along Krunked's active flame lanes, artillery marks & sweeping beams
+    if (state.bossHazards) {
+      const { flameLanes, strikes, beams } = state.bossHazards;
+      for (let i = 0; i < flameLanes.length; i++) {
+        const fl = flameLanes[i];
+        const fade = Math.min(1, fl.lifeTicks / 24);
+        const c = parseHexRgb(fl.color, [1.0, 0.44, 0.14]);
+        for (let s = 0; s <= 2; s++) {
+          const frac = s * 0.5;
+          batch.drawLight(
+            fl.x0 + (fl.x1 - fl.x0) * frac,
+            fl.y0 + (fl.y1 - fl.y0) * frac,
+            78,
+            c[0], c[1], c[2],
+            0.78 * fade,
+            1.7,
+            fl.id + s,
+          );
+        }
+      }
+      for (let i = 0; i < strikes.length; i++) {
+        const st = strikes[i];
+        batch.drawLight(st.x, st.y, st.radius * 1.75, 1.0, 0.16, 0.24, 0.72, 1.8, st.id);
+      }
+      for (let i = 0; i < beams.length; i++) {
+        const bm = beams[i];
+        const c = bm.phase2 ? ([1.0, 0.16, 0.42] as const) : ([1.0, 0.86, 0.22] as const);
+        for (let d = 0; d <= 260; d += 86) {
+          batch.drawLight(
+            bm.originX + Math.cos(bm.angle) * d,
+            bm.originY + Math.sin(bm.angle) * d,
+            106,
+            c[0], c[1], c[2],
+            1.02,
+            1.5,
+            bm.id + d * 0.01,
+          );
+        }
+      }
+    }
+
+    // Glowing Emerald Exit / END RUN Floor Hatch aura
     if (state.map.exitUnlocked && state.screenMode === 'combat') {
-      batch.drawLight(state.map.exitX, state.map.exitY, 124, 0.20, 0.88, 1.0, 0.86, 1.6, 1.0);
+      batch.drawLight(state.map.exitX, state.map.exitY, 134, 0.18, 0.98, 0.62, 0.94, 1.55, 1.0);
     }
 
     // Hub Landmarks cohesive pools + 4 warm amber-orange courtyard fire braziers

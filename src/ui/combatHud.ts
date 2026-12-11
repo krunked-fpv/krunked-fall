@@ -37,9 +37,13 @@ import {
   getWeaponModLimit,
 } from '../sim/index.js';
 import {
+  getModCategoryVisual,
+  renderModCategoryBadge,
+  renderModCategoryEmblem,
+} from './icons.js';
+import {
   getLokiPortraitUrl,
   getOutcastPortraitUrl,
-  getPickupSpriteUrl,
   getSpritePreviewVersion,
   getWeaponThumbUrl,
 } from './spritePreview.js';
@@ -136,6 +140,13 @@ export class CombatHud {
   private readonly freezeBox: HTMLElement;
   private readonly freezeText: HTMLElement;
   private readonly freezeFill: HTMLElement;
+  private readonly clearBannerEl: HTMLElement;
+  private readonly clearBannerTitle: HTMLElement;
+  private readonly clearBannerSub: HTMLElement;
+  private lastExitRoomKey = '';
+  private lastExitUnlocked = false;
+  private clearBannerUntilMs = 0;
+  private lastBossPhase: 0 | 1 | 2 = 0;
 
   // Bottom-Center translucent auto-fading Loki strip & interact prompt
   private readonly lokiToastEl: HTMLElement;
@@ -453,7 +464,17 @@ export class CombatHud {
     freezeTrack.appendChild(this.freezeFill);
     this.freezeBox.append(this.freezeText, freezeTrack);
 
-    tc.append(this.bossBox, this.freezeBox);
+    this.clearBannerEl = document.createElement('div');
+    this.clearBannerEl.className = 'kf-area-clear-banner';
+    this.clearBannerEl.dataset.testid = 'area-clear-banner';
+    this.clearBannerEl.style.display = 'none';
+    this.clearBannerTitle = document.createElement('div');
+    this.clearBannerTitle.className = 'kf-area-clear-title';
+    this.clearBannerSub = document.createElement('div');
+    this.clearBannerSub.className = 'kf-area-clear-sub';
+    this.clearBannerEl.append(this.clearBannerTitle, this.clearBannerSub);
+
+    tc.append(this.bossBox, this.freezeBox, this.clearBannerEl);
 
     // ---- BOTTOM-CENTER: Sleek Auto-Fading Translucent Loki Strip & [E] Prompt ----
     const bc = document.createElement('div');
@@ -531,6 +552,8 @@ export class CombatHud {
       this.crosshairEl.classList.remove('hit');
       this.groundCardEl.style.display = 'none';
       this.detachBarEl.style.display = 'none';
+      this.clearBannerEl.style.display = 'none';
+      this.clearBannerUntilMs = 0;
       this.lastGroundCardSig = '';
     }
   }
@@ -701,21 +724,53 @@ export class CombatHud {
     this.stageTextEl.textContent = `ACT ${state.act} · ${node.displayName}${loopTag}`;
     if (state.map.exitUnlocked) {
       this.foesTextEl.className = 'kf-hud-foes clear';
-      this.foesTextEl.textContent = 'EXIT OPEN';
+      this.foesTextEl.textContent = state.map.exitKind === 'end_run' ? 'END RUN OPEN' : 'EXIT OPEN';
     } else {
       this.foesTextEl.className = 'kf-hud-foes';
       this.foesTextEl.textContent = `${state.enemies.length} FOES`;
     }
 
-    // Top-Center Boss Phase 1 / Phase 2 Bar with high-contrast numerals
+    // Transient AREA CLEAR! / LEVEL CLEAR! banner when floor hatch unlocks mid-room
+    const roomKey = `${state.currentNodeId}:${state.map.width}x${state.map.height}`;
+    if (roomKey !== this.lastExitRoomKey) {
+      this.lastExitRoomKey = roomKey;
+      this.lastExitUnlocked = state.map.exitUnlocked;
+      this.clearBannerUntilMs = 0;
+    } else if (!this.lastExitUnlocked && state.map.exitUnlocked) {
+      this.lastExitUnlocked = true;
+      const isBossNode = node.nodeType === 'boss' || state.map.exitKind === 'end_run';
+      this.clearBannerTitle.textContent = isBossNode ? 'LEVEL CLEAR!' : 'AREA CLEAR!';
+      this.clearBannerSub.textContent =
+        state.map.exitKind === 'end_run'
+          ? 'DESCEND THE END RUN HATCH'
+          : 'PROCEED TO THE EMERALD EXIT HATCH';
+      this.clearBannerUntilMs = nowMs + 2600;
+    }
+    if (nowMs < this.clearBannerUntilMs) {
+      this.clearBannerEl.style.display = 'flex';
+      const rem = (this.clearBannerUntilMs - nowMs) / 450;
+      this.clearBannerEl.style.opacity = Math.min(1, Math.max(0, rem)).toFixed(2);
+    } else if (this.clearBannerEl.style.display !== 'none') {
+      this.clearBannerEl.style.display = 'none';
+    }
+
+    // Top-Center Boss Phase 1 / Phase 2 Bar with riveted iron frame & flip flare
     const activeBoss = state.enemies.find((e) => e.isBoss && e.hp > 0);
     if (activeBoss && activeBoss.bossId) {
       const bDef = getBossDef(activeBoss.bossId);
       const isP2 = activeBoss.bossPhase === 2;
+      const isKrunked = activeBoss.bossId === 'krunked';
       this.bossBox.style.display = 'block';
       this.bossBox.classList.toggle('phase2', isP2);
+      this.bossBox.classList.toggle('krunked', isKrunked);
+      if (this.lastBossId === activeBoss.id && this.lastBossPhase === 1 && activeBoss.bossPhase === 2) {
+        this.bossBox.classList.remove('phase-flip');
+        void this.bossBox.offsetWidth;
+        this.bossBox.classList.add('phase-flip');
+      }
+      this.lastBossPhase = activeBoss.bossPhase;
       this.bossNameEl.textContent = isP2 ? bDef.phase2Name : bDef.phase1Name;
-      this.bossPhasePill.textContent = isP2 ? 'II' : 'I';
+      this.bossPhasePill.textContent = isP2 ? '[II]' : '[I]';
       const bPct = Math.max(0, Math.min(100, (activeBoss.hp / Math.max(1, activeBoss.maxHp)) * 100));
       if (this.lastBossId !== activeBoss.id || bPct > this.lastBossHpPct + 10) {
         this.bossHpTrail.style.transition = 'none';
@@ -729,12 +784,18 @@ export class CombatHud {
       this.lastBossHpPct = bPct;
       this.bossHpFill.style.width = `${bPct.toFixed(1)}%`;
       this.bossHpFill.style.background = isP2
-        ? `linear-gradient(180deg, ${bDef.phase2Color} 0%, #8f141e 100%)`
-        : `linear-gradient(180deg, ${bDef.accentColor} 0%, #3a5c14 100%)`;
+        ? isKrunked
+          ? 'linear-gradient(180deg, #ff3b74 0%, #c90f3d 58%, #6d0622 100%)'
+          : `linear-gradient(180deg, ${bDef.phase2Color} 0%, #8f141e 100%)`
+        : isKrunked
+          ? 'linear-gradient(180deg, #ffe26a 0%, #e09619 60%, #7d4a07 100%)'
+          : `linear-gradient(180deg, ${bDef.accentColor} 0%, #3a5c14 100%)`;
       this.bossHpText.textContent = `${Math.ceil(activeBoss.hp)} / ${activeBoss.maxHp}`;
     } else {
       this.bossBox.style.display = 'none';
+      this.bossBox.classList.remove('krunked', 'phase-flip');
       this.lastBossId = -1;
+      this.lastBossPhase = 0;
     }
 
     // Freeze Storm Warning Meter
@@ -784,7 +845,10 @@ export class CombatHud {
     // Contextual Exit Prompt (suppressed while inline loot card is anchored above a pickup)
     let promptText = '';
     if (state.map.exitUnlocked && Math.hypot(p.x - state.map.exitX, p.y - state.map.exitY) <= 44) {
-      promptText = `${interactTag} ENTER BIFROST → OVERWORLD`;
+      promptText =
+        state.map.exitKind === 'end_run'
+          ? `${interactTag} DESCEND END RUN HATCH → VICTORY`
+          : `${interactTag} DESCEND EXIT HATCH → OVERWORLD`;
     } else if (!showingGroundCard && nearestFloor) {
       if (nearestFloor.kind === 'weapon' && nearestFloor.weaponUniqueId !== undefined) {
         const wDef = getWeaponDef(nearestFloor.weaponUniqueId);
@@ -904,6 +968,7 @@ export class CombatHud {
           28,
           wDef.spriteKey,
           wDef.spriteId,
+          wDef.name,
         );
 
         const cmpRows = activeDef && activeWep
@@ -1015,7 +1080,7 @@ export class CombatHud {
           pk.modId,
           state.skillRanks,
         );
-        const modUrl = getPickupSpriteUrl('pickup_mod', 26, mDef.accentColor);
+        const catVis = getModCategoryVisual(mDef.category);
 
         const rowsHtml = preview.rows
           .slice(0, 5)
@@ -1035,14 +1100,14 @@ export class CombatHud {
           : `<span class="kf-gc-prompt full">SOCKETS FULL · <em>${detachTag}</em> TO DETACH · <em>${benchTag}</em> BENCH</span>`;
 
         this.groundCardEl.dataset.cardKind = 'mod';
-        this.groundCardEl.style.borderColor = `${mDef.accentColor}cc`;
+        this.groundCardEl.style.borderColor = catVis.borderTint;
         this.groundCardEl.innerHTML = `
           <div class="kf-gc-head">
-            ${modUrl ? `<div class="kf-gc-thumb mod"><img class="kf-pixel-img" src="${modUrl}" width="24" height="24" alt=""></div>` : ''}
+            ${renderModCategoryEmblem(mDef.category, 19, mDef.tier)}
             <div class="kf-gc-title-col">
-              <div class="kf-gc-name" style="color:${mDef.accentColor};">ADD ${mDef.name}?</div>
+              <div class="kf-gc-name" style="color:${catVis.color};">ADD ${mDef.name}?</div>
               <div class="kf-gc-meta">
-                <span class="kf-gc-tag">${mDef.category.toUpperCase()} · T${mDef.tier}</span>
+                ${renderModCategoryBadge(mDef.category, mDef.tier)}
                 ${chipsHtml}
               </div>
             </div>
@@ -1147,6 +1212,7 @@ export class CombatHud {
         24,
         def.spriteKey,
         def.spriteId,
+        def.name,
       );
       if (url) {
         this.slotThumbs[slot].src = url;

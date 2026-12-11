@@ -481,6 +481,51 @@ export interface BossTelegraph {
   color: string;
 }
 
+export interface BossFlameLane {
+  id: number;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  halfWidth: number;
+  lifeTicks: number;
+  maxLifeTicks: number;
+  damage: number;
+  color: string;
+}
+
+export interface BossArtilleryStrike {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  ticksLeft: number;
+  maxTicks: number;
+  damage: number;
+  color: string;
+}
+
+export interface BossSweepingBeam {
+  id: number;
+  originX: number;
+  originY: number;
+  angle: number;
+  angularVel: number;
+  length: number;
+  halfWidth: number;
+  lifeTicks: number;
+  maxLifeTicks: number;
+  damage: number;
+  color: string;
+  phase2: boolean;
+}
+
+export interface BossHazardState {
+  flameLanes: BossFlameLane[];
+  strikes: BossArtilleryStrike[];
+  beams: BossSweepingBeam[];
+}
+
 export interface TileMapState {
   width: number;
   height: number;
@@ -494,6 +539,7 @@ export interface TileMapState {
   exitX: number;
   exitY: number;
   exitUnlocked: boolean;
+  exitKind?: 'exit' | 'end_run';
 }
 
 export interface PlayerState {
@@ -623,6 +669,8 @@ export interface ProjectileState {
   teleportOwner: boolean;
   goldDropBonus: boolean;
   ragnarokNova: boolean;
+  sourceDefId?: string;
+  sourceBossId?: BossId;
   color: string;
   spriteKey: string;
 }
@@ -827,6 +875,37 @@ export type SimEvent =
   | { type: 'boss_spawn'; bossId: BossId; name: string; x: number; y: number }
   | { type: 'boss_phase2'; bossId: BossId; name: string; x: number; y: number }
   | { type: 'boss_defeated'; bossId: BossId; name: string; x: number; y: number }
+  | {
+      type: 'boss_flame_lane';
+      bossId: BossId;
+      x0: number;
+      y0: number;
+      x1: number;
+      y1: number;
+      color: string;
+      phase: 1 | 2;
+    }
+  | {
+      type: 'boss_artillery_mark';
+      bossId: BossId;
+      x: number;
+      y: number;
+      radius: number;
+      delayTicks: number;
+      color: string;
+      phase: 1 | 2;
+    }
+  | {
+      type: 'boss_beam_sweep';
+      bossId: BossId;
+      x: number;
+      y: number;
+      startAngle: number;
+      sweepRad: number;
+      length: number;
+      color: string;
+      phase: 1 | 2;
+    }
   | { type: 'portal_open'; x: number; y: number }
   | { type: 'freeze_warning'; intensity: number }
   | { type: 'freeze_crystal_spawn'; x: number; y: number }
@@ -845,6 +924,26 @@ export type SimEvent =
   | { type: 'screen_shake'; trauma: number; dirX: number; dirY: number }
   | { type: 'hitstop'; ticks: number };
 
+export interface KillTierBreakdown {
+  normal: number;
+  elite: number;
+  legendary: number;
+  boss: number;
+}
+
+export interface RunUnlockEntry {
+  kind: 'weapon' | 'outcast' | 'skin' | 'memory';
+  id: string;
+  banner: string;
+  title: string;
+  subtitle: string;
+  weaponUniqueId?: number;
+  outcastId?: OutcastId;
+  skinId?: SkinId;
+  bossId?: BossId;
+  accentColor: string;
+}
+
 export interface RunStats {
   elapsedTicks: number;
   roomsCleared: number;
@@ -852,6 +951,12 @@ export interface RunStats {
   wallsDestroyed: number;
   modsAttached: number;
   score: number;
+  goldCollected?: number;
+  killsByTier?: KillTierBreakdown;
+  killerDefId?: string | null;
+  killerName?: string | null;
+  killerBossId?: BossId | null;
+  runUnlocks?: RunUnlockEntry[];
 }
 
 export interface SimState {
@@ -878,6 +983,7 @@ export interface SimState {
   freezeStorm: FreezeStormState;
   hubInteractables: HubInteractable[];
   activeBossId: BossId | null;
+  bossHazards?: BossHazardState;
   shopOffers: ShopOffer[];
   camera: CameraState;
   events: SimEvent[];
@@ -1080,6 +1186,7 @@ export interface DebugBridge {
   setPackMode(mode: AssetPackMode): Promise<boolean>;
   setRenderSettings(partial: Partial<RenderSettings>): void;
   setScreenMode(mode: ScreenMode, hubPanel?: HubPanel): void;
+  previewRunSummary?(mode?: 'victory' | 'gameover', withSampleUnlocks?: boolean): void;
   resetSave(): void;
   listBosses(): BossId[];
   listNodes(): string[];

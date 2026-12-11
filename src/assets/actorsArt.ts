@@ -10,6 +10,7 @@ import {
   type AmmoType,
   type WeaponClass,
 } from '../contracts/index';
+import { WEAPON_BY_UNIQUE_ID } from '../data/weapons';
 import {
   INK_OUTLINE,
   PixelSurface,
@@ -1196,21 +1197,58 @@ export function drawWeaponSpriteHQ(bp: WeaponArtBlueprint, golden: boolean): Pix
       }
       case 'wep_sword':
       case 'wep_greatsword': {
-        p.drawRampPlate(2, cy - 2, 6, 4, RAMPS.leather, false, false);
-        p.drawRampPlate(8, cy - 6, 3, 12, RAMPS.gold, false, false);
-        const bh = bp.key === 'wep_greatsword' ? 4 : 3;
-        p.drawRampPolygon(
-          [
-            [11, cy - bh],
-            [bp.w - 6, cy - bh + 1],
-            [bp.w - 2, cy],
-            [bp.w - 6, cy + bh - 1],
-            [11, cy + bh],
-          ],
-          trim,
-        );
-        p.fillRect(13, cy - 1, bp.w - 20, 2, accent);
-        p.fillRect(14, cy, bp.w - 22, 1, WHT);
+        const isGreat = bp.key === 'wep_greatsword';
+        const bh = isGreat ? 4 : 3;
+        const guardX = isGreat ? 9 : 8;
+        const guardHalfH = isGreat ? 6 : 5;
+        const bladeStart = guardX + 3;
+        const tipX = bp.w - 2;
+        const STEEL_HI: RGBA = golden ? [255, 248, 200, 255] : [232, 245, 255, 255];
+        const STEEL_MID: RGBA = golden ? [246, 198, 72, 255] : [178, 204, 228, 255];
+        const STEEL_LO: RGBA = golden ? [184, 124, 24, 255] : [102, 128, 156, 255];
+
+        // Pommel & leather-wrapped hilt grip
+        p.fillRect(1, cy - 2, 3, 4, RAMPS.gold[4]);
+        p.setPx(2, cy - 2, WHT);
+        p.fillRect(4, cy - 1, guardX - 4, 3, RAMPS.leather[2]);
+        for (let gx = 5; gx < guardX; gx += 2) {
+          p.setPx(gx, cy - 1, RAMPS.leather[4]);
+          p.setPx(gx, cy + 1, RAMPS.leather[1]);
+        }
+        // Sculpted golden Norse crossguard with bright top bevel & inset jewel
+        p.fillRect(guardX, cy - guardHalfH, 3, guardHalfH * 2 + 1, RAMPS.gold[3]);
+        p.fillRect(guardX, cy - guardHalfH, 2, 2, RAMPS.gold[5]);
+        p.fillRect(guardX, cy + guardHalfH - 1, 3, 2, RAMPS.gold[1]);
+        p.setPx(guardX + 1, cy - guardHalfH, WHT);
+        p.setPx(guardX + 1, cy, accent);
+        // Wide tapered double-edged steel blade
+        for (let x = bladeStart; x <= tipX; x++) {
+          const distFromTip = tipX - x;
+          const localHalf = distFromTip === 0 ? 0 : distFromTip <= 2 ? 1 : distFromTip <= 4 ? Math.min(2, bh - 1) : bh - 1;
+          for (let dy = -localHalf; dy <= localHalf; dy++) {
+            const col =
+              dy === -localHalf
+                ? WHT
+                : dy < 0
+                  ? STEEL_HI
+                  : dy === 0
+                    ? STEEL_MID
+                    : dy === localHalf
+                      ? STEEL_LO
+                      : STEEL_MID;
+            p.setPx(x, cy + dy, col);
+          }
+        }
+        // Glowing engraved runic fuller channel along blade centerline
+        const fullerEnd = tipX - 6;
+        for (let x = bladeStart + 1; x <= fullerEnd; x++) {
+          const runeGlow = (x - bladeStart) % 3 === 0 ? WHT : accent;
+          p.setPx(x, cy, runeGlow);
+          if (isGreat) {
+            p.setPx(x, cy - 1, (x - bladeStart) % 4 === 1 ? accent : STEEL_HI);
+          }
+        }
+        p.setPx(tipX, cy, WHT);
         break;
       }
       case 'wep_hammer': {
@@ -1227,7 +1265,7 @@ export function drawWeaponSpriteHQ(bp: WeaponArtBlueprint, golden: boolean): Pix
         break;
       }
     }
-  });
+  }, bp.key === 'wep_sword' || bp.key === 'wep_greatsword' ? ([0, 0, 0, 255] as RGBA) : INK_OUTLINE);
 
   return s;
 }
@@ -1237,17 +1275,31 @@ export function selectWeaponArchetypeKey(
   weaponClass: WeaponClass,
   uniqueId: number,
   golden = false,
+  weaponName?: string,
 ): string {
   let base: WeaponArchetypeKey;
   if (weaponClass === 1 || ammoType === 0) {
-    const meleeKeys: readonly WeaponArchetypeKey[] = [
-      'wep_sword',
-      'wep_axe',
-      'wep_hammer',
-      'wep_greatsword',
-      'wep_dagger',
-    ];
-    base = meleeKeys[Math.abs(uniqueId) % meleeKeys.length];
+    const resolvedName = (weaponName ?? WEAPON_BY_UNIQUE_ID.get(uniqueId)?.name ?? '').toUpperCase();
+    if (/(GREATSWORD|CLAYMORE|ZWEIHANDER|BROADSWORD)/.test(resolvedName)) {
+      base = 'wep_greatsword';
+    } else if (/(SWORD|BLADE|KATANA|SABER|SABRE|SCIMITAR|RAPIER|CUTLASS|EDGE)/.test(resolvedName)) {
+      base = 'wep_sword';
+    } else if (/(DAGGER|KNIFE|SHIV|DIRK|STILETTO|KUNAI|SWITCHBLADE)/.test(resolvedName)) {
+      base = 'wep_dagger';
+    } else if (/(HAMMER|MACE|MAUL|CLUB|FLAIL|MJOLNIR|WRENCH|BAT|SLEDGE|CROWBAR)/.test(resolvedName)) {
+      base = 'wep_hammer';
+    } else if (/(AXE|HATCHET|CLEAVER|HALBERD|SCYTHE|TOMAHAWK)/.test(resolvedName)) {
+      base = 'wep_axe';
+    } else {
+      const meleeKeys: readonly WeaponArchetypeKey[] = [
+        'wep_sword',
+        'wep_axe',
+        'wep_hammer',
+        'wep_greatsword',
+        'wep_dagger',
+      ];
+      base = meleeKeys[Math.abs(uniqueId) % meleeKeys.length];
+    }
   } else if (ammoType === 1) {
     const bulletKeys: readonly WeaponArchetypeKey[] = [
       'wep_pistol',

@@ -868,9 +868,9 @@ export class HubUi {
     const spdPct = Math.min(100, Math.round((selected.moveSpeed / 3.8) * 100));
     const chgPct = Math.min(100, Math.round((selected.abilityMaxCharges / 3) * 100));
 
-    const primThumb = getWeaponThumbUrl(primaryWep.ammoType, primaryWep.class, primaryWep.uniqueId, false, 44, 24, primaryWep.spriteKey, primaryWep.spriteId);
+    const primThumb = getWeaponThumbUrl(primaryWep.ammoType, primaryWep.class, primaryWep.uniqueId, false, 44, 24, primaryWep.spriteKey, primaryWep.spriteId, primaryWep.name);
     const secThumb = secondaryWep
-      ? getWeaponThumbUrl(secondaryWep.ammoType, secondaryWep.class, secondaryWep.uniqueId, false, 44, 24, secondaryWep.spriteKey, secondaryWep.spriteId)
+      ? getWeaponThumbUrl(secondaryWep.ammoType, secondaryWep.class, secondaryWep.uniqueId, false, 44, 24, secondaryWep.spriteKey, secondaryWep.spriteId, secondaryWep.name)
       : '';
 
     const infoCol = document.createElement('div');
@@ -1352,7 +1352,7 @@ export class HubUi {
     const renderSpotlight = (w: WeaponDef): void => {
       const seen = discoveredSet.has(w.uniqueId);
       const tierCol = TIER_COLORS[w.weaponTier] ?? '#fff';
-      const thumb = getWeaponThumbUrl(w.ammoType, w.class, w.uniqueId, false, 126, 68, w.spriteKey, w.spriteId);
+      const thumb = getWeaponThumbUrl(w.ammoType, w.class, w.uniqueId, false, 126, 68, w.spriteKey, w.spriteId, w.name);
       const rof = (60 / Math.max(1, w.cooldown)).toFixed(2);
       const elems: string[] = [];
       if (w.burnTier > 0) elems.push(`BURN ${w.burnTier}`);
@@ -1485,7 +1485,7 @@ export class HubUi {
     for (const w of filtered) {
       const seen = discoveredSet.has(w.uniqueId);
       const tierCol = TIER_COLORS[w.weaponTier] ?? '#8da4be';
-      const thumbUrl = getWeaponThumbUrl(w.ammoType, w.class, w.uniqueId, false, 56, 36, w.spriteKey, w.spriteId);
+      const thumbUrl = getWeaponThumbUrl(w.ammoType, w.class, w.uniqueId, false, 56, 36, w.spriteKey, w.spriteId, w.name);
       const rof = (60 / Math.max(1, w.cooldown)).toFixed(1);
       const elems: string[] = [];
       if (w.burnTier > 0) elems.push('BURN');

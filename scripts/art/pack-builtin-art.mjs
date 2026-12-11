@@ -964,6 +964,128 @@ function main() {
     6,
     'kf1x-weapons-props',
   );
+/**
+ * Synthesizes crisp chunky 1x pixel-art Norse blade silhouettes pointing right
+ * with pure #000000 outline, beveled steel blade, runic fuller & gold crossguard.
+ */
+function buildPixelBladeSurface(variant) {
+  const isGreat = variant === 'greatsword';
+  const isDagger = variant === 'dagger';
+  const width = isGreat ? 36 : isDagger ? 22 : 30;
+  const height = isGreat ? 15 : isDagger ? 11 : 13;
+  const cy = Math.floor(height / 2);
+  const surf = createSurface(width, height);
+  const put = (x, y, rgba) => {
+    if (x < 0 || y < 0 || x >= width || y >= height) return;
+    const idx = (y * width + x) * 4;
+    surf.data[idx] = rgba[0];
+    surf.data[idx + 1] = rgba[1];
+    surf.data[idx + 2] = rgba[2];
+    surf.data[idx + 3] = rgba[3];
+  };
+  const rect = (x, y, w, h, rgba) => {
+    for (let dy = 0; dy < h; dy++) {
+      for (let dx = 0; dx < w; dx++) put(x + dx, y + dy, rgba);
+    }
+  };
+
+  const WHITE = [255, 255, 255, 255];
+  const STEEL_EDGE = [238, 248, 255, 255];
+  const STEEL_HI = [198, 220, 240, 255];
+  const STEEL_MID = [138, 166, 194, 255];
+  const STEEL_LO = [82, 106, 134, 255];
+  const GOLD_HI = [255, 232, 128, 255];
+  const GOLD_MID = [232, 168, 38, 255];
+  const GOLD_LO = [142, 86, 16, 255];
+  const GRIP_DK = [74, 44, 28, 255];
+  const GRIP_HI = [118, 74, 46, 255];
+  const RUNE_MAIN = isGreat ? [196, 126, 255, 255] : [64, 232, 255, 255];
+  const RUNE_SPARK = isGreat ? [242, 218, 255, 255] : [206, 252, 255, 255];
+  const GEM = isGreat ? [255, 84, 154, 255] : [76, 244, 255, 255];
+  const BLACK = [0, 0, 0, 255];
+
+  const guardX = isGreat ? 9 : isDagger ? 6 : 8;
+  const guardW = isDagger ? 2 : 3;
+  const guardHalf = isGreat ? 6 : isDagger ? 3 : 4;
+  const bladeStart = guardX + guardW;
+  const tipX = width - 2;
+  const bladeHalf = isGreat ? 3 : isDagger ? 1 : 2;
+
+  // Faceted gold pommel
+  rect(1, cy - 1, isDagger ? 2 : 3, 3, GOLD_MID);
+  put(2, cy - 1, GOLD_HI);
+  put(2, cy + 1, GOLD_LO);
+  if (!isDagger) {
+    put(1, cy, GOLD_HI);
+  }
+
+  // Wrapped dark leather hilt grip
+  const gripStart = isDagger ? 3 : 4;
+  rect(gripStart, cy - 1, guardX - gripStart, 3, GRIP_DK);
+  for (let gx = gripStart; gx < guardX; gx += 2) {
+    put(gx, cy - 1, GRIP_HI);
+    put(gx + 1 < guardX ? gx + 1 : gx, cy, GRIP_HI);
+  }
+
+  // Sculpted Norse gold crossguard with wing tips & inlaid rune jewel
+  rect(guardX, cy - guardHalf, guardW, guardHalf * 2 + 1, GOLD_MID);
+  rect(guardX, cy - guardHalf, guardW, 2, GOLD_HI);
+  rect(guardX, cy + guardHalf - 1, guardW, 2, GOLD_LO);
+  put(guardX, cy - guardHalf, WHITE);
+  if (isGreat) {
+    put(guardX + guardW, cy - guardHalf, GOLD_HI);
+    put(guardX + guardW, cy + guardHalf, GOLD_LO);
+  }
+  put(guardX + Math.floor(guardW / 2), cy, GEM);
+
+  // Double-edged beveled steel blade tapering cleanly to razor tip
+  for (let x = bladeStart; x <= tipX; x++) {
+    const rem = tipX - x;
+    let half = bladeHalf;
+    if (rem === 0) half = 0;
+    else if (rem <= (isGreat ? 2 : 1)) half = Math.min(bladeHalf, 1);
+    else if (rem <= (isGreat ? 4 : 3)) half = Math.min(bladeHalf, Math.max(1, bladeHalf - 1));
+    for (let dy = -half; dy <= half; dy++) {
+      let col = STEEL_MID;
+      if (dy === -half) col = rem <= 5 ? WHITE : STEEL_EDGE;
+      else if (dy < 0) col = STEEL_HI;
+      else if (dy === half) col = STEEL_LO;
+      else if (dy === 0) col = rem <= 2 ? WHITE : STEEL_HI;
+      put(x, cy + dy, col);
+    }
+  }
+
+  // Glowing engraved Norse runic fuller down center spine
+  const fullerEnd = tipX - (isDagger ? 3 : isGreat ? 6 : 5);
+  for (let x = bladeStart + 1; x <= fullerEnd; x++) {
+    const step = x - bladeStart;
+    put(x, cy, step % 3 === 1 ? RUNE_SPARK : RUNE_MAIN);
+    if (isGreat && step % 4 === 2) {
+      put(x, cy - 1, RUNE_SPARK);
+      put(x, cy + 1, RUNE_MAIN);
+    }
+  }
+  put(bladeStart, cy, GOLD_HI);
+  put(tipX, cy, WHITE);
+
+  // Crisp pure #000000 1px pixel-art outer contour (4-connected)
+  const copy = new Uint8Array(surf.data);
+  const isOpaque = (x, y) => {
+    if (x < 0 || y < 0 || x >= width || y >= height) return false;
+    return copy[(y * width + x) * 4 + 3] > 0;
+  };
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (isOpaque(x, y)) continue;
+      if (isOpaque(x - 1, y) || isOpaque(x + 1, y) || isOpaque(x, y - 1) || isOpaque(x, y + 1)) {
+        put(x, y, BLACK);
+      }
+    }
+  }
+
+  return { surf, ox: guardX - 1, oy: cy };
+}
+
   const baseWeapons = {
     pistol: { surf: wpGrid[0][0], ox: 6, oy: 11 },
     shotgun: { surf: wpGrid[0][1], ox: 11, oy: 7 },
@@ -971,6 +1093,9 @@ function main() {
     plasma_rifle: { surf: wpGrid[0][3], ox: 12, oy: 10 },
     rocket_launcher: { surf: wpGrid[0][4], ox: 15, oy: 14 },
     battle_axe: { surf: wpGrid[0][5], ox: 9, oy: 9 },
+    sword: buildPixelBladeSurface('sword'),
+    greatsword: buildPixelBladeSurface('greatsword'),
+    dagger: buildPixelBladeSurface('dagger'),
   };
   const rawProps = {
     chest: wpGrid[1][0],
@@ -1121,9 +1246,9 @@ function main() {
     ['wep_rocket', 'rocket_launcher', null],
     ['wep_grenade_launcher', 'rocket_launcher', { hueShift: -42, satMult: 1.12, tint: [204, 104, 72], tintMix: 0.28 }],
     ['wep_axe', 'battle_axe', null],
-    ['wep_dagger', 'battle_axe', { hueShift: 168, satMult: 0.9, lumMult: 1.06, tint: [132, 218, 236], tintMix: 0.34 }],
-    ['wep_sword', 'battle_axe', { hueShift: 180, satMult: 0.85, lumMult: 1.08, tint: [152, 214, 248], tintMix: 0.3 }],
-    ['wep_greatsword', 'battle_axe', { hueShift: 242, satMult: 1.08, lumMult: 0.92, tint: [182, 118, 238], tintMix: 0.36 }],
+    ['wep_dagger', 'dagger', null],
+    ['wep_sword', 'sword', null],
+    ['wep_greatsword', 'greatsword', null],
     ['wep_hammer', 'battle_axe', { hueShift: 22, satMult: 1.12, lumMult: 1.05, tint: [232, 192, 92], tintMix: 0.28 }],
   ];
   for (const [name, baseKey, paletteOpts] of weaponSpecs) {

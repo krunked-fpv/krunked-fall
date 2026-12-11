@@ -99,6 +99,7 @@ export {
   findNearestFloorInteractable,
   findModDetachTarget,
   grantPlayerXp,
+  classifyEnemyKillTier,
   applyDamageToEnemy,
   pruneDeadEnemies,
   applyDamageToPlayer,
@@ -108,13 +109,18 @@ export {
   collectPickupNow,
   stepPickups,
   checkPlayerLavaHazard,
+  type DamageKillerInfo,
   type EnemyDamageOpts,
+  type EnemyKillTier,
   type ModDetachTarget,
 } from './combat.js';
 
 export { stepEnemies } from './ai.js';
 
 export {
+  createEmptyBossHazards,
+  clearBossHazards,
+  stepBossHazards,
   spawnBossById,
   transitionBossToPhase2,
   triggerActiveBossPhase2,

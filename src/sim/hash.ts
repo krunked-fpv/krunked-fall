@@ -246,6 +246,7 @@ export function hashSimState(state: SimState): string {
   h = mixFloat(h, m.exitX);
   h = mixFloat(h, m.exitY);
   h = mixByte(h, m.exitUnlocked ? 1 : 0);
+  h = mixString(h, m.exitKind ?? 'exit');
   const tileCount = m.tiles.length;
   h = mixU32(h, tileCount);
   for (let i = 0; i < tileCount; i++) {
@@ -271,6 +272,39 @@ export function hashSimState(state: SimState): string {
     h = mixU32(h, cr.fireCooldown);
   }
 
+  // Boss arena hazards (flame lanes, artillery reticles, sweeping beams)
+  const bh = state.bossHazards;
+  if (bh) {
+    h = mixU32(h, bh.flameLanes.length);
+    for (let i = 0; i < bh.flameLanes.length; i++) {
+      const fl = bh.flameLanes[i];
+      h = mixU32(h, fl.id);
+      h = mixFloat(h, fl.x0);
+      h = mixFloat(h, fl.y0);
+      h = mixFloat(h, fl.x1);
+      h = mixFloat(h, fl.y1);
+      h = mixU32(h, fl.lifeTicks);
+    }
+    h = mixU32(h, bh.strikes.length);
+    for (let i = 0; i < bh.strikes.length; i++) {
+      const st = bh.strikes[i];
+      h = mixU32(h, st.id);
+      h = mixFloat(h, st.x);
+      h = mixFloat(h, st.y);
+      h = mixU32(h, st.ticksLeft);
+    }
+    h = mixU32(h, bh.beams.length);
+    for (let i = 0; i < bh.beams.length; i++) {
+      const bm = bh.beams[i];
+      h = mixU32(h, bm.id);
+      h = mixFloat(h, bm.angle);
+      h = mixU32(h, bm.lifeTicks);
+      h = mixByte(h, bm.phase2 ? 1 : 0);
+    }
+  } else {
+    h = mixU32(h, 0);
+  }
+
   // Run stats
   const rs = state.runStats;
   h = mixU32(h, rs.elapsedTicks);
@@ -279,6 +313,13 @@ export function hashSimState(state: SimState): string {
   h = mixU32(h, rs.wallsDestroyed);
   h = mixU32(h, rs.modsAttached);
   h = mixU32(h, rs.score);
+  h = mixU32(h, rs.goldCollected ?? 0);
+  if (rs.killsByTier) {
+    h = mixU32(h, rs.killsByTier.normal);
+    h = mixU32(h, rs.killsByTier.elite);
+    h = mixU32(h, rs.killsByTier.legendary);
+    h = mixU32(h, rs.killsByTier.boss);
+  }
 
   return (h >>> 0).toString(16).padStart(8, '0');
 }

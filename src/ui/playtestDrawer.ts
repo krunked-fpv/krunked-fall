@@ -594,7 +594,23 @@ export class PlaytestDrawer {
     });
     sysRow.append(this.packToggleBtn, resetSaveBtn);
 
-    secSim.append(resRow, stepRow, sysRow);
+    const summaryRow = document.createElement('div');
+    summaryRow.className = 'kf-drawer-row';
+    const victoryPreviewBtn = this.makeBtn('VICTORY CRT', 'kf-btn kf-btn-sm kf-btn-emerald', () => {
+      this.cb.onPlayUiClick();
+      this.cb.getBridge().previewRunSummary?.('victory', true);
+      this.setOpen(false);
+    });
+    victoryPreviewBtn.dataset.testid = 'drawer-preview-victory';
+    const defeatPreviewBtn = this.makeBtn('DEFEAT CRT', 'kf-btn kf-btn-sm kf-btn-danger', () => {
+      this.cb.onPlayUiClick();
+      this.cb.getBridge().previewRunSummary?.('gameover', true);
+      this.setOpen(false);
+    });
+    defeatPreviewBtn.dataset.testid = 'drawer-preview-defeat';
+    summaryRow.append(victoryPreviewBtn, defeatPreviewBtn);
+
+    secSim.append(resRow, stepRow, summaryRow, sysRow);
 
     body.append(secMetrics, secAssists, secWarp, secBoss, secOutcast, secGear, secSim);
     root.append(header, body);

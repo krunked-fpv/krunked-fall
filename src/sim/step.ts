@@ -32,7 +32,12 @@ import {
   updateInputBuffers,
 } from './abilities.js';
 import { stepEnemies } from './ai.js';
-import { spawnBossById } from './bosses.js';
+import {
+  clearBossHazards,
+  createEmptyBossHazards,
+  spawnBossById,
+  stepBossHazards,
+} from './bosses.js';
 import { resolveCircleVsTilemap } from './collision.js';
 import {
   MAX_ENEMIES,
@@ -352,6 +357,7 @@ export function createInitialSimState(
     freezeStorm: createInitialFreezeStormState(),
     hubInteractables: hubWorld.hubInteractables,
     activeBossId: null,
+    bossHazards: createEmptyBossHazards(),
     shopOffers: [],
     camera: {
       x: hubWorld.map.spawnX,
@@ -371,6 +377,12 @@ export function createInitialSimState(
       wallsDestroyed: 0,
       modsAttached: 0,
       score: 0,
+      goldCollected: 0,
+      killsByTier: { normal: 0, elite: 0, legendary: 0, boss: 0 },
+      killerDefId: null,
+      killerName: null,
+      killerBossId: null,
+      runUnlocks: [],
     },
     lokiToast: null,
     godMode: false,
@@ -409,6 +421,7 @@ export function enterHub(state: SimState): SimState {
   state.act = 0;
   state.currentNodeId = 'act0_hub';
   state.activeBossId = null;
+  clearBossHazards(state);
   state.map = hubWorld.map;
   state.hubInteractables = hubWorld.hubInteractables;
   state.enemies = [];
@@ -467,6 +480,7 @@ export function enterOverworld(state: SimState): SimState {
   state.hubPanel = 'none';
   state.paused = false;
   state.activeBossId = null;
+  clearBossHazards(state);
   state.lokiToast = null;
   state.player.modDetach = null;
   state.projectiles.length = 0;
@@ -498,6 +512,7 @@ export function enterNode(state: SimState, nodeId: string): SimState {
   state.hubPanel = 'none';
   state.paused = false;
   state.activeBossId = null;
+  clearBossHazards(state);
   state.lokiToast = null;
   state.enemies = [];
   state.projectiles = [];
@@ -1441,8 +1456,9 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
   // 9. Swept Projectile Physics & Collisions
   stepProjectiles(state);
 
-  // 10. Enemy & Two-Phase Boss AI + Elemental Status Effects
+  // 10. Enemy & Two-Phase Boss AI + Boss Hazards + Elemental Status Effects
   stepEnemies(state);
+  stepBossHazards(state);
   stepStatusEffects(state);
 
   // 10b. Soft player-vs-enemy/boss separation pushout (tilemap-safe, deterministic)
@@ -1526,18 +1542,22 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
       state.events.push({
         type: 'floating_text',
         x: p.x,
-        y: p.y - 20,
-        text: 'AREA CLEAR — BIFROST EXIT UNLOCKED!',
-        color: '#00f5d4',
-        scale: 1.15,
+        y: p.y - 36,
+        text: 'AREA CLEAR!',
+        color: '#3df299',
+        scale: 1.1,
       });
     }
 
-    // Entering unlocked Bifrost portal returns to Overworld Map
+    // Entering unlocked floor exit hatch returns to Overworld (or Victory for Krunked END RUN hatch)
     if (state.map.exitUnlocked) {
       const distToExit = Math.hypot(p.x - state.map.exitX, p.y - state.map.exitY);
       if (distToExit <= 20 || (distToExit <= 34 && input.interactPressed)) {
-        enterOverworld(state);
+        if (state.map.exitKind === 'end_run') {
+          state.screenMode = 'victory';
+        } else {
+          enterOverworld(state);
+        }
         return state;
       }
     }

@@ -375,11 +375,12 @@ export function getWeaponThumbUrl(
   height = 36,
   customSpriteKey?: string,
   spriteId?: number,
+  weaponName?: string,
 ): string {
   const useCustom = activePackManager?.getMode() === 'custom';
   const key = useCustom
     ? (customSpriteKey ?? `wep_${uniqueId}`)
-    : selectWeaponArchetypeKey(ammoType, weaponClass, uniqueId, golden);
+    : selectWeaponArchetypeKey(ammoType, weaponClass, uniqueId, golden, weaponName);
   return getSpriteDataUrl(key, width, height, {
     padding: 2,
     spriteId: useCustom ? spriteId : undefined,

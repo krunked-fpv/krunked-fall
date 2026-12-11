@@ -177,7 +177,91 @@ export function generateHubLayout(): GeneratedWorld {
   };
 }
 
+function generateKrunkedThroneArena(node: BiomeNodeDef): GeneratedWorld {
+  const width = 46;
+  const height = 30;
+  const map = createEmptyTileMap(width, height, node.biomeId, TileKind.Floor, TILE_SIZE);
+  const midX = Math.floor(width / 2);
+
+  // Diagonal obsidian throne chamfer walls framing the northern monolith crown
+  for (let dy = 1; dy <= 4; dy++) {
+    for (let dx = 1; dx <= 5; dx++) {
+      if (dx + dy <= 6) {
+        setTileAt(map, dx, dy, TileKind.WallDestructible, 120);
+        setTileAt(map, width - 1 - dx, dy, TileKind.WallDestructible, 120);
+      }
+      if (dx + dy <= 5) {
+        setTileAt(map, dx, height - 1 - dy, TileKind.WallDestructible, 100);
+        setTileAt(map, width - 1 - dx, height - 1 - dy, TileKind.WallDestructible, 100);
+      }
+    }
+  }
+
+  // Flanking molten volcanic moat channels running along the outer colonnade flanks
+  for (let y = 7; y <= height - 8; y++) {
+    if (y === 14 || y === 15) continue; // twin mid-hall bridge crossings
+    setTileAt(map, 3, y, TileKind.Lava);
+    setTileAt(map, width - 4, y, TileKind.Lava);
+  }
+
+  // Royal gauntlet approach lined with destructible gilded Norse monolith cover pillars
+  const gauntletPillars: Array<[number, number]> = [
+    [10, 6], [width - 12, 6],
+    [14, 10], [width - 16, 10],
+    [14, 16], [width - 16, 16],
+    [16, 21], [width - 18, 21],
+  ];
+  for (const [px, py] of gauntletPillars) {
+    setTileAt(map, px, py, TileKind.WallDestructible, 95);
+    setTileAt(map, px + 1, py, TileKind.WallDestructible, 95);
+    setTileAt(map, px, py + 1, TileKind.WallDestructible, 80);
+    setTileAt(map, px + 1, py + 1, TileKind.WallDestructible, 80);
+  }
+
+  // Flanking supply crates tucked beside the outer pillars
+  const crateCoords: Array<[number, number]> = [
+    [9, 13], [width - 10, 13],
+    [9, 17], [width - 10, 17],
+    [12, 23], [width - 13, 23],
+  ];
+  for (const [cx, cy] of crateCoords) {
+    setTileAt(map, cx, cy, TileKind.CoverCrate, 38);
+  }
+
+  const bossAmmoTiles: Array<[number, number]> = [
+    [7, 14],
+    [width - 8, 14],
+    [midX - 9, height - 5],
+    [midX + 9, height - 5],
+  ];
+  for (const [ax, ay] of bossAmmoTiles) {
+    setTileAt(map, ax, ay, TileKind.Floor);
+  }
+
+  map.spawnX = tileToWorldCenter(midX, TILE_SIZE);
+  map.spawnY = tileToWorldCenter(height - 5, TILE_SIZE);
+  map.exitX = tileToWorldCenter(midX, TILE_SIZE);
+  map.exitY = tileToWorldCenter(5, TILE_SIZE);
+  map.exitUnlocked = false;
+  map.exitKind = 'end_run';
+
+  ensureMapConnectivity(map);
+  return {
+    map,
+    spawnPoints: [{ x: map.exitX, y: tileToWorldCenter(10, TILE_SIZE) }],
+    chestPoints: [],
+    ammoPoints: bossAmmoTiles.map(([ax, ay]) => ({
+      x: tileToWorldCenter(ax, TILE_SIZE),
+      y: tileToWorldCenter(ay, TILE_SIZE),
+    })),
+    hubInteractables: [],
+  };
+}
+
 function generateBossArena(rng: RngCarrier, node: BiomeNodeDef): GeneratedWorld {
+  if (node.bossId === 'krunked') {
+    return generateKrunkedThroneArena(node);
+  }
   const width = 42;
   const height = 28;
   const map = createEmptyTileMap(width, height, node.biomeId, TileKind.Floor, TILE_SIZE);
@@ -823,15 +907,18 @@ export function generateShopOffers(state: SimState): ShopOffer[] {
         },
   );
 
-  // 3. Right Stall: 3 unique loose weapon mods
+  // 3. Right Stall: 3 unique loose weapon mods (prefer distinct categories for instant visual scan)
   const pickedModIds = new Set<string>();
+  const pickedModCats = new Set<string>();
   const modIds: string[] = [];
-  for (let attempt = 0; attempt < 24 && modIds.length < 3; attempt++) {
+  for (let attempt = 0; attempt < 30 && modIds.length < 3; attempt++) {
     const mid = pickRandomModForNode(state);
-    if (!pickedModIds.has(mid)) {
-      pickedModIds.add(mid);
-      modIds.push(mid);
-    }
+    if (pickedModIds.has(mid)) continue;
+    const cat = getModDef(mid).category;
+    if (attempt < 20 && pickedModCats.has(cat)) continue;
+    pickedModIds.add(mid);
+    pickedModCats.add(cat);
+    modIds.push(mid);
   }
   for (let i = 0; i < MODS.length && modIds.length < 3; i++) {
     if (!pickedModIds.has(MODS[i].id)) {

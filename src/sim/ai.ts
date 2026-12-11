@@ -43,6 +43,7 @@ function fireEnemyShot(
   const proj: ProjectileState = {
     id: state.nextEntityId++,
     owner: 'enemy',
+    sourceDefId: enemy.defId,
     x: enemy.x + Math.cos(angle) * (enemy.radius + 3),
     y: enemy.y + Math.sin(angle) * (enemy.radius + 3),
     prevX: enemy.x,
@@ -503,7 +504,11 @@ export function stepEnemies(state: SimState): void {
 
     // Contact damage against player
     if (!p.isInvisible && contactDmg > 0 && Math.hypot(p.x - e.x, p.y - e.y) <= p.radius + e.radius) {
-      applyDamageToPlayer(state, contactDmg, e.x, e.y);
+      applyDamageToPlayer(state, contactDmg, e.x, e.y, 'none', {
+        defId: e.defId,
+        bossId: e.bossId,
+        name: def.name,
+      });
     }
   }
 

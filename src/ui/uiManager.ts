@@ -112,6 +112,8 @@ export class UiManager {
 
   private readonly toastEl: HTMLElement;
   private readonly toastTextEl: HTMLElement;
+  private readonly letterboxEl: HTMLElement;
+  private letterboxUntilMs = 0;
   private toastVisible = false;
   private toastFadeStartMs = 0;
   private toastHideAtMs = 0;
@@ -293,6 +295,24 @@ export class UiManager {
     this.toastTextEl = document.createElement('span');
     this.toastEl.append(dot, this.toastTextEl);
     uiRoot.appendChild(this.toastEl);
+
+    // Pure presentation horizontal black letterbox iris wipe (~0.28s close/open, zero sim coupling)
+    this.letterboxEl = document.createElement('div');
+    this.letterboxEl.className = 'kf-letterbox-wipe';
+    this.letterboxEl.dataset.testid = 'letterbox-wipe';
+    this.letterboxEl.style.display = 'none';
+    this.letterboxEl.innerHTML =
+      '<div class="kf-lb-blade top"></div><div class="kf-lb-seam"></div><div class="kf-lb-blade bottom"></div>';
+    uiRoot.appendChild(this.letterboxEl);
+  }
+
+  public triggerLetterboxWipe(nowMs?: number): void {
+    const now = nowMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    this.letterboxEl.style.display = 'block';
+    this.letterboxEl.classList.remove('active');
+    void this.letterboxEl.offsetWidth;
+    this.letterboxEl.classList.add('active');
+    this.letterboxUntilMs = now + 290;
   }
 
   public isPlaytestDrawerOpen(): boolean {
@@ -553,6 +573,13 @@ export class UiManager {
       }
     }
 
+    // 4b. Letterbox transition wipe completion cleanup
+    if (this.letterboxUntilMs > 0 && nowMs >= this.letterboxUntilMs) {
+      this.letterboxUntilMs = 0;
+      this.letterboxEl.classList.remove('active');
+      this.letterboxEl.style.display = 'none';
+    }
+
     // 5. Dev F9 Playtest Drawer telemetry
     this.playtestDrawer.updateMetrics(metrics, state.godMode, nowMs);
   }
@@ -580,6 +607,7 @@ export class UiManager {
     this.gamepadNav.clearFocus();
     this.touchControls.dispose();
     this.toastEl.remove();
+    this.letterboxEl.remove();
     this.titleScreen.dispose();
     this.hubUi.dispose();
     this.overworldUi.dispose();

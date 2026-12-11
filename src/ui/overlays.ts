@@ -8,20 +8,27 @@ import {
   AMMO_NAMES,
   type AssetPackMode,
   type AudioSettings,
+  type BossId,
   type ControllerSettings,
   type ControllerStatus,
+  type OutcastId,
   type RenderSettings,
+  type RunUnlockEntry,
   type SaveData,
   type ShopOffer,
   type SimState,
+  type SkinId,
   type TargetFps,
 } from '../contracts/index.js';
 import {
   UI_LABELS,
+  getBossDef,
+  getEnemyDef,
   getModDef,
   getOutcastDef,
   getOverworldNode,
   getShopkeeperLine,
+  getSkinDef,
   getWeaponDef,
   weaponReflectsProjectiles,
   type ShopDialogueMood,
@@ -41,12 +48,19 @@ import {
   getWeaponModLimit,
   type EffectiveWeaponStats,
 } from '../sim/index.js';
-import { svgIcon, type IconName } from './icons.js';
+import {
+  getModCategoryVisual,
+  renderModCategoryBadge,
+  renderModCategoryEmblem,
+  svgIcon,
+  type IconName,
+} from './icons.js';
 import type { CustomPackImportResult } from '../render/index.js';
 import {
+  getBossPortraitUrl,
+  getEnemyPortraitUrl,
   getLokiPortraitUrl,
   getOutcastPortraitUrl,
-  getPickupSpriteUrl,
   getSpritePreviewVersion,
   getWeaponThumbUrl,
 } from './spritePreview.js';
@@ -171,6 +185,151 @@ function formatRunTime(ticks: number): string {
   const min = Math.floor(totalSec / 60);
   const sec = totalSec % 60;
   return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+}
+
+export interface RunSummaryTally {
+  normal: number;
+  elite: number;
+  legendary: number;
+  boss: number;
+  totalKills: number;
+  goldLooted: number;
+  elapsedTicks: number;
+  timeFormatted: string;
+  loopCount: number;
+  score: number;
+  roomsCleared: number;
+  level: number;
+  xp: number;
+  xpToNext: number;
+  xpPct: number;
+}
+
+const BOSS_MEMORY_TITLES: Readonly<Record<BossId, { title: string; subtitle: string; color: string }>> = {
+  fenrir: { title: 'FENRIR REACTOR SHARD', subtitle: 'Act I · Memory Fragment', color: '#9ef01a' },
+  skadi: { title: 'FROST CROWN ECHO', subtitle: 'Act I · Memory Fragment', color: '#48cae4' },
+  loki_body: { title: 'CHASSIS CORE LOG', subtitle: 'Act II · Memory Fragment', color: '#c77dff' },
+  hel: { title: 'HELHEIM GATE SIGIL', subtitle: 'Act II · Memory Fragment', color: '#ff4d8d' },
+  surtur: { title: 'MUSPEL EMBER CODEX', subtitle: 'Act III · Memory Fragment', color: '#ff7b24' },
+  krunked: { title: 'MONOLITH SHARD', subtitle: 'Act III · Memory Fragment', color: '#ffd257' },
+};
+
+/**
+ * Summarizes end-of-run combat breakdown across normal, elite, legendary,
+ * and boss kill tiers plus XP bar completion percentage.
+ */
+export function computeRunSummaryTally(state: SimState): RunSummaryTally {
+  const rs = state.runStats;
+  const raw = rs.killsByTier ?? { normal: 0, elite: 0, legendary: 0, boss: rs.bossesDefeated.length };
+  const boss = raw.boss;
+  const legendary = raw.legendary;
+  const elite = raw.elite;
+  const tieredSum = raw.normal + elite + legendary + boss;
+  // Preserve accuracy if legacy callers bumped player.kills directly without killsByTier
+  const normal = state.player.kills > tieredSum ? raw.normal + (state.player.kills - tieredSum) : raw.normal;
+  const totalKills = normal + elite + legendary + boss;
+  const xpToNext = Math.max(1, state.player.xpToNext);
+  const xpPct = Math.max(0, Math.min(100, Math.round((state.player.xp / xpToNext) * 100)));
+  return {
+    normal,
+    elite,
+    legendary,
+    boss,
+    totalKills,
+    goldLooted: rs.goldCollected ?? state.player.gold,
+    elapsedTicks: rs.elapsedTicks,
+    timeFormatted: formatRunTime(rs.elapsedTicks),
+    loopCount: state.loopCount,
+    score: rs.score,
+    roomsCleared: rs.roomsCleared,
+    level: state.player.level,
+    xp: state.player.xp,
+    xpToNext,
+    xpPct,
+  };
+}
+
+/**
+ * Generates deduplicated individual unlock reveal cards for newly unlocked
+ * weapons, outcasts, skins, and boss memory fragments earned in a run.
+ */
+export function buildRunUnlockReveals(opts: {
+  weaponIds?: readonly number[];
+  outcastIds?: readonly OutcastId[];
+  skinIds?: readonly SkinId[];
+  memoryBossIds?: readonly BossId[];
+}): RunUnlockEntry[] {
+  const out: RunUnlockEntry[] = [];
+  const seen = new Set<string>();
+  const push = (entry: RunUnlockEntry): void => {
+    const k = `${entry.kind}:${entry.id}`;
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push(entry);
+  };
+
+  for (const uid of opts.weaponIds ?? []) {
+    const w = getWeaponDef(uid);
+    push({
+      kind: 'weapon',
+      id: String(w.uniqueId),
+      banner: 'NEW WEAPON UNLOCKED!',
+      title: w.name,
+      subtitle: `TIER ${w.weaponTier} · ${AMMO_NAMES[w.ammoType]}`,
+      weaponUniqueId: w.uniqueId,
+      accentColor: w.weaponTier >= 5 ? '#ff9c2a' : w.weaponTier >= 4 ? '#c77dff' : '#38e0ff',
+    });
+  }
+  for (const bid of opts.memoryBossIds ?? []) {
+    const mem = BOSS_MEMORY_TITLES[bid] ?? BOSS_MEMORY_TITLES.krunked;
+    push({
+      kind: 'memory',
+      id: bid,
+      banner: 'NEW MEMORY FRAGMENT UNLOCKED!',
+      title: mem.title,
+      subtitle: mem.subtitle,
+      bossId: bid,
+      accentColor: mem.color,
+    });
+  }
+  for (const oid of opts.outcastIds ?? []) {
+    const oc = getOutcastDef(oid);
+    push({
+      kind: 'outcast',
+      id: oc.id,
+      banner: 'NEW OUTCAST UNLOCKED!',
+      title: oc.name,
+      subtitle: oc.title,
+      outcastId: oc.id,
+      accentColor: oc.accentColor,
+    });
+  }
+  for (const sid of opts.skinIds ?? []) {
+    const sk = getSkinDef(sid);
+    push({
+      kind: 'skin',
+      id: sk.id,
+      banner: 'NEW SKIN UNLOCKED!',
+      title: sk.name,
+      subtitle: 'Jotunn-Matic Wardrobe',
+      skinId: sk.id,
+      accentColor: sk.paletteSwap[0] || '#ffd257',
+    });
+  }
+  return out;
+}
+
+/**
+ * Sample unlock reveal payload used solely by the F9 Playtest Drawer helper
+ * to inspect unlock card styling & portraits on demand.
+ */
+export function buildSampleRunUnlockReveals(outcastId: OutcastId = 'britta'): RunUnlockEntry[] {
+  const entries = buildRunUnlockReveals({
+    weaponIds: [1193], // FROST SWORD (showcases crisp Built-In sword blade art)
+    memoryBossIds: ['krunked'],
+    skinIds: ['krunkedslayer'],
+  });
+  return entries.map((e) => (e.kind === 'skin' ? { ...e, outcastId } : e));
 }
 
 export class Overlays {
@@ -436,15 +595,28 @@ export class Overlays {
           devKey,
         ].join('|');
       case 'victory':
-      case 'gameover':
+      case 'gameover': {
+        const kt = state.runStats.killsByTier;
+        const unlocksKey = (state.runStats.runUnlocks ?? []).map((u) => `${u.kind}:${u.id}`).join(',');
         return [
           kind,
           state.loopCount,
+          state.player.outcastId,
+          state.player.skinId,
+          state.player.level,
+          state.player.xp,
+          state.player.gold,
           state.player.kills,
+          kt ? `${kt.normal}/${kt.elite}/${kt.legendary}/${kt.boss}` : '',
+          state.runStats.goldCollected ?? 0,
+          state.runStats.killerDefId ?? '',
+          state.runStats.killerBossId ?? '',
           state.runStats.score,
           state.runStats.roomsCleared,
           state.runStats.bossesDefeated.length,
+          unlocksKey,
         ].join('|');
+      }
       default:
         return kind;
     }
@@ -602,6 +774,7 @@ export class Overlays {
       68,
       def.spriteKey,
       def.spriteId,
+      def.name,
     );
     const showcase = document.createElement('div');
     showcase.className = `kf-wb-showcase${inst.golden ? ' golden' : ''}`;
@@ -641,12 +814,14 @@ export class Overlays {
       const modId = inst.mods[i];
       if (modId) {
         const mDef = getModDef(modId);
+        const catVis = getModCategoryVisual(mDef.category);
         const sock = document.createElement('div');
         sock.className = 'kf-mod-socket';
-        sock.style.borderLeft = `3px solid ${mDef.accentColor}`;
+        sock.style.borderLeft = `3px solid ${catVis.color}`;
         sock.innerHTML = `
-          <div style="min-width:0;">
-            <strong style="display:block;font-family:var(--kf-font-display);font-size:11.5px;color:${mDef.accentColor};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${mDef.name}</strong>
+          ${renderModCategoryEmblem(mDef.category, 16, mDef.tier)}
+          <div style="min-width:0;flex:1;">
+            <strong style="display:block;font-family:var(--kf-font-display);font-size:11.5px;color:${catVis.color};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${mDef.name}</strong>
             <div style="font-size:10px;color:var(--kf-text-dim);line-height:1.25;">${mDef.description}</div>
           </div>
         `;
@@ -713,13 +888,14 @@ export class Overlays {
       }
       for (const [modId, count] of seen.entries()) {
         const mDef = getModDef(modId);
+        const catVis = getModCategoryVisual(mDef.category);
         const isPrev = this.previewModId === modId;
         const item = document.createElement('div');
         item.className = 'kf-mod-socket';
-        item.style.borderLeft = `3px solid ${mDef.accentColor}`;
+        item.style.borderLeft = `3px solid ${catVis.color}`;
         if (isPrev) {
           item.style.background = 'rgba(26, 38, 58, 0.94)';
-          item.style.borderColor = mDef.accentColor;
+          item.style.borderColor = catVis.color;
         }
         item.addEventListener('mouseenter', () => {
           if (this.previewModId !== modId) {
@@ -728,10 +904,12 @@ export class Overlays {
           }
         });
         item.innerHTML = `
+          ${renderModCategoryEmblem(mDef.category, 18, mDef.tier)}
           <div style="min-width:0;flex:1;">
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <strong style="font-family:var(--kf-font-display);font-size:12px;color:${mDef.accentColor};">${mDef.name}</strong>
-              <span class="kf-pill" style="font-size:9px;padding:1px 5px;">${mDef.category.toUpperCase()} · T${mDef.tier} · ×${count}</span>
+              <strong style="font-family:var(--kf-font-display);font-size:12px;color:${catVis.color};">${mDef.name}</strong>
+              ${renderModCategoryBadge(mDef.category, mDef.tier)}
+              <span class="kf-pill" style="font-size:9px;padding:1px 5px;">×${count}</span>
             </div>
             <div style="font-size:11px;color:var(--kf-text-dim);margin-top:2px;">${mDef.description}</div>
           </div>
@@ -902,6 +1080,7 @@ export class Overlays {
         22,
         activeDef.spriteKey,
         activeDef.spriteId,
+        activeDef.name,
       );
       equipChip.innerHTML = `
         ${eqThumb ? `<img class="kf-pixel-img" src="${eqThumb}" width="38" height="20" alt="">` : ''}
@@ -1050,6 +1229,7 @@ export class Overlays {
           36,
           wDef.spriteKey,
           wDef.spriteId,
+          wDef.name,
         );
         const rows =
           activeWep && activeDef
@@ -1095,7 +1275,7 @@ export class Overlays {
 
       if (offer.kind === 'mod' && offer.modId) {
         const mDef = getModDef(offer.modId);
-        const modUrl = getPickupSpriteUrl('pickup_mod', 36, mDef.accentColor);
+        const catVis = getModCategoryVisual(mDef.category);
         const preview =
           activeWep && activeDef
             ? computeModAttachPreview(activeDef, activeWep.mods, activeWep.golden, offer.modId, state.skillRanks)
@@ -1117,11 +1297,11 @@ export class Overlays {
           : 'Sockets full — stores cleanly in backpack';
         inspector.innerHTML = `
           <div class="kf-shop-insp-lead">
-            <div class="kf-shop-insp-thumb mod" style="border-color:${mDef.accentColor}88;">${modUrl ? `<img class="kf-pixel-img" src="${modUrl}" width="32" height="32" alt="">` : svgIcon('rune', 22)}</div>
+            ${renderModCategoryEmblem(mDef.category, 22, mDef.tier)}
             <div class="kf-shop-insp-title">
               <div class="kf-shop-insp-name-row">
-                <strong style="color:${mDef.accentColor};">${mDef.name}</strong>
-                <span class="kf-pill">${mDef.category.toUpperCase()} · T${mDef.tier}</span>
+                <strong style="color:${catVis.color};">${mDef.name}</strong>
+                ${renderModCategoryBadge(mDef.category, mDef.tier)}
                 ${tags}
               </div>
               <div class="kf-shop-insp-sub">${mDef.description} · ${destHint}</div>
@@ -1226,6 +1406,7 @@ export class Overlays {
         32,
         wDef.spriteKey,
         wDef.spriteId,
+        wDef.name,
       );
       const canAfford = !offer.purchased && p.gold >= offer.price;
       const btn = document.createElement('button');
@@ -1298,22 +1479,24 @@ export class Overlays {
     modStack.className = 'kf-shop-stack';
     for (const offer of modOffers) {
       const mDef = getModDef(offer.modId ?? 'mod_turbo');
-      const modUrl = getPickupSpriteUrl('pickup_mod', 36, mDef.accentColor);
+      const catVis = getModCategoryVisual(mDef.category);
       const canAfford = !offer.purchased && p.gold >= offer.price;
       const btn = document.createElement('button');
-      btn.className = `kf-shop-item kf-shop-mod-card${offer.purchased ? ' sold' : !canAfford ? ' unaffordable' : ''}`;
-      btn.style.setProperty('--stall-accent', mDef.accentColor);
+      btn.className = `kf-shop-item kf-shop-mod-card cat-${catVis.category}${offer.purchased ? ' sold' : !canAfford ? ' unaffordable' : ''}`;
+      btn.style.setProperty('--stall-accent', catVis.color);
+      btn.dataset.modCategory = catVis.category;
       btn.innerHTML = `
-        <div class="kf-shop-mod-icon" style="border-color:${mDef.accentColor}77;color:${mDef.accentColor};">
-          ${modUrl ? `<img class="kf-pixel-img" src="${modUrl}" width="30" height="30" alt="">` : svgIcon('rune', 20)}
-        </div>
+        ${renderModCategoryEmblem(mDef.category, 21, mDef.tier)}
         <div class="kf-shop-row-body">
           <div class="kf-shop-row-head">
-            <span class="kf-shop-item-name" style="color:${mDef.accentColor};">${mDef.name}</span>
+            <span class="kf-shop-item-name" style="color:${catVis.color};">${mDef.name}</span>
             <span class="kf-shop-price${offer.purchased ? ' sold' : canAfford ? '' : ' short'}">${offer.purchased ? 'SOLD' : `${offer.price}G`}</span>
           </div>
           <div class="kf-shop-row-desc">${mDef.description}</div>
-          <div class="kf-shop-mod-meta">${mDef.category.toUpperCase()} · T${mDef.tier} · ${hasOpenSocket ? 'AUTO-ATTACH' : 'TO BACKPACK'}</div>
+          <div class="kf-shop-mod-meta-row">
+            ${renderModCategoryBadge(mDef.category, mDef.tier)}
+            <span class="kf-shop-mod-dest">${hasOpenSocket ? 'AUTO-ATTACH' : 'TO BACKPACK'}</span>
+          </div>
         </div>
       `;
       bindOfferCard(btn, offer);
@@ -2411,136 +2594,279 @@ export class Overlays {
   }
 
   // ==========================================================================
-  // 7. VICTORY / LOOP MODE PROMPT
+  // 7 & 8. METALLIC CRT-FRAMED RUN SUMMARY + INDIVIDUAL UNLOCK REVEAL CARDS
   // ==========================================================================
 
   private buildVictory(state: SimState, isFreshOpen: boolean): void {
-    const outcast = getOutcastDef(state.player.outcastId);
-    const nextLoop = state.loopCount + 1;
-    const portraitUrl = getOutcastPortraitUrl(state.player.outcastId, state.player.skinId, 54);
-
-    const modal = document.createElement('div');
-    modal.className = `kf-panel kf-panel-gold kf-modal kf-modal-md${isFreshOpen ? ' kf-entering' : ''}`;
-    modal.dataset.testid = 'victory-modal';
-
-    const header = document.createElement('div');
-    header.className = 'kf-modal-header';
-    header.innerHTML = `
-      <div class="kf-modal-title-group">
-        <div class="kf-modal-icon-badge gold">${svgIcon('trophy', 20)}</div>
-        <div>
-          <div class="kf-modal-title" style="color:var(--kf-amber);">${UI_LABELS.victoryTitle}</div>
-          <span class="kf-modal-subtitle">${UI_LABELS.victorySubtitle}</span>
-        </div>
-      </div>
-      <span class="kf-pill kf-pill-gold">${svgIcon('star', 11)} KRUNKEDSLAYER</span>
-    `;
-
-    const body = document.createElement('div');
-    body.className = 'kf-modal-body';
-    body.innerHTML = `
-      <div class="kf-summary-hero" style="border-color:rgba(255,210,87,0.45);background:linear-gradient(135deg,rgba(62,40,14,0.65),rgba(12,18,30,0.9));">
-        <div class="kf-outcast-thumb" style="width:56px;height:56px;border-color:var(--kf-amber);">
-          ${portraitUrl ? `<img class="kf-pixel-img" src="${portraitUrl}" width="50" height="50" alt="${outcast.name}">` : svgIcon('trophy', 24)}
-        </div>
-        <div style="flex:1;">
-          <div style="font-family:var(--kf-font-display);font-size:15px;font-weight:800;letter-spacing:0.08em;color:var(--kf-emerald);">
-            ${outcast.name} VANQUISHED CORRUPTED KRUNKED AT BALDER'S SHRINE!
-          </div>
-          <div style="font-size:12px;color:var(--kf-text-dim);margin-top:3px;">
-            Loop ${nextLoop} unlocks escalated enemy speed, mythic drop odds, and endless leaderboard glory.
-          </div>
-        </div>
-      </div>
-      ${this.renderRunSummaryGrid(state)}
-    `;
-
-    const footer = document.createElement('div');
-    footer.className = 'kf-modal-footer';
-
-    const hubBtn = this.makeHtmlBtn(
-      `${svgIcon('hub', 14)}<span>RETURN TO HUB</span>`,
-      'kf-btn kf-btn-primary',
-      () => {
-        this.cb.onPlayUiClick();
-        this.cb.onReturnToHub();
-      },
-    );
-    hubBtn.dataset.testid = 'victory-hub-btn';
-
-    const loopBtn = this.makeHtmlBtn(
-      `${svgIcon('loop', 15)}<span>ENTER LOOP ${nextLoop} (ENDLESS)</span>${svgIcon('chevronRight', 13)}`,
-      'kf-btn kf-btn-gold',
-      () => {
-        this.playConfirm();
-        this.cb.onStartNextLoop();
-      },
-    );
-    loopBtn.dataset.testid = 'victory-loop-btn';
-    loopBtn.dataset.gpInitial = 'true';
-
-    footer.append(hubBtn, loopBtn);
-    modal.append(header, body, footer);
-    this.backdrop.appendChild(modal);
+    this.buildCrtRunSummary(state, 'victory', isFreshOpen);
   }
 
-  // ==========================================================================
-  // 8. GAME OVER RUN SUMMARY
-  // ==========================================================================
-
   private buildGameOver(state: SimState, isFreshOpen: boolean): void {
+    this.buildCrtRunSummary(state, 'gameover', isFreshOpen);
+  }
+
+  private renderUnlockCardThumb(entry: RunUnlockEntry, fallbackOutcast: OutcastId): string {
+    if (entry.kind === 'weapon' && entry.weaponUniqueId !== undefined) {
+      const w = getWeaponDef(entry.weaponUniqueId);
+      const url = getWeaponThumbUrl(
+        w.ammoType,
+        w.class,
+        w.uniqueId,
+        false,
+        74,
+        40,
+        w.spriteKey,
+        w.spriteId,
+        w.name,
+      );
+      if (url) return `<img class="kf-pixel-img" src="${url}" width="68" height="36" alt="${w.name}">`;
+      return svgIcon('sword', 24);
+    }
+    if (entry.kind === 'memory') {
+      const boss = getBossDef(entry.bossId ?? 'krunked');
+      const url = getBossPortraitUrl(boss.spritePhase2Key, 48);
+      if (url) return `<img class="kf-pixel-img" src="${url}" width="44" height="44" alt="${entry.title}">`;
+      return svgIcon('rune', 24);
+    }
+    if (entry.kind === 'outcast' && entry.outcastId) {
+      const url = getOutcastPortraitUrl(entry.outcastId, 'original', 48);
+      if (url) return `<img class="kf-pixel-img" src="${url}" width="44" height="44" alt="${entry.title}">`;
+      return svgIcon('clone', 24);
+    }
+    if (entry.kind === 'skin' && entry.skinId) {
+      const url = getOutcastPortraitUrl(entry.outcastId ?? fallbackOutcast, entry.skinId, 48);
+      if (url) return `<img class="kf-pixel-img" src="${url}" width="44" height="44" alt="${entry.title}">`;
+      return svgIcon('star', 24);
+    }
+    return svgIcon('spark', 24);
+  }
+
+  private resolveOpponentPortrait(
+    state: SimState,
+    mode: 'victory' | 'gameover',
+  ): { label: string; name: string; sub: string; url: string; accent: string } {
+    if (mode === 'victory') {
+      const krunked = getBossDef('krunked');
+      return {
+        label: 'VANQUISHED',
+        name: krunked.phase2Name,
+        sub: "BALDER'S SHRINE · II",
+        url: getBossPortraitUrl(krunked.spritePhase2Key, 92),
+        accent: '#ffd257',
+      };
+    }
+    const rs = state.runStats;
+    const bossId = rs.killerBossId ?? state.activeBossId;
+    if (bossId) {
+      const bDef = getBossDef(bossId);
+      const isP2 = (rs.killerDefId ?? '').includes('_p2') || state.enemies.some((e) => e.bossId === bossId && e.bossPhase === 2);
+      return {
+        label: 'SLAIN BY',
+        name: isP2 ? bDef.phase2Name : bDef.phase1Name,
+        sub: `ACT ${bDef.act} MAJOR BOSS`,
+        url: getBossPortraitUrl(isP2 ? bDef.spritePhase2Key : bDef.spritePhase1Key, 92),
+        accent: '#ff3d5e',
+      };
+    }
+    if (rs.killerDefId) {
+      const eDef = getEnemyDef(rs.killerDefId);
+      return {
+        label: 'SLAIN BY',
+        name: rs.killerName || eDef.name,
+        sub: `ACT ${state.act} HOSTILE`,
+        url: getEnemyPortraitUrl(eDef.spriteKey, eDef.tintColor, 84),
+        accent: '#ff3d5e',
+      };
+    }
+    const node = getOverworldNode(state.currentNodeId);
+    const fallbackBoss = getBossDef('krunked');
+    return {
+      label: 'SIGNAL TERMINATED',
+      name: rs.killerName || node.displayName,
+      sub: `ACT ${state.act} HAZARD`,
+      url: getBossPortraitUrl(fallbackBoss.spritePhase1Key, 88),
+      accent: '#ff3d5e',
+    };
+  }
+
+  private buildCrtRunSummary(
+    state: SimState,
+    mode: 'victory' | 'gameover',
+    isFreshOpen: boolean,
+  ): void {
+    const isVictory = mode === 'victory';
     const outcast = getOutcastDef(state.player.outcastId);
-    const lokiUrl = getLokiPortraitUrl(44);
+    const skin = getSkinDef(state.player.skinId);
+    const outcastUrl = getOutcastPortraitUrl(state.player.outcastId, state.player.skinId, 92);
+    const opponent = this.resolveOpponentPortrait(state, mode);
+    const tally = computeRunSummaryTally(state);
+    const nextLoop = state.loopCount + 1;
+    const unlocks = (state.runStats.runUnlocks ?? []).slice(0, 4);
+
     const w0 = state.player.weapons[0];
     const w0Def = w0 ? getWeaponDef(w0.uniqueId) : null;
     const w0Thumb = w0Def
-      ? getWeaponThumbUrl(w0Def.ammoType, w0Def.class, w0Def.uniqueId, Boolean(w0?.golden), 52, 32, w0Def.spriteKey, w0Def.spriteId)
+      ? getWeaponThumbUrl(
+          w0Def.ammoType,
+          w0Def.class,
+          w0Def.uniqueId,
+          Boolean(w0?.golden),
+          56,
+          28,
+          w0Def.spriteKey,
+          w0Def.spriteId,
+          w0Def.name,
+        )
       : '';
 
-    const modal = document.createElement('div');
-    modal.className = `kf-panel kf-panel-crimson kf-modal kf-modal-md${isFreshOpen ? ' kf-entering' : ''}`;
-    modal.dataset.testid = 'gameover-modal';
+    const shell = document.createElement('div');
+    shell.className = `kf-crt-summary-shell ${mode}${isFreshOpen ? ' kf-entering' : ''}`;
+    shell.dataset.testid = isVictory ? 'victory-modal' : 'gameover-modal';
 
-    const header = document.createElement('div');
-    header.className = 'kf-modal-header';
-    header.innerHTML = `
-      <div class="kf-modal-title-group">
-        <div class="kf-modal-icon-badge crimson">${svgIcon('skull', 19)}</div>
-        <div>
-          <div class="kf-modal-title" style="color:var(--kf-crimson);">${UI_LABELS.gameoverTitle}</div>
-          <span class="kf-modal-subtitle">${UI_LABELS.gameoverSubtitle}</span>
-        </div>
-      </div>
-      <span class="kf-pill kf-pill-crimson">ACT ${state.act} · LOOP ${state.loopCount}</span>
+    // 1. Individual Glowing Unlock Reveal Cards Strip (rendered above CRT chassis)
+    if (unlocks.length > 0) {
+      const strip = document.createElement('div');
+      strip.className = 'kf-unlock-reveal-strip';
+      strip.dataset.testid = 'run-unlock-strip';
+      unlocks.forEach((entry, idx) => {
+        const card = document.createElement('div');
+        card.className = `kf-unlock-card kind-${entry.kind}`;
+        card.dataset.testid = `unlock-card-${entry.kind}-${entry.id}`;
+        card.style.setProperty('--unlock-accent', entry.accentColor);
+        card.style.animationDelay = `${idx * 90}ms`;
+        card.innerHTML = `
+          <div class="kf-unlock-banner">${svgIcon('spark', 10)}<span>${entry.banner}</span></div>
+          <div class="kf-unlock-card-body">
+            <div class="kf-unlock-thumb">${this.renderUnlockCardThumb(entry, state.player.outcastId)}</div>
+            <div class="kf-unlock-meta">
+              <strong class="kf-unlock-title">${entry.title}</strong>
+              <span class="kf-unlock-sub">${entry.subtitle}</span>
+            </div>
+          </div>
+        `;
+        strip.appendChild(card);
+      });
+      shell.appendChild(strip);
+    }
+
+    // 2. Riveted Gunmetal Norse-CRT Monitor Chassis
+    const bezel = document.createElement('div');
+    bezel.className = `kf-crt-bezel ${mode}`;
+    bezel.innerHTML = `
+      <span class="kf-crt-bolt tl"></span>
+      <span class="kf-crt-bolt tr"></span>
+      <span class="kf-crt-bolt bl"></span>
+      <span class="kf-crt-bolt br"></span>
     `;
 
-    const body = document.createElement('div');
-    body.className = 'kf-modal-body';
-    body.innerHTML = `
-      <div class="kf-summary-hero" style="border-color:rgba(255,61,94,0.42);background:linear-gradient(135deg,rgba(54,14,24,0.68),rgba(11,16,26,0.92));">
-        <div class="kf-loki-tank" style="width:52px;height:52px;">
-          ${lokiUrl ? `<img class="kf-pixel-img" src="${lokiUrl}" width="46" height="46" alt="Loki">` : svgIcon('loki', 22)}
+    const screen = document.createElement('div');
+    screen.className = 'kf-crt-screen';
+
+    // Phosphor Header Strip
+    const topBar = document.createElement('div');
+    topBar.className = 'kf-crt-header';
+    topBar.innerHTML = `
+      <div class="kf-crt-status-tag ${mode}">
+        ${svgIcon(isVictory ? 'trophy' : 'skull', 15)}
+        <span>${isVictory ? 'RAGNAROK BROKEN · VICTORY' : 'OUTCAST FALLEN · RUN ENDED'}</span>
+      </div>
+      <div class="kf-crt-title ${mode}">${isVictory ? UI_LABELS.victoryTitle : UI_LABELS.gameoverTitle}</div>
+      <div class="kf-crt-pills">
+        <span class="kf-pill kf-pill-cyan">LOOP ${tally.loopCount}</span>
+        <span class="kf-pill kf-pill-gold">SCORE ${tally.score.toLocaleString()}</span>
+      </div>
+    `;
+
+    // Main 3-Column Face-Off Grid: Active Outcast | Kill Breakdown + Stats + XP | Killer / Boss
+    const stage = document.createElement('div');
+    stage.className = 'kf-crt-stage';
+    stage.innerHTML = `
+      <div class="kf-crt-portrait-col left" style="--pedestal-accent:${outcast.accentColor};">
+        <div class="kf-crt-pedestal-kicker">OUTCAST</div>
+        <div class="kf-crt-portrait-frame">
+          ${outcastUrl ? `<img class="kf-pixel-img" src="${outcastUrl}" width="84" height="84" alt="${outcast.name}">` : svgIcon('clone', 36)}
         </div>
-        <div style="flex:1;min-width:0;">
-          <div style="font-family:var(--kf-font-display);font-size:11px;font-weight:800;letter-spacing:0.12em;color:var(--kf-emerald);">LOKI · CLONE BAY LOG</div>
-          <div style="font-size:12.5px;color:#edf5ff;margin-top:2px;">
-            "Splendid mess, ${outcast.name}. The Jotunn-Matic is already printing a fresher copy — try dodging next time."
-          </div>
-        </div>
+        <div class="kf-crt-portrait-name">${outcast.name}</div>
+        <div class="kf-crt-portrait-sub">${skin.name.toUpperCase()} · LVL ${tally.level}</div>
         ${
           w0Def
-            ? `<div class="kf-loadout-chip" style="flex:0 0 auto;">
-                ${w0Thumb ? `<img class="kf-pixel-img" src="${w0Thumb}" width="38" height="24" alt="">` : ''}
+            ? `<div class="kf-crt-weapon-tag">
+                ${w0Thumb ? `<img class="kf-pixel-img" src="${w0Thumb}" width="40" height="20" alt="">` : ''}
                 <span>${w0Def.name}</span>
               </div>`
             : ''
         }
       </div>
-      ${this.renderRunSummaryGrid(state)}
+
+      <div class="kf-crt-center-col">
+        <div class="kf-crt-tally-box" data-testid="run-summary-kill-tally">
+          <div class="kf-crt-section-label">COMBAT KILL BREAKDOWN · TOTAL ${tally.totalKills}</div>
+          <div class="kf-crt-tier-row normal">
+            <span class="kf-tier-name"><i></i>NORMAL</span>
+            <span class="kf-tier-dots"></span>
+            <strong class="kf-tier-val" data-testid="tally-normal">${tally.normal}</strong>
+          </div>
+          <div class="kf-crt-tier-row elite">
+            <span class="kf-tier-name"><i></i>ELITE</span>
+            <span class="kf-tier-dots"></span>
+            <strong class="kf-tier-val" data-testid="tally-elite">${tally.elite}</strong>
+          </div>
+          <div class="kf-crt-tier-row legendary">
+            <span class="kf-tier-name"><i></i>LEGENDARY</span>
+            <span class="kf-tier-dots"></span>
+            <strong class="kf-tier-val" data-testid="tally-legendary">${tally.legendary}</strong>
+          </div>
+          <div class="kf-crt-tier-row boss">
+            <span class="kf-tier-name"><i></i>BOSS</span>
+            <span class="kf-tier-dots"></span>
+            <strong class="kf-tier-val" data-testid="tally-boss">${tally.boss}</strong>
+          </div>
+        </div>
+
+        <div class="kf-crt-meta-grid">
+          <div class="kf-crt-meta-cell">
+            <span>GOLD LOOTED</span>
+            <strong style="color:var(--kf-amber);">${tally.goldLooted}G</strong>
+          </div>
+          <div class="kf-crt-meta-cell">
+            <span>RUN TIME</span>
+            <strong style="color:#eef6ff;">${tally.timeFormatted}</strong>
+          </div>
+          <div class="kf-crt-meta-cell">
+            <span>LOOP</span>
+            <strong style="color:var(--kf-cyan);">L${tally.loopCount}</strong>
+          </div>
+          <div class="kf-crt-meta-cell">
+            <span>SECTORS</span>
+            <strong style="color:var(--kf-emerald);">${tally.roomsCleared}</strong>
+          </div>
+        </div>
+
+        <div class="kf-crt-xp-block">
+          <div class="kf-crt-xp-head">
+            <span>LEVEL ${tally.level} PROGRESS</span>
+            <strong>${tally.xp} / ${tally.xpToNext} XP (${tally.xpPct}%)</strong>
+          </div>
+          <div class="kf-crt-xp-track">
+            <div class="kf-crt-xp-fill" style="--xp-target:${tally.xpPct}%;width:${tally.xpPct}%;"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="kf-crt-portrait-col right ${isVictory ? 'defeated' : 'killer'}" style="--pedestal-accent:${opponent.accent};">
+        <div class="kf-crt-pedestal-kicker">${opponent.label}</div>
+        <div class="kf-crt-portrait-frame">
+          ${opponent.url ? `<img class="kf-pixel-img" src="${opponent.url}" width="84" height="84" alt="${opponent.name}">` : svgIcon('skull', 36)}
+          ${isVictory ? '<span class="kf-crt-slain-stamp">SLAIN</span>' : ''}
+        </div>
+        <div class="kf-crt-portrait-name">${opponent.name}</div>
+        <div class="kf-crt-portrait-sub">${opponent.sub}</div>
+      </div>
     `;
 
+    // Footer Actions inside CRT console
     const footer = document.createElement('div');
-    footer.className = 'kf-modal-footer';
+    footer.className = 'kf-crt-footer';
 
     const hubBtn = this.makeHtmlBtn(
       `${svgIcon('hub', 14)}<span>RETURN TO HUB</span>`,
@@ -2550,48 +2876,57 @@ export class Overlays {
         this.cb.onReturnToHub();
       },
     );
-    hubBtn.dataset.testid = 'gameover-hub-btn';
+    hubBtn.dataset.testid = isVictory ? 'victory-hub-btn' : 'gameover-hub-btn';
 
-    const retryBtn = this.makeHtmlBtn(
-      `${svgIcon('retry', 14)}<span>RETRY RUN</span>${svgIcon('chevronRight', 13)}`,
-      'kf-btn kf-btn-primary',
+    const playAgainBtn = this.makeHtmlBtn(
+      `${svgIcon('retry', 14)}<span>PLAY AGAIN</span>`,
+      isVictory ? 'kf-btn kf-btn-primary' : 'kf-btn kf-btn-primary',
       () => {
         this.playConfirm();
         this.cb.onRetryRun();
       },
     );
-    retryBtn.dataset.testid = 'gameover-retry-btn';
-    retryBtn.dataset.gpInitial = 'true';
+    playAgainBtn.dataset.testid = isVictory ? 'victory-replay-btn' : 'gameover-retry-btn';
 
-    footer.append(hubBtn, retryBtn);
-    modal.append(header, body, footer);
-    this.backdrop.appendChild(modal);
-  }
+    const loopBtn = this.makeHtmlBtn(
+      `${svgIcon('loop', 15)}<span>START LOOP ${nextLoop}</span>${svgIcon('chevronRight', 13)}`,
+      'kf-btn kf-btn-gold',
+      () => {
+        this.playConfirm();
+        this.cb.onStartNextLoop();
+      },
+    );
+    loopBtn.dataset.testid = 'victory-loop-btn';
 
-  private renderRunSummaryGrid(state: SimState): string {
-    const rs = state.runStats;
-    const cells = [
-      { lbl: 'SCORE', val: String(rs.score), color: 'var(--kf-amber)' },
-      { lbl: 'FOES SLAIN', val: String(state.player.kills), color: 'var(--kf-crimson)' },
-      { lbl: 'ROOMS CLEARED', val: String(rs.roomsCleared), color: 'var(--kf-cyan)' },
-      { lbl: 'BOSSES SLAIN', val: `${rs.bossesDefeated.length}/6`, color: 'var(--kf-emerald)' },
-      { lbl: 'WALLS SHATTERED', val: String(rs.wallsDestroyed), color: 'var(--kf-gold)' },
-      { lbl: 'RUN TIME', val: formatRunTime(rs.elapsedTicks), color: '#eef4fc' },
-    ];
-    return `
-      <div class="kf-summary-grid">
-        ${cells
-          .map(
-            (c) => `
-          <div class="kf-summary-cell">
-            <div class="kf-summary-val" style="color:${c.color};">${c.val}</div>
-            <div class="kf-summary-lbl">${c.lbl}</div>
-          </div>
-        `,
-          )
-          .join('')}
-      </div>
+    if (isVictory) {
+      loopBtn.dataset.gpInitial = 'true';
+      footer.append(hubBtn, playAgainBtn, loopBtn);
+    } else {
+      playAgainBtn.dataset.gpInitial = 'true';
+      footer.append(hubBtn, playAgainBtn);
+    }
+
+    const scanlines = document.createElement('div');
+    scanlines.className = 'kf-crt-scanlines';
+    scanlines.setAttribute('aria-hidden', 'true');
+
+    screen.append(topBar, stage, footer, scanlines);
+
+    // Bottom machined metallic CRT monitor nameplate & LED bank
+    const chin = document.createElement('div');
+    chin.className = 'kf-crt-chin';
+    chin.innerHTML = `
+      <span class="kf-crt-vents"><i></i><i></i><i></i><i></i><i></i></span>
+      <span class="kf-crt-brand">VALHALLA TELEMETRY · CRT-MK4</span>
+      <span class="kf-crt-leds">
+        <i class="led ${isVictory ? 'green' : 'red'}"></i>
+        <i class="led amber"></i>
+      </span>
     `;
+
+    bezel.append(screen, chin);
+    shell.appendChild(bezel);
+    this.backdrop.appendChild(shell);
   }
 
   private makeBtn(text: string, className: string, onClick: () => void): HTMLButtonElement {

@@ -7,10 +7,12 @@
 import {
   TileKind,
   type AmmoType,
+  type BossId,
   type ElementType,
   type EnemyDef,
   type EnemyState,
   type InputFrame,
+  type KillTierBreakdown,
   type PickupState,
   type ProjectileState,
   type SimState,
@@ -517,6 +519,32 @@ export function applyDamageToEnemy(
   return finalDamage;
 }
 
+export type EnemyKillTier = keyof KillTierBreakdown;
+
+export interface DamageKillerInfo {
+  defId?: string;
+  name?: string;
+  bossId?: BossId;
+}
+
+export function classifyEnemyKillTier(def: EnemyDef): EnemyKillTier {
+  if (def.isBoss || def.archetype === 'boss') return 'boss';
+  if (def.maxHp >= 145 || def.scoreValue >= 220 || def.archetype === 'giant') {
+    return 'legendary';
+  }
+  if (
+    def.maxHp >= 75 ||
+    def.scoreValue >= 100 ||
+    def.archetype === 'summoner' ||
+    def.archetype === 'spawner' ||
+    def.archetype === 'mimic' ||
+    def.archetype === 'sniper'
+  ) {
+    return 'elite';
+  }
+  return 'normal';
+}
+
 function handleEnemyDeath(
   state: SimState,
   enemy: EnemyState,
@@ -532,6 +560,11 @@ function handleEnemyDeath(
   const overkill = !enemy.isBoss && killingDamage >= enemy.maxHp * 0.45;
 
   p.kills += 1;
+  if (!state.runStats.killsByTier) {
+    state.runStats.killsByTier = { normal: 0, elite: 0, legendary: 0, boss: 0 };
+  }
+  const killTier: EnemyKillTier = enemy.isBoss ? 'boss' : classifyEnemyKillTier(def);
+  state.runStats.killsByTier[killTier] += 1;
   const activeWeapon = p.weapons[p.activeSlot];
   if (activeWeapon) {
     activeWeapon.kills += 1;
@@ -663,6 +696,7 @@ export function applyDamageToPlayer(
   sourceX: number,
   sourceY: number,
   element: ElementType = 'none',
+  killer?: DamageKillerInfo,
 ): boolean {
   const p = state.player;
   if (rawDamage <= 0 || state.godMode || p.isInvulnerable || p.iframes > 0 || p.dashTicks > 0) {
@@ -766,6 +800,11 @@ export function applyDamageToPlayer(
     }
 
     p.hp = 0;
+    state.runStats.killerDefId = killer?.defId ?? (state.activeBossId ? `boss_${state.activeBossId}_p2` : null);
+    state.runStats.killerBossId = killer?.bossId ?? state.activeBossId ?? null;
+    state.runStats.killerName =
+      killer?.name ??
+      (killer?.defId ? getEnemyDef(killer.defId).name : element === 'burn' ? 'MOLTEN FLAMES' : 'THE WASTELAND');
     state.screenMode = 'gameover';
     state.events.push({ type: 'player_death', x: p.x, y: p.y });
     addCameraTrauma(state, 0.85, 0, 1);
@@ -1166,7 +1205,17 @@ export function stepProjectiles(state: SimState): void {
                     : p.explosiveTier > 0
                       ? 'explosive'
                       : 'none';
-          applyDamageToPlayer(state, p.damage, p.x, p.y, elem);
+          const killerInfo: DamageKillerInfo | undefined =
+            p.sourceBossId || p.sourceDefId
+              ? {
+                  defId: p.sourceDefId,
+                  bossId: p.sourceBossId,
+                  name: p.sourceDefId ? getEnemyDef(p.sourceDefId).name : undefined,
+                }
+              : p.owner === 'frost'
+                ? { name: 'FIMBULWINTER CRYSTAL' }
+                : undefined;
+          applyDamageToPlayer(state, p.damage, p.x, p.y, elem, killerInfo);
           if (p.explosiveTier > 0) {
             triggerExplosion(state, hitP.x, hitP.y, 38, p.damage * 0.7, 'explosive', 'enemy', false);
           }
@@ -1337,6 +1386,7 @@ export function collectPickupNow(state: SimState, pk: PickupState): boolean {
     }
     case 'gold': {
       p.gold += pk.value;
+      state.runStats.goldCollected = (state.runStats.goldCollected ?? 0) + pk.value;
       state.runStats.score += pk.value * 2;
       state.events.push({ type: 'pickup_collect', kind: 'gold', x: pk.x, y: pk.y, label: `+${pk.value}G` });
       return true;
