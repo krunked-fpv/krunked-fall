@@ -6,7 +6,7 @@
 
 import { FX_MODE_NORMAL, type CompiledProgram } from './shaders';
 
-export type BlendMode = 'normal' | 'additive' | 'premultiplied';
+export type BlendMode = 'normal' | 'additive' | 'additive_one' | 'premultiplied';
 
 // Vertex layout: x, y, u, v, r, g, b, a, extraX, extraY (10 floats = 40 bytes)
 const FLOATS_PER_VERTEX = 10;
@@ -115,7 +115,10 @@ export class SpriteBatch {
     this.activeBlend = blend;
     const gl = this.gl;
     gl.enable(gl.BLEND);
-    if (blend === 'additive') {
+    if (blend === 'additive_one') {
+      // True linear additive accumulation for premultiplied Pass 5 point-light output (no strength squaring!)
+      gl.blendFunc(gl.ONE, gl.ONE);
+    } else if (blend === 'additive') {
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
     } else if (blend === 'premultiplied') {
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);

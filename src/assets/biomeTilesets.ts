@@ -23,7 +23,6 @@ import {
   INK_OUTLINE,
   PixelSurface,
   RAMPS,
-  bayer4,
   hexToRgba,
   mixColor,
   pixelHash,
@@ -108,158 +107,154 @@ interface BiomeThemePalette {
 
 const BIOME_THEMES: Record<BiomeArtFamily, BiomeThemePalette> = {
   canyon: {
-    floorDeep: hexToRgba('#573726'),
-    floorBase: hexToRgba('#6e4630'),
-    floorMid: hexToRgba('#7f5339'),
-    floorLight: hexToRgba('#946546'),
-    floorAccent: hexToRgba('#a87a54'),
-    wallVoid: hexToRgba('#291512'),
-    wallCapDark: hexToRgba('#3d2018'),
-    wallCapMid: hexToRgba('#572e1f'),
-    wallRim: hexToRgba('#9c5933'),
-    wallRimHi: hexToRgba('#cc8449'),
-    faceTop: hexToRgba('#7a4326'),
-    faceMid: hexToRgba('#542b19'),
-    faceLow: hexToRgba('#33170e'),
-    faceCrevice: hexToRgba('#1f0d0a'),
+    floorDeep: hexToRgba('#6d4a33'),
+    floorBase: hexToRgba('#7c563b'),
+    floorMid: hexToRgba('#875f42'),
+    floorLight: hexToRgba('#946b4c'),
+    floorAccent: hexToRgba('#a67b5a'),
+    wallVoid: hexToRgba('#20110f'),
+    wallCapDark: hexToRgba('#2d1813'),
+    wallCapMid: hexToRgba('#3f2119'),
+    wallRim: hexToRgba('#9c5c36'),
+    wallRimHi: hexToRgba('#d8935a'),
+    faceTop: hexToRgba('#6c3d24'),
+    faceMid: hexToRgba('#492717'),
+    faceLow: hexToRgba('#2a150e'),
+    faceCrevice: hexToRgba('#190b08'),
     accentGlow: hexToRgba('#d9944e'),
-    bedrockCore: hexToRgba('#1c0e0c'),
+    bedrockCore: hexToRgba('#160b09'),
   },
   jotunheim: {
-    floorDeep: hexToRgba('#2f4459'),
-    floorBase: hexToRgba('#3c566e'),
-    floorMid: hexToRgba('#496882'),
-    floorLight: hexToRgba('#6488a3'),
-    floorAccent: hexToRgba('#c7e6f5'), // crisp snowdrift patches!
-    wallVoid: hexToRgba('#162438'),
-    wallCapDark: hexToRgba('#243d59'),
-    wallCapMid: hexToRgba('#385e82'),
-    wallRim: hexToRgba('#7cc6e8'),
-    wallRimHi: hexToRgba('#d9f7ff'),
-    faceTop: hexToRgba('#4a7fa3'),
-    faceMid: hexToRgba('#2f5778'),
-    faceLow: hexToRgba('#1c3652'),
-    faceCrevice: hexToRgba('#101f33'),
+    floorDeep: hexToRgba('#364d63'),
+    floorBase: hexToRgba('#405a73'),
+    floorMid: hexToRgba('#486580'),
+    floorLight: hexToRgba('#5c7d99'),
+    floorAccent: hexToRgba('#b8dceb'),
+    wallVoid: hexToRgba('#132030'),
+    wallCapDark: hexToRgba('#1d3248'),
+    wallCapMid: hexToRgba('#2c4b69'),
+    wallRim: hexToRgba('#76bee0'),
+    wallRimHi: hexToRgba('#d2f3ff'),
+    faceTop: hexToRgba('#447496'),
+    faceMid: hexToRgba('#2b4f6e'),
+    faceLow: hexToRgba('#183047'),
+    faceCrevice: hexToRgba('#0e1c2e'),
     accentGlow: hexToRgba('#54f0ff'),
-    bedrockCore: hexToRgba('#0e1929'),
+    bedrockCore: hexToRgba('#0c1624'),
   },
   darkcity: {
-    floorDeep: hexToRgba('#282b29'),
-    floorBase: hexToRgba('#343834'),
-    floorMid: hexToRgba('#3f443e'),
-    floorLight: hexToRgba('#4d534b'),
-    floorAccent: hexToRgba('#8f8446'), // faded road dashes & oil/rust
-    wallVoid: hexToRgba('#16191a'),
-    wallCapDark: hexToRgba('#252a2b'),
-    wallCapMid: hexToRgba('#384040'),
-    wallRim: hexToRgba('#6c7a73'),
-    wallRimHi: hexToRgba('#a8b8aa'),
-    faceTop: hexToRgba('#4c5752'),
-    faceMid: hexToRgba('#323a37'),
-    faceLow: hexToRgba('#1e2422'),
-    faceCrevice: hexToRgba('#101414'),
+    floorDeep: hexToRgba('#2b3030'),
+    floorBase: hexToRgba('#333938'),
+    floorMid: hexToRgba('#3a4140'),
+    floorLight: hexToRgba('#464e4d'),
+    floorAccent: hexToRgba('#807746'),
+    wallVoid: hexToRgba('#131618'),
+    wallCapDark: hexToRgba('#1d2224'),
+    wallCapMid: hexToRgba('#2b3234'),
+    wallRim: hexToRgba('#697871'),
+    wallRimHi: hexToRgba('#aebfb1'),
+    faceTop: hexToRgba('#45504c'),
+    faceMid: hexToRgba('#2c3431'),
+    faceLow: hexToRgba('#191f1e'),
+    faceCrevice: hexToRgba('#0e1212'),
     accentGlow: hexToRgba('#a8ff2e'),
-    bedrockCore: hexToRgba('#101214'),
+    bedrockCore: hexToRgba('#0d1012'),
   },
   forest: {
-    // Inspired by lush emerald carved Norse temple ruins (low-contrast jade floor + bright mint rims!)
-    floorDeep: hexToRgba('#163d30'),
-    floorBase: hexToRgba('#1d4f3d'),
-    floorMid: hexToRgba('#245e47'),
-    floorLight: hexToRgba('#2f7556'),
-    floorAccent: hexToRgba('#489c5e'),
-    wallVoid: hexToRgba('#0c211d'),
-    wallCapDark: hexToRgba('#183d33'),
-    wallCapMid: hexToRgba('#26614a'),
-    wallRim: hexToRgba('#5cd685'),
-    wallRimHi: hexToRgba('#a6ffba'),
-    faceTop: hexToRgba('#2d7856'),
-    faceMid: hexToRgba('#1b4f3a'),
-    faceLow: hexToRgba('#0f2e24'),
-    faceCrevice: hexToRgba('#081a16'),
+    floorDeep: hexToRgba('#1b4335'),
+    floorBase: hexToRgba('#224f3f'),
+    floorMid: hexToRgba('#275947'),
+    floorLight: hexToRgba('#316b54'),
+    floorAccent: hexToRgba('#4a9460'),
+    wallVoid: hexToRgba('#0a1c19'),
+    wallCapDark: hexToRgba('#13312a'),
+    wallCapMid: hexToRgba('#1e4d3c'),
+    wallRim: hexToRgba('#58cc80'),
+    wallRimHi: hexToRgba('#a4f7b8'),
+    faceTop: hexToRgba('#296c4e'),
+    faceMid: hexToRgba('#184634'),
+    faceLow: hexToRgba('#0d2920'),
+    faceCrevice: hexToRgba('#071613'),
     accentGlow: hexToRgba('#78ff8c'),
-    bedrockCore: hexToRgba('#091715'),
+    bedrockCore: hexToRgba('#071412'),
   },
   sewer: {
-    // Grimy toxic ochre-olive mud & mossy crumbling yellow-ochre masonry!
-    floorDeep: hexToRgba('#3b3f1e'),
-    floorBase: hexToRgba('#4d5226'),
-    floorMid: hexToRgba('#5c612e'),
-    floorLight: hexToRgba('#707538'),
-    floorAccent: hexToRgba('#90b832'),
-    wallVoid: hexToRgba('#1b1f10'),
-    wallCapDark: hexToRgba('#333616'),
-    wallCapMid: hexToRgba('#52521e'),
-    wallRim: hexToRgba('#b8a42c'),
-    wallRimHi: hexToRgba('#ebd959'),
-    faceTop: hexToRgba('#786c22'),
-    faceMid: hexToRgba('#4f4616'),
-    faceLow: hexToRgba('#2e280d'),
-    faceCrevice: hexToRgba('#171408'),
+    floorDeep: hexToRgba('#404523'),
+    floorBase: hexToRgba('#4b5029'),
+    floorMid: hexToRgba('#545a2f'),
+    floorLight: hexToRgba('#656c38'),
+    floorAccent: hexToRgba('#84a836'),
+    wallVoid: hexToRgba('#171a0e'),
+    wallCapDark: hexToRgba('#282b13'),
+    wallCapMid: hexToRgba('#3e401a'),
+    wallRim: hexToRgba('#b09d2c'),
+    wallRimHi: hexToRgba('#e8d75c'),
+    faceTop: hexToRgba('#6d6221'),
+    faceMid: hexToRgba('#463f15'),
+    faceLow: hexToRgba('#28230c'),
+    faceCrevice: hexToRgba('#141107'),
     accentGlow: hexToRgba('#b8ff28'),
-    bedrockCore: hexToRgba('#14170c'),
+    bedrockCore: hexToRgba('#11140a'),
   },
   helheim: {
-    // Desaturated skull-paved slate-violet catacombs + obsidian rune monoliths
-    floorDeep: hexToRgba('#292638'),
-    floorBase: hexToRgba('#363347'),
-    floorMid: hexToRgba('#434057'),
-    floorLight: hexToRgba('#57536e'),
-    floorAccent: hexToRgba('#77718f'),
-    wallVoid: hexToRgba('#120e1c'),
-    wallCapDark: hexToRgba('#211a33'),
-    wallCapMid: hexToRgba('#352a4f'),
-    wallRim: hexToRgba('#7a62a6'),
-    wallRimHi: hexToRgba('#bba3e8'),
-    faceTop: hexToRgba('#4c3d6e'),
-    faceMid: hexToRgba('#30254a'),
-    faceLow: hexToRgba('#1c142e'),
-    faceCrevice: hexToRgba('#0d0917'),
+    floorDeep: hexToRgba('#2d2a3d'),
+    floorBase: hexToRgba('#363348'),
+    floorMid: hexToRgba('#3e3b52'),
+    floorLight: hexToRgba('#4d4963'),
+    floorAccent: hexToRgba('#6c6782'),
+    wallVoid: hexToRgba('#100c19'),
+    wallCapDark: hexToRgba('#1b152b'),
+    wallCapMid: hexToRgba('#2b2242'),
+    wallRim: hexToRgba('#7861a3'),
+    wallRimHi: hexToRgba('#bfa8eb'),
+    faceTop: hexToRgba('#453763'),
+    faceMid: hexToRgba('#2b2142'),
+    faceLow: hexToRgba('#181129'),
+    faceCrevice: hexToRgba('#0b0814'),
     accentGlow: hexToRgba('#c26eff'),
-    bedrockCore: hexToRgba('#0d0a17'),
+    bedrockCore: hexToRgba('#0b0814'),
   },
   muspelheim: {
-    // Charred basalt & ash with subtle molten cracks + volcanic obsidian cliffs
-    floorDeep: hexToRgba('#26181a'),
-    floorBase: hexToRgba('#332022'),
-    floorMid: hexToRgba('#40292a'),
-    floorLight: hexToRgba('#543736'),
-    floorAccent: hexToRgba('#94351c'),
-    wallVoid: hexToRgba('#140b0e'),
-    wallCapDark: hexToRgba('#261316'),
-    wallCapMid: hexToRgba('#401f20'),
-    wallRim: hexToRgba('#9c4128'),
-    wallRimHi: hexToRgba('#e67b39'),
-    faceTop: hexToRgba('#662b1f'),
-    faceMid: hexToRgba('#421a15'),
-    faceLow: hexToRgba('#260e0d'),
-    faceCrevice: hexToRgba('#140708'),
+    floorDeep: hexToRgba('#2b1c1e'),
+    floorBase: hexToRgba('#342224'),
+    floorMid: hexToRgba('#3c2829'),
+    floorLight: hexToRgba('#4b3233'),
+    floorAccent: hexToRgba('#8a351e'),
+    wallVoid: hexToRgba('#12090c'),
+    wallCapDark: hexToRgba('#1f1013'),
+    wallCapMid: hexToRgba('#34191b'),
+    wallRim: hexToRgba('#964029'),
+    wallRimHi: hexToRgba('#e67f3e'),
+    faceTop: hexToRgba('#5e281d'),
+    faceMid: hexToRgba('#3c1813'),
+    faceLow: hexToRgba('#220d0c'),
+    faceCrevice: hexToRgba('#120607'),
     accentGlow: hexToRgba('#ff8824'),
-    bedrockCore: hexToRgba('#12080a'),
+    bedrockCore: hexToRgba('#0f0709'),
   },
   hub: {
-    // Three-Rock Outpost: mossy slate Viking flagstones + organic snowdrifts
-    floorDeep: hexToRgba('#314039'),
-    floorBase: hexToRgba('#3e5248'),
-    floorMid: hexToRgba('#4a6154'),
-    floorLight: hexToRgba('#5c7566'),
-    floorAccent: hexToRgba('#dcebd4'), // organic snowdrift ribbon!
-    wallVoid: hexToRgba('#171e24'),
-    wallCapDark: hexToRgba('#27333d'),
-    wallCapMid: hexToRgba('#3b4c59'),
-    wallRim: hexToRgba('#7a96a8'),
-    wallRimHi: hexToRgba('#c5e0eb'),
-    faceTop: hexToRgba('#4f6573'),
-    faceMid: hexToRgba('#32424d'),
-    faceLow: hexToRgba('#1e2830'),
-    faceCrevice: hexToRgba('#10151c'),
+    // Three-Rock Outpost: calm weathered Nordic slate-moss flagstones
+    floorDeep: hexToRgba('#34423f'),
+    floorBase: hexToRgba('#3e4e4a'),
+    floorMid: hexToRgba('#465853'),
+    floorLight: hexToRgba('#536761'),
+    floorAccent: hexToRgba('#6b8278'),
+    wallVoid: hexToRgba('#141a20'),
+    wallCapDark: hexToRgba('#1f2932'),
+    wallCapMid: hexToRgba('#2d3b47'),
+    wallRim: hexToRgba('#7894a6'),
+    wallRimHi: hexToRgba('#c8e2ee'),
+    faceTop: hexToRgba('#475c69'),
+    faceMid: hexToRgba('#2d3b46'),
+    faceLow: hexToRgba('#1a232b'),
+    faceCrevice: hexToRgba('#0f141a'),
     accentGlow: hexToRgba('#38f2d8'),
-    bedrockCore: hexToRgba('#11171d'),
+    bedrockCore: hexToRgba('#0f141a'),
   },
 };
 
 // ============================================================================
-// 1. ORGANIC LOW-CONTRAST BIOME FLOOR TILES (8 SEAMLESS VARIANTS PER BIOME)
+// 1. CALM, LOW-NOISE 2-3 TONE BIOME FLOOR TILES (8 SEAMLESS VARIANTS PER BIOME)
 // ============================================================================
 
 export function drawBiomeFloorTile(family: BiomeArtFamily, variant: number): PixelSurface {
@@ -267,176 +262,113 @@ export function drawBiomeFloorTile(family: BiomeArtFamily, variant: number): Pix
   const t = BIOME_THEMES[family];
   const seed = 900 + BIOME_ART_FAMILIES.indexOf(family) * 197 + variant * 53;
 
-  // Base organic textured ground (ZERO harsh outer tile grid lines!)
+  // Calm cohesive base with subtle broad low-frequency variation (zero speckled Bayer static)
+  const lowCut = family === 'canyon' || family === 'darkcity' ? 0.17 : 0.22;
+  const highCut = family === 'canyon' || family === 'darkcity' ? 0.83 : 0.78;
   for (let y = 0; y < 16; y++) {
     for (let x = 0; x < 16; x++) {
-      const n1 = tileableNoise2D(x * 0.25 + variant * 2.1, y * 0.25 + variant * 1.3, 4, seed);
-      const n2 = tileableNoise2D(x * 0.5, y * 0.5, 8, seed + 17);
-      const n = n1 * 0.65 + n2 * 0.35 + bayer4(x, y) * 0.08;
+      const n = tileableNoise2D(x * 0.125 + variant * 1.5, y * 0.125 + variant * 0.75, 2, seed);
       let col = t.floorBase;
-      if (n < 0.30) col = t.floorDeep;
-      else if (n > 0.68) col = t.floorMid;
+      if (n < lowCut) col = t.floorDeep;
+      else if (n > highCut) col = t.floorMid;
       s.setPx(x, y, col);
     }
   }
 
-  // Biome-specific material craft (low contrast, organic, visually distinct!)
+  // Sparse handcrafted material reading so crisp dark-outlined sprites & glows pop immediately
   if (family === 'forest') {
-    // Carved Norse temple wave-scroll flagstones (just subtle value shift!)
-    for (let y = 0; y < 16; y++) {
-      for (let x = 0; x < 16; x++) {
-        const wave = Math.sin((x + y * 0.6) * 0.39 + (variant & 1) * 1.57);
-        if (wave > 0.58) {
-          s.setPx(x, y, t.floorMid);
-        } else if (wave < -0.72) {
-          s.setPx(x, y, t.floorDeep);
-        }
-      }
-    }
-    // Soft stone seam on alternating tiles
     if (variant % 2 === 0) {
-      for (let x = 1; x < 15; x++) {
-        if (pixelHash(x, 0, seed) > 0.25) s.setPx(x, 0, t.floorDeep);
-      }
-      for (let y = 1; y < 15; y++) {
-        if (pixelHash(0, y, seed) > 0.25) s.setPx(0, y, t.floorDeep);
-      }
+      s.fillRect(0, 0, 16, 1, t.floorDeep);
+      s.fillRect(0, 1, 1, 15, t.floorDeep);
+      s.fillRect(1, 1, 14, 1, t.floorMid);
     }
-    // Variant 5-7: Crawling moss patches
-    if (variant >= 5) {
-      s.fillEllipse(5 + (variant % 3) * 3, 6 + (variant % 2) * 4, 3.5, 2.5, t.floorLight);
-      s.setPx(5 + (variant % 3) * 3, 5 + (variant % 2) * 4, t.floorAccent);
-      s.setPx(6 + (variant % 3) * 3, 6 + (variant % 2) * 4, t.floorAccent);
+    if (variant === 5 || variant === 7) {
+      s.fillRect(5, 6, 5, 3, t.floorMid);
+      s.fillRect(6, 5, 3, 1, t.floorLight);
     }
   } else if (family === 'canyon') {
-    // Wind-swept mesa dust strata & cracked red earth
-    for (let y = 0; y < 16; y++) {
-      const streak = Math.sin(y * 0.55 + variant * 1.7);
-      if (streak > 0.62) {
-        for (let x = 0; x < 16; x++) {
-          if (pixelHash(x, y, seed + 9) > 0.42) s.setPx(x, y, t.floorLight);
-        }
-      }
-    }
-    if (variant === 2 || variant === 6) {
-      // Subtle sun-baked earth crack
+    // Broad sun-baked hardpan shelves & sparse clean desert earth cracks
+    if (variant === 1 || variant === 5) {
+      s.fillRect(2, 6, 9, 2, t.floorMid);
+      s.fillRect(5, 11, 8, 2, t.floorMid);
+    } else if (variant === 2 || variant === 6) {
       s.drawLine(3, 4, 7, 7, t.floorDeep);
-      s.drawLine(7, 7, 11, 6, t.floorDeep);
+      s.drawLine(7, 7, 12, 6, t.floorDeep);
       s.drawLine(7, 7, 9, 11, t.floorDeep);
-    } else if (variant === 4 || variant === 7) {
-      // Scattered warm pebbles
-      s.fillRect(4, 5, 2, 2, t.floorAccent);
-      s.setPx(4, 6, t.floorDeep);
-      s.fillRect(11, 10, 2, 1, t.floorLight);
-      s.setPx(12, 11, t.floorDeep);
+      s.setPx(8, 6, t.floorLight);
+    } else if (variant === 4) {
+      s.fillRect(5, 6, 2, 1, t.floorLight);
+      s.setPx(5, 7, t.floorDeep);
+      s.fillRect(11, 11, 2, 1, t.floorMid);
     }
   } else if (family === 'darkcity') {
-    // Cracked post-apocalyptic asphalt with subtle roadwear, holes & storm grates
-    for (let y = 0; y < 16; y++) {
-      for (let x = 0; x < 16; x++) {
-        const g = pixelHash(x, y, seed + 3);
-        if (g > 0.91) s.setPx(x, y, t.floorLight);
-        else if (g < 0.08) s.setPx(x, y, t.floorDeep);
-      }
+    // Smooth matte industrial concrete/asphalt slabs with rare clean cracks or weathered marking
+    if (variant % 2 === 0) {
+      s.fillRect(0, 15, 16, 1, t.floorDeep);
+      if (variant === 0 || variant === 4) s.fillRect(15, 0, 1, 15, t.floorDeep);
     }
     if (variant === 3) {
-      // Cracked asphalt fissure
       s.drawLine(2, 3, 6, 8, t.floorDeep);
       s.drawLine(6, 8, 12, 10, t.floorDeep);
-      s.drawLine(6, 8, 4, 13, t.floorDeep);
+      s.drawLine(6, 8, 4, 12, t.floorDeep);
     } else if (variant === 5) {
-      // Subtle weathered yellow road stripe fragment
-      s.fillRect(4, 7, 8, 2, mixColor(t.floorMid, t.floorAccent, 0.55));
-      s.setPx(6, 7, t.floorMid);
-      s.setPx(9, 8, t.floorMid);
+      s.fillRect(4, 7, 8, 2, mixColor(t.floorBase, t.floorAccent, 0.36));
     } else if (variant === 7) {
-      // Sunken iron drainage grate
-      s.drawRectOutline(4, 4, 8, 8, t.floorDeep);
-      for (let gx = 5; gx <= 10; gx += 2) {
-        s.fillRect(gx, 5, 1, 6, t.floorDeep);
+      s.drawRectOutline(4, 5, 8, 6, t.floorDeep);
+      for (let gx = 6; gx <= 10; gx += 2) {
+        s.fillRect(gx, 6, 1, 4, t.floorDeep);
       }
-      s.fillRect(5, 4, 6, 1, t.floorLight);
     }
   } else if (family === 'jotunheim') {
-    // Smooth continuous glacial slate with subtle hairline frost fractures (ZERO polka-dot grid!)
     if (variant === 2 || variant === 6) {
-      s.drawLine(1, 11, 6, 7, t.floorLight);
-      s.drawLine(6, 7, 13, 4, t.floorLight);
-      s.drawLine(2, 12, 7, 8, t.floorDeep);
+      s.drawLine(2, 11, 7, 7, t.floorLight);
+      s.drawLine(7, 7, 13, 5, t.floorLight);
+      s.drawLine(3, 12, 8, 8, t.floorDeep);
     } else if (variant === 4) {
-      // Subtle low-contrast wind-swept frost sheen band
-      for (let x = 0; x < 16; x++) {
-        const yy = 6 + Math.round(Math.sin(x * 0.4) * 1.5);
-        s.setPx(x, yy, t.floorLight);
-        if (x % 2 === 0) s.setPx(x, yy + 1, t.floorMid);
-      }
+      s.fillRect(2, 6, 11, 2, t.floorMid);
     }
   } else if (family === 'sewer') {
-    // Grimy olive mud with subtle damp puddles & dark drainage creases
     if (variant === 3) {
       s.fillEllipse(8, 8, 3.0, 2.0, t.floorDeep);
-      s.fillEllipse(8, 8, 1.8, 1.1, mixColor(t.floorMid, t.accentGlow, 0.25));
+      s.fillEllipse(8, 8, 1.5, 1.0, mixColor(t.floorMid, t.accentGlow, 0.18));
     } else if (variant === 5) {
-      s.fillRect(3, 5, 3, 2, t.floorMid);
-      s.fillRect(10, 11, 3, 2, t.floorDeep);
+      s.fillRect(0, 8, 16, 1, t.floorDeep);
     }
   } else if (family === 'helheim') {
-    // Weathered dark catacomb flagstones (muted low-contrast joints, rare skull relief)
-    const stones: readonly [number, number, number, number][] = [
-      [0, 0, 7, 7],
-      [8, 0, 8, 6],
-      [0, 8, 8, 8],
-      [9, 7, 7, 9],
-    ];
-    for (let i = 0; i < stones.length; i++) {
-      const [bx, by, bw, bh] = stones[i];
-      if ((i + variant) % 3 === 0) {
-        s.fillRect(bx, by, bw, bh, t.floorMid);
-      }
-      if (pixelHash(bx, by, seed + 19) > 0.35) {
-        s.fillRect(bx, Math.min(15, by + bh - 1), bw, 1, t.floorDeep);
-      }
-    }
-    if (variant === 7) {
-      // Rare subtle relief skull etched into catacomb stone
-      s.fillRect(6, 5, 4, 4, t.floorLight);
-      s.setPx(7, 6, t.floorDeep);
-      s.setPx(9, 6, t.floorDeep);
+    s.fillRect(0, 7, 16, 1, t.floorDeep);
+    s.fillRect(variant % 2 === 0 ? 7 : 12, 0, 1, 7, t.floorDeep);
+    s.fillRect(variant % 2 === 0 ? 13 : 4, 8, 1, 8, t.floorDeep);
+    if (variant === 1 || variant === 6) {
+      s.fillRect(1, 1, 5, 5, t.floorMid);
     }
   } else if (family === 'muspelheim') {
-    // Volcanic charred basalt slabs + rare subtle glowing ember fissures
     if (variant === 2 || variant === 6) {
-      s.drawLine(3, 3, 8, 8, t.floorDeep);
-      s.drawLine(8, 8, 13, 12, t.floorDeep);
+      s.drawLine(3, 4, 8, 8, t.floorDeep);
+      s.drawLine(8, 8, 13, 11, t.floorDeep);
       if (variant === 6) {
-        s.setPx(7, 7, t.floorAccent);
+        s.setPx(7, 8, t.floorAccent);
         s.setPx(8, 8, t.accentGlow);
       }
     } else if (variant === 4) {
-      s.fillRect(4, 4, 6, 5, t.floorMid);
-      s.fillRect(4, 9, 6, 1, t.floorDeep);
+      s.fillRect(4, 5, 7, 5, t.floorMid);
+      s.fillRect(4, 10, 7, 1, t.floorDeep);
     }
   } else {
-    // hub: Broad weathered Nordic stone flagstones (organic low-contrast sanctuary paving!)
+    // hub: Clean broad weathered Nordic courtyard flagstones
+    s.fillRect(0, 15, 16, 1, t.floorDeep);
     if (variant % 2 === 0) {
-      // Softly broken flagstone joint lines (never a harsh noisy brick grid)
-      for (let x = 0; x < 16; x++) {
-        if (pixelHash(x, 7, seed + 7) > 0.32) s.setPx(x, 7, t.floorDeep);
-        if (pixelHash(x, 8, seed + 11) > 0.68) s.setPx(x, 8, t.floorLight);
-      }
-      const jx = (variant * 5 + 4) % 12 + 2;
-      for (let y = 0; y < 7; y++) {
-        if (pixelHash(jx, y, seed + 13) > 0.3) s.setPx(jx, y, t.floorDeep);
-      }
-      const jx2 = (jx + 7) % 13 + 1;
-      for (let y = 8; y < 16; y++) {
-        if (pixelHash(jx2, y, seed + 17) > 0.3) s.setPx(jx2, y, t.floorDeep);
-      }
+      s.fillRect(0, 7, 16, 1, t.floorDeep);
+      s.fillRect(7, 0, 1, 7, t.floorDeep);
+      s.fillRect(15, 8, 1, 7, t.floorDeep);
+      s.fillRect(1, 8, 6, 1, t.floorMid);
     } else {
-      // Subtle weathered mossy patch inside stone slab
-      if (variant === 5 || variant === 7) {
-        s.fillEllipse(8, 8, 4.5, 3.2, t.floorMid);
-        s.setPx(7, 7, t.floorLight);
+      s.fillRect(15, 0, 1, 15, t.floorDeep);
+      if (variant === 3 || variant === 7) {
+        s.fillRect(2, 2, 6, 4, t.floorMid);
+      }
+      if (variant === 5) {
+        s.drawLine(4, 10, 8, 12, t.floorDeep);
+        s.drawLine(8, 12, 11, 11, t.floorDeep);
       }
     }
   }
@@ -458,28 +390,26 @@ export function drawBiomeWallCapAutotile(family: BiomeArtFamily, mask: number): 
   const hasW = (mask & 8) !== 0;
   const seed = 2100 + BIOME_ART_FAMILIES.indexOf(family) * 97 + mask * 13;
 
-  // 1. Continuous cohesive interior mass (NO internal borders on connected sides!)
+  // 1. Calm darker stratified interior roof mass (zero speckled grain dots!)
   const isDeepInterior = hasN && hasE && hasS && hasW;
   for (let y = 0; y < 16; y++) {
+    const stratum = (y & 7) === 3 || (y & 7) === 4;
     for (let x = 0; x < 16; x++) {
-      const n = tileableNoise2D(x * 0.25, y * 0.25, 4, seed);
-      const grain = pixelHash(x, y, seed + 5);
       let col: RGBA;
       if (isDeepInterior) {
-        col = n < 0.52 ? t.wallVoid : t.wallCapDark;
-        if (grain > 0.93) col = t.wallCapMid;
+        col = stratum && ((x + y) & 15) < 9 ? t.wallCapDark : t.wallVoid;
       } else {
-        col = n < 0.28 ? t.wallCapDark : n < 0.72 ? t.wallCapMid : t.wallCapDark;
-        // Darken softly toward connected interior sides, brighten toward exposed rims!
         const distN = hasN ? 16 : y;
         const distS = hasS ? 16 : 15 - y;
         const distW = hasW ? 16 : x;
         const distE = hasE ? 16 : 15 - x;
         const minEdge = Math.min(distN, distS, distW, distE);
         if (minEdge >= 6) {
-          col = n < 0.62 ? t.wallVoid : t.wallCapDark;
-        } else if (minEdge >= 3) {
-          col = n < 0.45 ? t.wallCapDark : t.wallCapMid;
+          col = t.wallVoid;
+        } else if (minEdge >= 4) {
+          col = t.wallCapDark;
+        } else {
+          col = stratum ? t.wallCapDark : t.wallCapMid;
         }
       }
       s.setPx(x, y, col);
@@ -506,44 +436,34 @@ export function drawBiomeWallCapAutotile(family: BiomeArtFamily, mask: number): 
   }
 
   // 2. Exposed Outer Rim Bevels & Razor-Sharp Ink Outlines!
-  // Exposed NORTH edge (top-lit bright ridge!)
+  // Exposed NORTH edge (clean crisp top-lit ridge)
   if (!hasN) {
-    for (let x = 0; x < 16; x++) {
-      const notch = pixelHash(x, 0, seed + 31) > 0.82 ? 1 : 0;
-      s.setPx(x, 0, INK_OUTLINE);
-      s.setPx(x, 1, notch ? t.wallRim : t.wallRimHi);
-      s.setPx(x, 2, t.wallRim);
-      if (pixelHash(x, 3, seed + 33) > 0.45) s.setPx(x, 3, t.wallCapMid);
-    }
+    s.fillRect(0, 0, 16, 1, INK_OUTLINE);
+    s.fillRect(0, 1, 16, 1, t.wallRimHi);
+    s.fillRect(0, 2, 16, 1, t.wallRim);
   }
-  // Exposed WEST edge (left-lit crisp bevel!)
+  // Exposed WEST edge (clean left-lit crisp bevel)
   if (!hasW) {
-    for (let y = 0; y < 16; y++) {
-      const notch = pixelHash(0, y, seed + 41) > 0.84 ? 1 : 0;
-      s.setPx(0, y, INK_OUTLINE);
-      s.setPx(1, y, notch ? t.wallRim : t.wallRimHi);
-      s.setPx(2, y, t.wallRim);
-    }
+    s.fillRect(0, 0, 1, 16, INK_OUTLINE);
+    s.fillRect(1, 0, 1, 16, t.wallRimHi);
+    s.fillRect(2, 0, 1, 16, t.wallRim);
   }
   // Exposed EAST edge (shadow-bevelled outer cliff lip)
   if (!hasE) {
-    for (let y = 0; y < 16; y++) {
-      s.setPx(15, y, INK_OUTLINE);
-      s.setPx(14, y, t.wallCapDark);
-      s.setPx(13, y, t.wallRim);
-    }
+    s.fillRect(15, 0, 1, 16, INK_OUTLINE);
+    s.fillRect(14, 0, 1, 16, t.wallCapDark);
+    s.fillRect(13, 0, 1, 16, t.wallRim);
   }
-  // Exposed SOUTH edge (iconic crisp bright cliff/roof ledge right above the 3D wall face!)
+  // Exposed SOUTH edge (razor-crisp bright 1px top-edge lip right above the dark 3D cliff face)
   if (!hasS) {
+    s.fillRect(0, 15, 16, 1, INK_OUTLINE);
+    s.fillRect(0, 14, 16, 1, t.wallRimHi);
+    s.fillRect(0, 13, 16, 1, t.wallRim);
     for (let x = 0; x < 16; x++) {
-      const chip = pixelHash(x, 15, seed + 59) > 0.85;
-      s.setPx(x, 15, INK_OUTLINE);
-      s.setPx(x, 14, chip ? t.wallCapMid : t.wallRimHi);
-      s.setPx(x, 13, t.wallRim);
-      if (family === 'forest' && pixelHash(x, 12, seed + 61) > 0.72) {
-        s.setPx(x, 12, t.accentGlow); // glowing jade moss overhang
-      } else if (family === 'jotunheim' && pixelHash(x, 12, seed + 63) > 0.6) {
-        s.setPx(x, 12, t.wallRimHi); // snow crust overhang
+      if (family === 'forest' && (x % 5 === 1 || x % 5 === 2)) {
+        s.setPx(x, 12, t.accentGlow);
+      } else if (family === 'jotunheim' && x % 4 !== 0) {
+        s.setPx(x, 12, t.wallRimHi);
       }
     }
   }
@@ -579,21 +499,11 @@ export function drawBiomeWallFaceTile(family: BiomeArtFamily, variant: number): 
   const t = BIOME_THEMES[family];
   const seed = 3300 + BIOME_ART_FAMILIES.indexOf(family) * 131 + variant * 29;
 
-  // Vertical gradient from sunlit top under-ledge to dark ground occlusion
-  for (let y = 0; y < 16; y++) {
-    for (let x = 0; x < 16; x++) {
-      const n = pixelHash(x, y, seed);
-      let col = y < 4 ? t.faceTop : y < 11 ? t.faceMid : t.faceLow;
-      if (n > 0.86 && y < 12) col = t.faceTop;
-      else if (n < 0.14 && y > 2) col = t.faceLow;
-      s.setPx(x, y, col);
-    }
-  }
-
-  // Crisp 1px shadow lip right under overhanging cap + pitch-black base contact line
+  // Clean darker beveled vertical gradient from under-ledge to ground contact (zero pixel static)
   s.fillRect(0, 0, 16, 1, t.faceCrevice);
-  s.fillRect(0, 1, 16, 1, t.faceTop);
-  s.fillRect(0, 14, 16, 1, t.faceLow);
+  s.fillRect(0, 1, 16, 4, t.faceTop);
+  s.fillRect(0, 5, 16, 6, t.faceMid);
+  s.fillRect(0, 11, 16, 4, t.faceLow);
   s.fillRect(0, 15, 16, 1, INK_OUTLINE);
 
   if (family === 'canyon') {
@@ -676,14 +586,11 @@ export function drawBiomeBedrockTile(family: BiomeArtFamily): PixelSurface {
   const s = new PixelSurface(16, 16);
   const t = BIOME_THEMES[family];
   const seed = 4100 + BIOME_ART_FAMILIES.indexOf(family) * 53;
-  // Seamless deep dark outer rock/void — NEVER an ugly repeating metal padlock!
-  for (let y = 0; y < 16; y++) {
-    for (let x = 0; x < 16; x++) {
-      const n = tileableNoise2D(x * 0.25, y * 0.25, 4, seed);
-      const col = n > 0.72 ? t.wallVoid : t.bedrockCore;
-      s.setPx(x, y, col);
-    }
-  }
+  // Calm solid dark outer rock mass with subtle horizontal shelf strata (zero noisy blotches)
+  s.fillRect(0, 0, 16, 16, t.bedrockCore);
+  s.fillRect(0, 5, 16, 1, t.wallVoid);
+  s.fillRect(0, 13, 16, 1, t.wallVoid);
+  void seed;
   return s;
 }
 

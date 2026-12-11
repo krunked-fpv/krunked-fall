@@ -10,7 +10,7 @@
       "index": 0,
       "file": "builtin-raster-0.png",
       "width": 1024,
-      "height": 433
+      "height": 454
     },
     {
       "index": 1,
@@ -36,8 +36,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 502,
-          "srcY": 206,
+          "srcX": 100,
+          "srcY": 268,
           "srcW": 36,
           "srcH": 36,
           "tgtX": 0,
@@ -49,8 +49,8 @@
         },
         {
           "page": 0,
-          "srcX": 540,
-          "srcY": 206,
+          "srcX": 138,
+          "srcY": 268,
           "srcW": 36,
           "srcH": 36,
           "tgtX": 0,
@@ -62,8 +62,8 @@
         },
         {
           "page": 0,
-          "srcX": 578,
-          "srcY": 206,
+          "srcX": 176,
+          "srcY": 268,
           "srcW": 36,
           "srcH": 36,
           "tgtX": 0,
@@ -75,8 +75,8 @@
         },
         {
           "page": 0,
-          "srcX": 616,
-          "srcY": 206,
+          "srcX": 214,
+          "srcY": 268,
           "srcW": 36,
           "srcH": 36,
           "tgtX": 0,
@@ -104,8 +104,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 654,
-          "srcY": 206,
+          "srcX": 252,
+          "srcY": 268,
           "srcW": 36,
           "srcH": 36,
           "tgtX": 0,
@@ -117,8 +117,8 @@
         },
         {
           "page": 0,
-          "srcX": 692,
-          "srcY": 206,
+          "srcX": 290,
+          "srcY": 268,
           "srcW": 36,
           "srcH": 36,
           "tgtX": 0,
@@ -130,8 +130,8 @@
         },
         {
           "page": 0,
-          "srcX": 730,
-          "srcY": 206,
+          "srcX": 328,
+          "srcY": 268,
           "srcW": 36,
           "srcH": 36,
           "tgtX": 0,
@@ -143,8 +143,8 @@
         },
         {
           "page": 0,
-          "srcX": 768,
-          "srcY": 206,
+          "srcX": 366,
+          "srcY": 268,
           "srcW": 36,
           "srcH": 36,
           "tgtX": 0,
@@ -172,8 +172,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 806,
-          "srcY": 206,
+          "srcX": 404,
+          "srcY": 268,
           "srcW": 36,
           "srcH": 36,
           "tgtX": 0,
@@ -185,8 +185,8 @@
         },
         {
           "page": 0,
-          "srcX": 844,
-          "srcY": 206,
+          "srcX": 442,
+          "srcY": 268,
           "srcW": 36,
           "srcH": 36,
           "tgtX": 0,
@@ -198,8 +198,8 @@
         },
         {
           "page": 0,
-          "srcX": 882,
-          "srcY": 206,
+          "srcX": 480,
+          "srcY": 268,
           "srcW": 36,
           "srcH": 36,
           "tgtX": 0,
@@ -211,8 +211,8 @@
         },
         {
           "page": 0,
-          "srcX": 920,
-          "srcY": 206,
+          "srcX": 518,
+          "srcY": 268,
           "srcW": 36,
           "srcH": 36,
           "tgtX": 0,
@@ -240,20 +240,7 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 958,
-          "srcY": 206,
-          "srcW": 36,
-          "srcH": 36,
-          "tgtX": 0,
-          "tgtY": 0,
-          "tgtW": 36,
-          "tgtH": 36,
-          "boundW": 36,
-          "boundH": 36
-        },
-        {
-          "page": 0,
-          "srcX": 2,
+          "srcX": 556,
           "srcY": 268,
           "srcW": 36,
           "srcH": 36,
@@ -266,7 +253,7 @@
         },
         {
           "page": 0,
-          "srcX": 40,
+          "srcX": 594,
           "srcY": 268,
           "srcW": 36,
           "srcH": 36,
@@ -279,7 +266,20 @@
         },
         {
           "page": 0,
-          "srcX": 78,
+          "srcX": 632,
+          "srcY": 268,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        },
+        {
+          "page": 0,
+          "srcX": 670,
           "srcY": 268,
           "srcW": 36,
           "srcH": 36,
@@ -308,7 +308,7 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 116,
+          "srcX": 708,
           "srcY": 268,
           "srcW": 36,
           "srcH": 36,
@@ -321,7 +321,7 @@
         },
         {
           "page": 0,
-          "srcX": 154,
+          "srcX": 746,
           "srcY": 268,
           "srcW": 36,
           "srcH": 36,
@@ -334,7 +334,7 @@
         },
         {
           "page": 0,
-          "srcX": 192,
+          "srcX": 784,
           "srcY": 268,
           "srcW": 36,
           "srcH": 36,
@@ -347,7 +347,7 @@
         },
         {
           "page": 0,
-          "srcX": 230,
+          "srcX": 822,
           "srcY": 268,
           "srcW": 36,
           "srcH": 36,
@@ -376,7 +376,7 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 268,
+          "srcX": 860,
           "srcY": 268,
           "srcW": 36,
           "srcH": 36,
@@ -389,7 +389,7 @@
         },
         {
           "page": 0,
-          "srcX": 306,
+          "srcX": 898,
           "srcY": 268,
           "srcW": 36,
           "srcH": 36,
@@ -402,7 +402,7 @@
         },
         {
           "page": 0,
-          "srcX": 344,
+          "srcX": 936,
           "srcY": 268,
           "srcW": 36,
           "srcH": 36,
@@ -415,7 +415,7 @@
         },
         {
           "page": 0,
-          "srcX": 382,
+          "srcX": 974,
           "srcY": 268,
           "srcW": 36,
           "srcH": 36,
@@ -444,8 +444,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 420,
-          "srcY": 268,
+          "srcX": 2,
+          "srcY": 310,
           "srcW": 36,
           "srcH": 36,
           "tgtX": 0,
@@ -457,8 +457,8 @@
         },
         {
           "page": 0,
-          "srcX": 458,
-          "srcY": 268,
+          "srcX": 40,
+          "srcY": 310,
           "srcW": 36,
           "srcH": 36,
           "tgtX": 0,
@@ -470,8 +470,8 @@
         },
         {
           "page": 0,
-          "srcX": 496,
-          "srcY": 268,
+          "srcX": 78,
+          "srcY": 310,
           "srcW": 36,
           "srcH": 36,
           "tgtX": 0,
@@ -483,8 +483,8 @@
         },
         {
           "page": 0,
-          "srcX": 534,
-          "srcY": 268,
+          "srcX": 116,
+          "srcY": 310,
           "srcW": 36,
           "srcH": 36,
           "tgtX": 0,
@@ -512,8 +512,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 572,
-          "srcY": 268,
+          "srcX": 154,
+          "srcY": 310,
           "srcW": 36,
           "srcH": 36,
           "tgtX": 0,
@@ -525,8 +525,8 @@
         },
         {
           "page": 0,
-          "srcX": 610,
-          "srcY": 268,
+          "srcX": 192,
+          "srcY": 310,
           "srcW": 36,
           "srcH": 36,
           "tgtX": 0,
@@ -538,8 +538,8 @@
         },
         {
           "page": 0,
-          "srcX": 648,
-          "srcY": 268,
+          "srcX": 230,
+          "srcY": 310,
           "srcW": 36,
           "srcH": 36,
           "tgtX": 0,
@@ -551,8 +551,8 @@
         },
         {
           "page": 0,
-          "srcX": 686,
-          "srcY": 268,
+          "srcX": 268,
+          "srcY": 310,
           "srcW": 36,
           "srcH": 36,
           "tgtX": 0,
@@ -920,7 +920,7 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 62,
+          "srcX": 422,
           "srcY": 206,
           "srcW": 54,
           "srcH": 56,
@@ -933,7 +933,7 @@
         },
         {
           "page": 0,
-          "srcX": 118,
+          "srcX": 478,
           "srcY": 206,
           "srcW": 54,
           "srcH": 56,
@@ -946,7 +946,7 @@
         },
         {
           "page": 0,
-          "srcX": 174,
+          "srcX": 534,
           "srcY": 206,
           "srcW": 54,
           "srcH": 56,
@@ -959,7 +959,7 @@
         },
         {
           "page": 0,
-          "srcX": 230,
+          "srcX": 590,
           "srcY": 206,
           "srcW": 54,
           "srcH": 56,
@@ -988,8 +988,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 826,
-          "srcY": 142,
+          "srcX": 182,
+          "srcY": 206,
           "srcW": 58,
           "srcH": 60,
           "tgtX": 0,
@@ -1001,8 +1001,8 @@
         },
         {
           "page": 0,
-          "srcX": 886,
-          "srcY": 142,
+          "srcX": 242,
+          "srcY": 206,
           "srcW": 58,
           "srcH": 60,
           "tgtX": 0,
@@ -1014,8 +1014,8 @@
         },
         {
           "page": 0,
-          "srcX": 946,
-          "srcY": 142,
+          "srcX": 302,
+          "srcY": 206,
           "srcW": 58,
           "srcH": 60,
           "tgtX": 0,
@@ -1027,7 +1027,7 @@
         },
         {
           "page": 0,
-          "srcX": 2,
+          "srcX": 362,
           "srcY": 206,
           "srcW": 58,
           "srcH": 60,
@@ -1396,8 +1396,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 806,
-          "srcY": 306,
+          "srcX": 355,
+          "srcY": 348,
           "srcW": 27,
           "srcH": 31,
           "tgtX": 0,
@@ -1409,8 +1409,8 @@
         },
         {
           "page": 0,
-          "srcX": 835,
-          "srcY": 306,
+          "srcX": 384,
+          "srcY": 348,
           "srcW": 27,
           "srcH": 31,
           "tgtX": 0,
@@ -1422,8 +1422,8 @@
         },
         {
           "page": 0,
-          "srcX": 864,
-          "srcY": 306,
+          "srcX": 413,
+          "srcY": 348,
           "srcW": 27,
           "srcH": 31,
           "tgtX": 0,
@@ -1435,8 +1435,8 @@
         },
         {
           "page": 0,
-          "srcX": 893,
-          "srcY": 306,
+          "srcX": 442,
+          "srcY": 348,
           "srcW": 27,
           "srcH": 31,
           "tgtX": 0,
@@ -1464,8 +1464,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 922,
-          "srcY": 306,
+          "srcX": 471,
+          "srcY": 348,
           "srcW": 27,
           "srcH": 31,
           "tgtX": 0,
@@ -1477,8 +1477,8 @@
         },
         {
           "page": 0,
-          "srcX": 951,
-          "srcY": 306,
+          "srcX": 500,
+          "srcY": 348,
           "srcW": 27,
           "srcH": 31,
           "tgtX": 0,
@@ -1490,8 +1490,8 @@
         },
         {
           "page": 0,
-          "srcX": 980,
-          "srcY": 306,
+          "srcX": 529,
+          "srcY": 348,
           "srcW": 27,
           "srcH": 31,
           "tgtX": 0,
@@ -1503,8 +1503,8 @@
         },
         {
           "page": 0,
-          "srcX": 2,
-          "srcY": 342,
+          "srcX": 558,
+          "srcY": 348,
           "srcW": 27,
           "srcH": 31,
           "tgtX": 0,
@@ -1532,8 +1532,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 31,
-          "srcY": 342,
+          "srcX": 587,
+          "srcY": 348,
           "srcW": 27,
           "srcH": 31,
           "tgtX": 0,
@@ -1545,8 +1545,8 @@
         },
         {
           "page": 0,
-          "srcX": 60,
-          "srcY": 342,
+          "srcX": 616,
+          "srcY": 348,
           "srcW": 27,
           "srcH": 31,
           "tgtX": 0,
@@ -1558,8 +1558,8 @@
         },
         {
           "page": 0,
-          "srcX": 89,
-          "srcY": 342,
+          "srcX": 645,
+          "srcY": 348,
           "srcW": 27,
           "srcH": 31,
           "tgtX": 0,
@@ -1571,8 +1571,8 @@
         },
         {
           "page": 0,
-          "srcX": 118,
-          "srcY": 342,
+          "srcX": 674,
+          "srcY": 348,
           "srcW": 27,
           "srcH": 31,
           "tgtX": 0,
@@ -1600,8 +1600,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 201,
-          "srcY": 342,
+          "srcX": 781,
+          "srcY": 348,
           "srcW": 27,
           "srcH": 27,
           "tgtX": 0,
@@ -1613,8 +1613,8 @@
         },
         {
           "page": 0,
-          "srcX": 230,
-          "srcY": 342,
+          "srcX": 810,
+          "srcY": 348,
           "srcW": 27,
           "srcH": 27,
           "tgtX": 0,
@@ -1626,8 +1626,8 @@
         },
         {
           "page": 0,
-          "srcX": 259,
-          "srcY": 342,
+          "srcX": 839,
+          "srcY": 348,
           "srcW": 27,
           "srcH": 27,
           "tgtX": 0,
@@ -1639,8 +1639,8 @@
         },
         {
           "page": 0,
-          "srcX": 288,
-          "srcY": 342,
+          "srcX": 868,
+          "srcY": 348,
           "srcW": 27,
           "srcH": 27,
           "tgtX": 0,
@@ -1668,8 +1668,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 317,
-          "srcY": 342,
+          "srcX": 897,
+          "srcY": 348,
           "srcW": 27,
           "srcH": 27,
           "tgtX": 0,
@@ -1681,8 +1681,8 @@
         },
         {
           "page": 0,
-          "srcX": 346,
-          "srcY": 342,
+          "srcX": 926,
+          "srcY": 348,
           "srcW": 27,
           "srcH": 27,
           "tgtX": 0,
@@ -1694,8 +1694,8 @@
         },
         {
           "page": 0,
-          "srcX": 375,
-          "srcY": 342,
+          "srcX": 955,
+          "srcY": 348,
           "srcW": 27,
           "srcH": 27,
           "tgtX": 0,
@@ -1707,8 +1707,8 @@
         },
         {
           "page": 0,
-          "srcX": 404,
-          "srcY": 342,
+          "srcX": 984,
+          "srcY": 348,
           "srcW": 27,
           "srcH": 27,
           "tgtX": 0,
@@ -1736,8 +1736,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 433,
-          "srcY": 342,
+          "srcX": 2,
+          "srcY": 382,
           "srcW": 27,
           "srcH": 27,
           "tgtX": 0,
@@ -1749,8 +1749,8 @@
         },
         {
           "page": 0,
-          "srcX": 462,
-          "srcY": 342,
+          "srcX": 31,
+          "srcY": 382,
           "srcW": 27,
           "srcH": 27,
           "tgtX": 0,
@@ -1762,8 +1762,8 @@
         },
         {
           "page": 0,
-          "srcX": 491,
-          "srcY": 342,
+          "srcX": 60,
+          "srcY": 382,
           "srcW": 27,
           "srcH": 27,
           "tgtX": 0,
@@ -1775,8 +1775,8 @@
         },
         {
           "page": 0,
-          "srcX": 520,
-          "srcY": 342,
+          "srcX": 89,
+          "srcY": 382,
           "srcW": 27,
           "srcH": 27,
           "tgtX": 0,
@@ -1804,8 +1804,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 458,
-          "srcY": 306,
+          "srcX": 922,
+          "srcY": 310,
           "srcW": 31,
           "srcH": 32,
           "tgtX": 0,
@@ -1817,8 +1817,8 @@
         },
         {
           "page": 0,
-          "srcX": 491,
-          "srcY": 306,
+          "srcX": 955,
+          "srcY": 310,
           "srcW": 31,
           "srcH": 32,
           "tgtX": 0,
@@ -1830,8 +1830,8 @@
         },
         {
           "page": 0,
-          "srcX": 524,
-          "srcY": 306,
+          "srcX": 988,
+          "srcY": 310,
           "srcW": 31,
           "srcH": 32,
           "tgtX": 0,
@@ -1843,8 +1843,8 @@
         },
         {
           "page": 0,
-          "srcX": 557,
-          "srcY": 306,
+          "srcX": 2,
+          "srcY": 348,
           "srcW": 31,
           "srcH": 32,
           "tgtX": 0,
@@ -1872,8 +1872,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 590,
-          "srcY": 306,
+          "srcX": 35,
+          "srcY": 348,
           "srcW": 31,
           "srcH": 32,
           "tgtX": 0,
@@ -1885,8 +1885,8 @@
         },
         {
           "page": 0,
-          "srcX": 623,
-          "srcY": 306,
+          "srcX": 68,
+          "srcY": 348,
           "srcW": 31,
           "srcH": 32,
           "tgtX": 0,
@@ -1898,8 +1898,8 @@
         },
         {
           "page": 0,
-          "srcX": 656,
-          "srcY": 306,
+          "srcX": 101,
+          "srcY": 348,
           "srcW": 31,
           "srcH": 32,
           "tgtX": 0,
@@ -1911,8 +1911,8 @@
         },
         {
           "page": 0,
-          "srcX": 689,
-          "srcY": 306,
+          "srcX": 134,
+          "srcY": 348,
           "srcW": 31,
           "srcH": 32,
           "tgtX": 0,
@@ -1940,8 +1940,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 2,
-          "srcY": 375,
+          "srcX": 645,
+          "srcY": 382,
           "srcW": 26,
           "srcH": 21,
           "tgtX": 0,
@@ -1953,8 +1953,8 @@
         },
         {
           "page": 0,
-          "srcX": 30,
-          "srcY": 375,
+          "srcX": 673,
+          "srcY": 382,
           "srcW": 26,
           "srcH": 21,
           "tgtX": 0,
@@ -1966,8 +1966,8 @@
         },
         {
           "page": 0,
-          "srcX": 58,
-          "srcY": 375,
+          "srcX": 701,
+          "srcY": 382,
           "srcW": 26,
           "srcH": 21,
           "tgtX": 0,
@@ -1979,8 +1979,8 @@
         },
         {
           "page": 0,
-          "srcX": 86,
-          "srcY": 375,
+          "srcX": 729,
+          "srcY": 382,
           "srcW": 26,
           "srcH": 21,
           "tgtX": 0,
@@ -2008,8 +2008,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 114,
-          "srcY": 375,
+          "srcX": 757,
+          "srcY": 382,
           "srcW": 26,
           "srcH": 21,
           "tgtX": 0,
@@ -2021,8 +2021,8 @@
         },
         {
           "page": 0,
-          "srcX": 142,
-          "srcY": 375,
+          "srcX": 785,
+          "srcY": 382,
           "srcW": 26,
           "srcH": 21,
           "tgtX": 0,
@@ -2034,8 +2034,8 @@
         },
         {
           "page": 0,
-          "srcX": 170,
-          "srcY": 375,
+          "srcX": 813,
+          "srcY": 382,
           "srcW": 26,
           "srcH": 21,
           "tgtX": 0,
@@ -2047,8 +2047,8 @@
         },
         {
           "page": 0,
-          "srcX": 198,
-          "srcY": 375,
+          "srcX": 841,
+          "srcY": 382,
           "srcW": 26,
           "srcH": 21,
           "tgtX": 0,
@@ -2076,8 +2076,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 226,
-          "srcY": 375,
+          "srcX": 869,
+          "srcY": 382,
           "srcW": 26,
           "srcH": 21,
           "tgtX": 0,
@@ -2089,8 +2089,8 @@
         },
         {
           "page": 0,
-          "srcX": 254,
-          "srcY": 375,
+          "srcX": 897,
+          "srcY": 382,
           "srcW": 26,
           "srcH": 21,
           "tgtX": 0,
@@ -2102,8 +2102,8 @@
         },
         {
           "page": 0,
-          "srcX": 282,
-          "srcY": 375,
+          "srcX": 925,
+          "srcY": 382,
           "srcW": 26,
           "srcH": 21,
           "tgtX": 0,
@@ -2115,8 +2115,8 @@
         },
         {
           "page": 0,
-          "srcX": 310,
-          "srcY": 375,
+          "srcX": 953,
+          "srcY": 382,
           "srcW": 26,
           "srcH": 21,
           "tgtX": 0,
@@ -2144,8 +2144,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 338,
-          "srcY": 375,
+          "srcX": 981,
+          "srcY": 382,
           "srcW": 26,
           "srcH": 21,
           "tgtX": 0,
@@ -2157,8 +2157,8 @@
         },
         {
           "page": 0,
-          "srcX": 366,
-          "srcY": 375,
+          "srcX": 2,
+          "srcY": 411,
           "srcW": 26,
           "srcH": 21,
           "tgtX": 0,
@@ -2170,8 +2170,8 @@
         },
         {
           "page": 0,
-          "srcX": 394,
-          "srcY": 375,
+          "srcX": 30,
+          "srcY": 411,
           "srcW": 26,
           "srcH": 21,
           "tgtX": 0,
@@ -2183,8 +2183,8 @@
         },
         {
           "page": 0,
-          "srcX": 422,
-          "srcY": 375,
+          "srcX": 58,
+          "srcY": 411,
           "srcW": 26,
           "srcH": 21,
           "tgtX": 0,
@@ -2212,8 +2212,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 450,
-          "srcY": 375,
+          "srcX": 86,
+          "srcY": 411,
           "srcW": 26,
           "srcH": 21,
           "tgtX": 0,
@@ -2225,8 +2225,8 @@
         },
         {
           "page": 0,
-          "srcX": 478,
-          "srcY": 375,
+          "srcX": 114,
+          "srcY": 411,
           "srcW": 26,
           "srcH": 21,
           "tgtX": 0,
@@ -2238,8 +2238,8 @@
         },
         {
           "page": 0,
-          "srcX": 506,
-          "srcY": 375,
+          "srcX": 142,
+          "srcY": 411,
           "srcW": 26,
           "srcH": 21,
           "tgtX": 0,
@@ -2251,8 +2251,8 @@
         },
         {
           "page": 0,
-          "srcX": 534,
-          "srcY": 375,
+          "srcX": 170,
+          "srcY": 411,
           "srcW": 26,
           "srcH": 21,
           "tgtX": 0,
@@ -2280,8 +2280,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 562,
-          "srcY": 375,
+          "srcX": 198,
+          "srcY": 411,
           "srcW": 26,
           "srcH": 21,
           "tgtX": 0,
@@ -2293,8 +2293,8 @@
         },
         {
           "page": 0,
-          "srcX": 590,
-          "srcY": 375,
+          "srcX": 226,
+          "srcY": 411,
           "srcW": 26,
           "srcH": 21,
           "tgtX": 0,
@@ -2306,8 +2306,8 @@
         },
         {
           "page": 0,
-          "srcX": 618,
-          "srcY": 375,
+          "srcX": 254,
+          "srcY": 411,
           "srcW": 26,
           "srcH": 21,
           "tgtX": 0,
@@ -2319,8 +2319,8 @@
         },
         {
           "page": 0,
-          "srcX": 646,
-          "srcY": 375,
+          "srcX": 282,
+          "srcY": 411,
           "srcW": 26,
           "srcH": 21,
           "tgtX": 0,
@@ -2348,8 +2348,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 98,
-          "srcY": 306,
+          "srcX": 562,
+          "srcY": 310,
           "srcW": 28,
           "srcH": 33,
           "tgtX": 0,
@@ -2361,8 +2361,8 @@
         },
         {
           "page": 0,
-          "srcX": 128,
-          "srcY": 306,
+          "srcX": 592,
+          "srcY": 310,
           "srcW": 28,
           "srcH": 33,
           "tgtX": 0,
@@ -2374,8 +2374,8 @@
         },
         {
           "page": 0,
-          "srcX": 158,
-          "srcY": 306,
+          "srcX": 622,
+          "srcY": 310,
           "srcW": 28,
           "srcH": 33,
           "tgtX": 0,
@@ -2387,8 +2387,8 @@
         },
         {
           "page": 0,
-          "srcX": 188,
-          "srcY": 306,
+          "srcX": 652,
+          "srcY": 310,
           "srcW": 28,
           "srcH": 33,
           "tgtX": 0,
@@ -2416,8 +2416,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 218,
-          "srcY": 306,
+          "srcX": 682,
+          "srcY": 310,
           "srcW": 28,
           "srcH": 33,
           "tgtX": 0,
@@ -2429,8 +2429,8 @@
         },
         {
           "page": 0,
-          "srcX": 248,
-          "srcY": 306,
+          "srcX": 712,
+          "srcY": 310,
           "srcW": 28,
           "srcH": 33,
           "tgtX": 0,
@@ -2442,8 +2442,8 @@
         },
         {
           "page": 0,
-          "srcX": 278,
-          "srcY": 306,
+          "srcX": 742,
+          "srcY": 310,
           "srcW": 28,
           "srcH": 33,
           "tgtX": 0,
@@ -2455,8 +2455,8 @@
         },
         {
           "page": 0,
-          "srcX": 308,
-          "srcY": 306,
+          "srcX": 772,
+          "srcY": 310,
           "srcW": 28,
           "srcH": 33,
           "tgtX": 0,
@@ -2484,8 +2484,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 338,
-          "srcY": 306,
+          "srcX": 802,
+          "srcY": 310,
           "srcW": 28,
           "srcH": 33,
           "tgtX": 0,
@@ -2497,8 +2497,8 @@
         },
         {
           "page": 0,
-          "srcX": 368,
-          "srcY": 306,
+          "srcX": 832,
+          "srcY": 310,
           "srcW": 28,
           "srcH": 33,
           "tgtX": 0,
@@ -2510,8 +2510,8 @@
         },
         {
           "page": 0,
-          "srcX": 398,
-          "srcY": 306,
+          "srcX": 862,
+          "srcY": 310,
           "srcW": 28,
           "srcH": 33,
           "tgtX": 0,
@@ -2523,8 +2523,8 @@
         },
         {
           "page": 0,
-          "srcX": 428,
-          "srcY": 306,
+          "srcX": 892,
+          "srcY": 310,
           "srcW": 28,
           "srcH": 33,
           "tgtX": 0,
@@ -2552,8 +2552,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 722,
-          "srcY": 306,
+          "srcX": 271,
+          "srcY": 348,
           "srcW": 19,
           "srcH": 32,
           "tgtX": 0,
@@ -2565,8 +2565,8 @@
         },
         {
           "page": 0,
-          "srcX": 743,
-          "srcY": 306,
+          "srcX": 292,
+          "srcY": 348,
           "srcW": 19,
           "srcH": 32,
           "tgtX": 0,
@@ -2578,8 +2578,8 @@
         },
         {
           "page": 0,
-          "srcX": 764,
-          "srcY": 306,
+          "srcX": 313,
+          "srcY": 348,
           "srcW": 19,
           "srcH": 32,
           "tgtX": 0,
@@ -2591,8 +2591,8 @@
         },
         {
           "page": 0,
-          "srcX": 785,
-          "srcY": 306,
+          "srcX": 334,
+          "srcY": 348,
           "srcW": 19,
           "srcH": 32,
           "tgtX": 0,
@@ -2620,8 +2620,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 724,
-          "srcY": 268,
+          "srcX": 306,
+          "srcY": 310,
           "srcW": 30,
           "srcH": 34,
           "tgtX": 0,
@@ -2633,8 +2633,8 @@
         },
         {
           "page": 0,
-          "srcX": 756,
-          "srcY": 268,
+          "srcX": 338,
+          "srcY": 310,
           "srcW": 30,
           "srcH": 34,
           "tgtX": 0,
@@ -2646,8 +2646,8 @@
         },
         {
           "page": 0,
-          "srcX": 788,
-          "srcY": 268,
+          "srcX": 370,
+          "srcY": 310,
           "srcW": 30,
           "srcH": 34,
           "tgtX": 0,
@@ -2659,8 +2659,8 @@
         },
         {
           "page": 0,
-          "srcX": 820,
-          "srcY": 268,
+          "srcX": 402,
+          "srcY": 310,
           "srcW": 30,
           "srcH": 34,
           "tgtX": 0,
@@ -2688,8 +2688,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 852,
-          "srcY": 268,
+          "srcX": 434,
+          "srcY": 310,
           "srcW": 30,
           "srcH": 34,
           "tgtX": 0,
@@ -2701,8 +2701,8 @@
         },
         {
           "page": 0,
-          "srcX": 884,
-          "srcY": 268,
+          "srcX": 466,
+          "srcY": 310,
           "srcW": 30,
           "srcH": 34,
           "tgtX": 0,
@@ -2714,8 +2714,8 @@
         },
         {
           "page": 0,
-          "srcX": 916,
-          "srcY": 268,
+          "srcX": 498,
+          "srcY": 310,
           "srcW": 30,
           "srcH": 34,
           "tgtX": 0,
@@ -2727,76 +2727,8 @@
         },
         {
           "page": 0,
-          "srcX": 948,
-          "srcY": 268,
-          "srcW": 30,
-          "srcH": 34,
-          "tgtX": 0,
-          "tgtY": 0,
-          "tgtW": 30,
-          "tgtH": 34,
-          "boundW": 30,
-          "boundH": 34
-        }
-      ]
-    },
-    "enemy_cactus": {
-      "id": 41,
-      "name": "enemy_cactus",
-      "width": 30,
-      "height": 34,
-      "originX": 15,
-      "originY": 33,
-      "bbox": [
-        0,
-        30,
-        34,
-        0
-      ],
-      "frames": [
-        {
-          "page": 0,
-          "srcX": 980,
-          "srcY": 268,
-          "srcW": 30,
-          "srcH": 34,
-          "tgtX": 0,
-          "tgtY": 0,
-          "tgtW": 30,
-          "tgtH": 34,
-          "boundW": 30,
-          "boundH": 34
-        },
-        {
-          "page": 0,
-          "srcX": 2,
-          "srcY": 306,
-          "srcW": 30,
-          "srcH": 34,
-          "tgtX": 0,
-          "tgtY": 0,
-          "tgtW": 30,
-          "tgtH": 34,
-          "boundW": 30,
-          "boundH": 34
-        },
-        {
-          "page": 0,
-          "srcX": 34,
-          "srcY": 306,
-          "srcW": 30,
-          "srcH": 34,
-          "tgtX": 0,
-          "tgtY": 0,
-          "tgtW": 30,
-          "tgtH": 34,
-          "boundW": 30,
-          "boundH": 34
-        },
-        {
-          "page": 0,
-          "srcX": 66,
-          "srcY": 306,
+          "srcX": 530,
+          "srcY": 310,
           "srcW": 30,
           "srcH": 34,
           "tgtX": 0,
@@ -2809,7 +2741,7 @@
       ]
     },
     "enemy_flier": {
-      "id": 42,
+      "id": 41,
       "name": "enemy_flier",
       "width": 20,
       "height": 26,
@@ -2824,8 +2756,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 549,
-          "srcY": 342,
+          "srcX": 118,
+          "srcY": 382,
           "srcW": 20,
           "srcH": 26,
           "tgtX": 0,
@@ -2837,8 +2769,8 @@
         },
         {
           "page": 0,
-          "srcX": 571,
-          "srcY": 342,
+          "srcX": 140,
+          "srcY": 382,
           "srcW": 20,
           "srcH": 26,
           "tgtX": 0,
@@ -2850,8 +2782,8 @@
         },
         {
           "page": 0,
-          "srcX": 593,
-          "srcY": 342,
+          "srcX": 162,
+          "srcY": 382,
           "srcW": 20,
           "srcH": 26,
           "tgtX": 0,
@@ -2863,8 +2795,8 @@
         },
         {
           "page": 0,
-          "srcX": 615,
-          "srcY": 342,
+          "srcX": 184,
+          "srcY": 382,
           "srcW": 20,
           "srcH": 26,
           "tgtX": 0,
@@ -2877,7 +2809,7 @@
       ]
     },
     "wep_pistol": {
-      "id": 43,
+      "id": 42,
       "name": "wep_pistol",
       "width": 27,
       "height": 19,
@@ -2892,8 +2824,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 882,
-          "srcY": 375,
+          "srcX": 518,
+          "srcY": 411,
           "srcW": 27,
           "srcH": 19,
           "tgtX": 0,
@@ -2906,7 +2838,7 @@
       ]
     },
     "wep_pistol_gold": {
-      "id": 44,
+      "id": 43,
       "name": "wep_pistol_gold",
       "width": 27,
       "height": 19,
@@ -2921,8 +2853,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 911,
-          "srcY": 375,
+          "srcX": 547,
+          "srcY": 411,
           "srcW": 27,
           "srcH": 19,
           "tgtX": 0,
@@ -2935,7 +2867,7 @@
       ]
     },
     "wep_revolver": {
-      "id": 45,
+      "id": 44,
       "name": "wep_revolver",
       "width": 27,
       "height": 19,
@@ -2950,8 +2882,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 940,
-          "srcY": 375,
+          "srcX": 576,
+          "srcY": 411,
           "srcW": 27,
           "srcH": 19,
           "tgtX": 0,
@@ -2964,7 +2896,7 @@
       ]
     },
     "wep_revolver_gold": {
-      "id": 46,
+      "id": 45,
       "name": "wep_revolver_gold",
       "width": 27,
       "height": 19,
@@ -2979,8 +2911,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 969,
-          "srcY": 375,
+          "srcX": 605,
+          "srcY": 411,
           "srcW": 27,
           "srcH": 19,
           "tgtX": 0,
@@ -2993,7 +2925,7 @@
       ]
     },
     "wep_smg": {
-      "id": 47,
+      "id": 46,
       "name": "wep_smg",
       "width": 38,
       "height": 18,
@@ -3008,8 +2940,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 2,
-          "srcY": 398,
+          "srcX": 634,
+          "srcY": 411,
           "srcW": 38,
           "srcH": 18,
           "tgtX": 0,
@@ -3022,7 +2954,7 @@
       ]
     },
     "wep_smg_gold": {
-      "id": 48,
+      "id": 47,
       "name": "wep_smg_gold",
       "width": 38,
       "height": 18,
@@ -3037,8 +2969,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 42,
-          "srcY": 398,
+          "srcX": 674,
+          "srcY": 411,
           "srcW": 38,
           "srcH": 18,
           "tgtX": 0,
@@ -3051,7 +2983,7 @@
       ]
     },
     "wep_rifle": {
-      "id": 49,
+      "id": 48,
       "name": "wep_rifle",
       "width": 38,
       "height": 18,
@@ -3066,8 +2998,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 82,
-          "srcY": 398,
+          "srcX": 714,
+          "srcY": 411,
           "srcW": 38,
           "srcH": 18,
           "tgtX": 0,
@@ -3080,7 +3012,7 @@
       ]
     },
     "wep_rifle_gold": {
-      "id": 50,
+      "id": 49,
       "name": "wep_rifle_gold",
       "width": 38,
       "height": 18,
@@ -3095,8 +3027,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 122,
-          "srcY": 398,
+          "srcX": 754,
+          "srcY": 411,
           "srcW": 38,
           "srcH": 18,
           "tgtX": 0,
@@ -3109,7 +3041,7 @@
       ]
     },
     "wep_assault": {
-      "id": 51,
+      "id": 50,
       "name": "wep_assault",
       "width": 38,
       "height": 18,
@@ -3124,8 +3056,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 162,
-          "srcY": 398,
+          "srcX": 794,
+          "srcY": 411,
           "srcW": 38,
           "srcH": 18,
           "tgtX": 0,
@@ -3138,7 +3070,7 @@
       ]
     },
     "wep_assault_gold": {
-      "id": 52,
+      "id": 51,
       "name": "wep_assault_gold",
       "width": 38,
       "height": 18,
@@ -3153,8 +3085,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 202,
-          "srcY": 398,
+          "srcX": 834,
+          "srcY": 411,
           "srcW": 38,
           "srcH": 18,
           "tgtX": 0,
@@ -3167,7 +3099,7 @@
       ]
     },
     "wep_sniper": {
-      "id": 53,
+      "id": 52,
       "name": "wep_sniper",
       "width": 38,
       "height": 18,
@@ -3182,8 +3114,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 242,
-          "srcY": 398,
+          "srcX": 874,
+          "srcY": 411,
           "srcW": 38,
           "srcH": 18,
           "tgtX": 0,
@@ -3196,7 +3128,7 @@
       ]
     },
     "wep_sniper_gold": {
-      "id": 54,
+      "id": 53,
       "name": "wep_sniper_gold",
       "width": 38,
       "height": 18,
@@ -3211,8 +3143,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 282,
-          "srcY": 398,
+          "srcX": 914,
+          "srcY": 411,
           "srcW": 38,
           "srcH": 18,
           "tgtX": 0,
@@ -3225,7 +3157,7 @@
       ]
     },
     "wep_minigun": {
-      "id": 55,
+      "id": 54,
       "name": "wep_minigun",
       "width": 38,
       "height": 18,
@@ -3240,8 +3172,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 322,
-          "srcY": 398,
+          "srcX": 954,
+          "srcY": 411,
           "srcW": 38,
           "srcH": 18,
           "tgtX": 0,
@@ -3254,7 +3186,7 @@
       ]
     },
     "wep_minigun_gold": {
-      "id": 56,
+      "id": 55,
       "name": "wep_minigun_gold",
       "width": 38,
       "height": 18,
@@ -3269,8 +3201,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 362,
-          "srcY": 398,
+          "srcX": 2,
+          "srcY": 434,
           "srcW": 38,
           "srcH": 18,
           "tgtX": 0,
@@ -3283,7 +3215,7 @@
       ]
     },
     "wep_shotgun": {
-      "id": 57,
+      "id": 56,
       "name": "wep_shotgun",
       "width": 39,
       "height": 13,
@@ -3298,8 +3230,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 714,
-          "srcY": 398,
+          "srcX": 354,
+          "srcY": 434,
           "srcW": 39,
           "srcH": 13,
           "tgtX": 0,
@@ -3312,7 +3244,7 @@
       ]
     },
     "wep_shotgun_gold": {
-      "id": 58,
+      "id": 57,
       "name": "wep_shotgun_gold",
       "width": 39,
       "height": 13,
@@ -3327,8 +3259,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 755,
-          "srcY": 398,
+          "srcX": 395,
+          "srcY": 434,
           "srcW": 39,
           "srcH": 13,
           "tgtX": 0,
@@ -3341,7 +3273,7 @@
       ]
     },
     "wep_double_barrel": {
-      "id": 59,
+      "id": 58,
       "name": "wep_double_barrel",
       "width": 39,
       "height": 13,
@@ -3356,8 +3288,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 796,
-          "srcY": 398,
+          "srcX": 436,
+          "srcY": 434,
           "srcW": 39,
           "srcH": 13,
           "tgtX": 0,
@@ -3370,7 +3302,7 @@
       ]
     },
     "wep_double_barrel_gold": {
-      "id": 60,
+      "id": 59,
       "name": "wep_double_barrel_gold",
       "width": 39,
       "height": 13,
@@ -3385,8 +3317,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 837,
-          "srcY": 398,
+          "srcX": 477,
+          "srcY": 434,
           "srcW": 39,
           "srcH": 13,
           "tgtX": 0,
@@ -3399,7 +3331,7 @@
       ]
     },
     "wep_crossbow": {
-      "id": 61,
+      "id": 60,
       "name": "wep_crossbow",
       "width": 39,
       "height": 13,
@@ -3414,8 +3346,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 878,
-          "srcY": 398,
+          "srcX": 518,
+          "srcY": 434,
           "srcW": 39,
           "srcH": 13,
           "tgtX": 0,
@@ -3428,7 +3360,7 @@
       ]
     },
     "wep_crossbow_gold": {
-      "id": 62,
+      "id": 61,
       "name": "wep_crossbow_gold",
       "width": 39,
       "height": 13,
@@ -3443,8 +3375,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 919,
-          "srcY": 398,
+          "srcX": 559,
+          "srcY": 434,
           "srcW": 39,
           "srcH": 13,
           "tgtX": 0,
@@ -3457,7 +3389,7 @@
       ]
     },
     "wep_ballista": {
-      "id": 63,
+      "id": 62,
       "name": "wep_ballista",
       "width": 39,
       "height": 13,
@@ -3472,8 +3404,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 960,
-          "srcY": 398,
+          "srcX": 600,
+          "srcY": 434,
           "srcW": 39,
           "srcH": 13,
           "tgtX": 0,
@@ -3486,7 +3418,7 @@
       ]
     },
     "wep_ballista_gold": {
-      "id": 64,
+      "id": 63,
       "name": "wep_ballista_gold",
       "width": 39,
       "height": 13,
@@ -3501,8 +3433,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 2,
-          "srcY": 418,
+          "srcX": 641,
+          "srcY": 434,
           "srcW": 39,
           "srcH": 13,
           "tgtX": 0,
@@ -3515,7 +3447,7 @@
       ]
     },
     "wep_plasma": {
-      "id": 65,
+      "id": 64,
       "name": "wep_plasma",
       "width": 37,
       "height": 17,
@@ -3530,8 +3462,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 402,
-          "srcY": 398,
+          "srcX": 42,
+          "srcY": 434,
           "srcW": 37,
           "srcH": 17,
           "tgtX": 0,
@@ -3544,7 +3476,7 @@
       ]
     },
     "wep_plasma_gold": {
-      "id": 66,
+      "id": 65,
       "name": "wep_plasma_gold",
       "width": 37,
       "height": 17,
@@ -3559,8 +3491,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 441,
-          "srcY": 398,
+          "srcX": 81,
+          "srcY": 434,
           "srcW": 37,
           "srcH": 17,
           "tgtX": 0,
@@ -3573,7 +3505,7 @@
       ]
     },
     "wep_laser": {
-      "id": 67,
+      "id": 66,
       "name": "wep_laser",
       "width": 37,
       "height": 17,
@@ -3588,8 +3520,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 480,
-          "srcY": 398,
+          "srcX": 120,
+          "srcY": 434,
           "srcW": 37,
           "srcH": 17,
           "tgtX": 0,
@@ -3602,7 +3534,7 @@
       ]
     },
     "wep_laser_gold": {
-      "id": 68,
+      "id": 67,
       "name": "wep_laser_gold",
       "width": 37,
       "height": 17,
@@ -3617,8 +3549,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 519,
-          "srcY": 398,
+          "srcX": 159,
+          "srcY": 434,
           "srcW": 37,
           "srcH": 17,
           "tgtX": 0,
@@ -3631,7 +3563,7 @@
       ]
     },
     "wep_railgun": {
-      "id": 69,
+      "id": 68,
       "name": "wep_railgun",
       "width": 37,
       "height": 17,
@@ -3646,8 +3578,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 558,
-          "srcY": 398,
+          "srcX": 198,
+          "srcY": 434,
           "srcW": 37,
           "srcH": 17,
           "tgtX": 0,
@@ -3660,7 +3592,7 @@
       ]
     },
     "wep_railgun_gold": {
-      "id": 70,
+      "id": 69,
       "name": "wep_railgun_gold",
       "width": 37,
       "height": 17,
@@ -3675,8 +3607,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 597,
-          "srcY": 398,
+          "srcX": 237,
+          "srcY": 434,
           "srcW": 37,
           "srcH": 17,
           "tgtX": 0,
@@ -3689,7 +3621,7 @@
       ]
     },
     "wep_staff": {
-      "id": 71,
+      "id": 70,
       "name": "wep_staff",
       "width": 37,
       "height": 17,
@@ -3704,8 +3636,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 636,
-          "srcY": 398,
+          "srcX": 276,
+          "srcY": 434,
           "srcW": 37,
           "srcH": 17,
           "tgtX": 0,
@@ -3718,7 +3650,7 @@
       ]
     },
     "wep_staff_gold": {
-      "id": 72,
+      "id": 71,
       "name": "wep_staff_gold",
       "width": 37,
       "height": 17,
@@ -3733,8 +3665,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 675,
-          "srcY": 398,
+          "srcX": 315,
+          "srcY": 434,
           "srcW": 37,
           "srcH": 17,
           "tgtX": 0,
@@ -3747,7 +3679,7 @@
       ]
     },
     "wep_rocket": {
-      "id": 73,
+      "id": 72,
       "name": "wep_rocket",
       "width": 38,
       "height": 20,
@@ -3762,8 +3694,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 674,
-          "srcY": 375,
+          "srcX": 310,
+          "srcY": 411,
           "srcW": 38,
           "srcH": 20,
           "tgtX": 0,
@@ -3776,7 +3708,7 @@
       ]
     },
     "wep_rocket_gold": {
-      "id": 74,
+      "id": 73,
       "name": "wep_rocket_gold",
       "width": 38,
       "height": 20,
@@ -3791,8 +3723,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 714,
-          "srcY": 375,
+          "srcX": 350,
+          "srcY": 411,
           "srcW": 38,
           "srcH": 20,
           "tgtX": 0,
@@ -3805,7 +3737,7 @@
       ]
     },
     "wep_grenade_launcher": {
-      "id": 75,
+      "id": 74,
       "name": "wep_grenade_launcher",
       "width": 38,
       "height": 20,
@@ -3820,8 +3752,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 754,
-          "srcY": 375,
+          "srcX": 390,
+          "srcY": 411,
           "srcW": 38,
           "srcH": 20,
           "tgtX": 0,
@@ -3834,7 +3766,7 @@
       ]
     },
     "wep_grenade_launcher_gold": {
-      "id": 76,
+      "id": 75,
       "name": "wep_grenade_launcher_gold",
       "width": 38,
       "height": 20,
@@ -3849,8 +3781,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 794,
-          "srcY": 375,
+          "srcX": 430,
+          "srcY": 411,
           "srcW": 38,
           "srcH": 20,
           "tgtX": 0,
@@ -3863,7 +3795,7 @@
       ]
     },
     "wep_axe": {
-      "id": 77,
+      "id": 76,
       "name": "wep_axe",
       "width": 35,
       "height": 21,
@@ -3878,8 +3810,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 654,
-          "srcY": 342,
+          "srcX": 275,
+          "srcY": 382,
           "srcW": 35,
           "srcH": 21,
           "tgtX": 0,
@@ -3892,7 +3824,7 @@
       ]
     },
     "wep_axe_gold": {
-      "id": 78,
+      "id": 77,
       "name": "wep_axe_gold",
       "width": 35,
       "height": 21,
@@ -3907,8 +3839,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 691,
-          "srcY": 342,
+          "srcX": 312,
+          "srcY": 382,
           "srcW": 35,
           "srcH": 21,
           "tgtX": 0,
@@ -3921,7 +3853,7 @@
       ]
     },
     "wep_dagger": {
-      "id": 79,
+      "id": 78,
       "name": "wep_dagger",
       "width": 35,
       "height": 21,
@@ -3936,8 +3868,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 728,
-          "srcY": 342,
+          "srcX": 349,
+          "srcY": 382,
           "srcW": 35,
           "srcH": 21,
           "tgtX": 0,
@@ -3950,7 +3882,7 @@
       ]
     },
     "wep_dagger_gold": {
-      "id": 80,
+      "id": 79,
       "name": "wep_dagger_gold",
       "width": 35,
       "height": 21,
@@ -3965,8 +3897,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 765,
-          "srcY": 342,
+          "srcX": 386,
+          "srcY": 382,
           "srcW": 35,
           "srcH": 21,
           "tgtX": 0,
@@ -3979,7 +3911,7 @@
       ]
     },
     "wep_sword": {
-      "id": 81,
+      "id": 80,
       "name": "wep_sword",
       "width": 35,
       "height": 21,
@@ -3994,8 +3926,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 802,
-          "srcY": 342,
+          "srcX": 423,
+          "srcY": 382,
           "srcW": 35,
           "srcH": 21,
           "tgtX": 0,
@@ -4008,7 +3940,7 @@
       ]
     },
     "wep_sword_gold": {
-      "id": 82,
+      "id": 81,
       "name": "wep_sword_gold",
       "width": 35,
       "height": 21,
@@ -4023,8 +3955,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 839,
-          "srcY": 342,
+          "srcX": 460,
+          "srcY": 382,
           "srcW": 35,
           "srcH": 21,
           "tgtX": 0,
@@ -4037,7 +3969,7 @@
       ]
     },
     "wep_greatsword": {
-      "id": 83,
+      "id": 82,
       "name": "wep_greatsword",
       "width": 35,
       "height": 21,
@@ -4052,8 +3984,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 876,
-          "srcY": 342,
+          "srcX": 497,
+          "srcY": 382,
           "srcW": 35,
           "srcH": 21,
           "tgtX": 0,
@@ -4066,7 +3998,7 @@
       ]
     },
     "wep_greatsword_gold": {
-      "id": 84,
+      "id": 83,
       "name": "wep_greatsword_gold",
       "width": 35,
       "height": 21,
@@ -4081,8 +4013,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 913,
-          "srcY": 342,
+          "srcX": 534,
+          "srcY": 382,
           "srcW": 35,
           "srcH": 21,
           "tgtX": 0,
@@ -4095,7 +4027,7 @@
       ]
     },
     "wep_hammer": {
-      "id": 85,
+      "id": 84,
       "name": "wep_hammer",
       "width": 35,
       "height": 21,
@@ -4110,8 +4042,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 950,
-          "srcY": 342,
+          "srcX": 571,
+          "srcY": 382,
           "srcW": 35,
           "srcH": 21,
           "tgtX": 0,
@@ -4124,7 +4056,7 @@
       ]
     },
     "wep_hammer_gold": {
-      "id": 86,
+      "id": 85,
       "name": "wep_hammer_gold",
       "width": 35,
       "height": 21,
@@ -4139,8 +4071,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 987,
-          "srcY": 342,
+          "srcX": 608,
+          "srcY": 382,
           "srcW": 35,
           "srcH": 21,
           "tgtX": 0,
@@ -4153,7 +4085,7 @@
       ]
     },
     "pickup_chest": {
-      "id": 87,
+      "id": 86,
       "name": "pickup_chest",
       "width": 22,
       "height": 20,
@@ -4168,8 +4100,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 834,
-          "srcY": 375,
+          "srcX": 470,
+          "srcY": 411,
           "srcW": 22,
           "srcH": 20,
           "tgtX": 0,
@@ -4181,8 +4113,8 @@
         },
         {
           "page": 0,
-          "srcX": 858,
-          "srcY": 375,
+          "srcX": 494,
+          "srcY": 411,
           "srcW": 22,
           "srcH": 20,
           "tgtX": 0,
@@ -4195,7 +4127,7 @@
       ]
     },
     "prop_rusted_car": {
-      "id": 88,
+      "id": 87,
       "name": "prop_rusted_car",
       "width": 52,
       "height": 28,
@@ -4210,8 +4142,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 147,
-          "srcY": 342,
+          "srcX": 727,
+          "srcY": 348,
           "srcW": 52,
           "srcH": 28,
           "tgtX": 0,
@@ -4224,7 +4156,7 @@
       ]
     },
     "prop_barrel": {
-      "id": 89,
+      "id": 88,
       "name": "prop_barrel",
       "width": 15,
       "height": 22,
@@ -4239,8 +4171,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 637,
-          "srcY": 342,
+          "srcX": 258,
+          "srcY": 382,
           "srcW": 15,
           "srcH": 22,
           "tgtX": 0,
@@ -4253,7 +4185,7 @@
       ]
     },
     "hub_loki": {
-      "id": 90,
+      "id": 89,
       "name": "hub_loki",
       "width": 32,
       "height": 39,
@@ -4268,8 +4200,8 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 434,
-          "srcY": 206,
+          "srcX": 32,
+          "srcY": 268,
           "srcW": 32,
           "srcH": 39,
           "tgtX": 0,
@@ -4281,8 +4213,8 @@
         },
         {
           "page": 0,
-          "srcX": 468,
-          "srcY": 206,
+          "srcX": 66,
+          "srcY": 268,
           "srcW": 32,
           "srcH": 39,
           "tgtX": 0,
@@ -4295,7 +4227,7 @@
       ]
     },
     "hub_yggdrasil": {
-      "id": 91,
+      "id": 90,
       "name": "hub_yggdrasil",
       "width": 41,
       "height": 41,
@@ -4310,7 +4242,7 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 286,
+          "srcX": 770,
           "srcY": 206,
           "srcW": 41,
           "srcH": 41,
@@ -4323,7 +4255,7 @@
         },
         {
           "page": 0,
-          "srcX": 329,
+          "srcX": 813,
           "srcY": 206,
           "srcW": 41,
           "srcH": 41,
@@ -4337,7 +4269,7 @@
       ]
     },
     "hub_jotunn": {
-      "id": 92,
+      "id": 91,
       "name": "hub_jotunn",
       "width": 29,
       "height": 41,
@@ -4352,7 +4284,7 @@
       "frames": [
         {
           "page": 0,
-          "srcX": 372,
+          "srcX": 856,
           "srcY": 206,
           "srcW": 29,
           "srcH": 41,
@@ -4365,7 +4297,7 @@
         },
         {
           "page": 0,
-          "srcX": 403,
+          "srcX": 887,
           "srcY": 206,
           "srcW": 29,
           "srcH": 41,
@@ -4378,8 +4310,386 @@
         }
       ]
     },
-    "title_vista_px": {
+    "hub_bifrost_ring": {
+      "id": 92,
+      "name": "hub_bifrost_ring",
+      "width": 88,
+      "height": 60,
+      "originX": 44,
+      "originY": 30,
+      "bbox": [
+        0,
+        88,
+        60,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 826,
+          "srcY": 142,
+          "srcW": 88,
+          "srcH": 60,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 88,
+          "tgtH": 60,
+          "boundW": 88,
+          "boundH": 60
+        },
+        {
+          "page": 0,
+          "srcX": 916,
+          "srcY": 142,
+          "srcW": 88,
+          "srcH": 60,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 88,
+          "tgtH": 60,
+          "boundW": 88,
+          "boundH": 60
+        },
+        {
+          "page": 0,
+          "srcX": 2,
+          "srcY": 206,
+          "srcW": 88,
+          "srcH": 60,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 88,
+          "tgtH": 60,
+          "boundW": 88,
+          "boundH": 60
+        },
+        {
+          "page": 0,
+          "srcX": 92,
+          "srcY": 206,
+          "srcW": 88,
+          "srcH": 60,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 88,
+          "tgtH": 60,
+          "boundW": 88,
+          "boundH": 60
+        }
+      ]
+    },
+    "hub_modifiers": {
       "id": 93,
+      "name": "hub_modifiers",
+      "width": 30,
+      "height": 42,
+      "originX": 15,
+      "originY": 40,
+      "bbox": [
+        0,
+        30,
+        42,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 706,
+          "srcY": 206,
+          "srcW": 30,
+          "srcH": 42,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 30,
+          "tgtH": 42,
+          "boundW": 30,
+          "boundH": 42
+        },
+        {
+          "page": 0,
+          "srcX": 738,
+          "srcY": 206,
+          "srcW": 30,
+          "srcH": 42,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 30,
+          "tgtH": 42,
+          "boundW": 30,
+          "boundH": 42
+        }
+      ]
+    },
+    "hub_weapondex": {
+      "id": 94,
+      "name": "hub_weapondex",
+      "width": 44,
+      "height": 40,
+      "originX": 22,
+      "originY": 38,
+      "bbox": [
+        0,
+        44,
+        40,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 918,
+          "srcY": 206,
+          "srcW": 44,
+          "srcH": 40,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 44,
+          "tgtH": 40,
+          "boundW": 44,
+          "boundH": 40
+        },
+        {
+          "page": 0,
+          "srcX": 964,
+          "srcY": 206,
+          "srcW": 44,
+          "srcH": 40,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 44,
+          "tgtH": 40,
+          "boundW": 44,
+          "boundH": 40
+        }
+      ]
+    },
+    "hub_enemydex": {
+      "id": 95,
+      "name": "hub_enemydex",
+      "width": 28,
+      "height": 44,
+      "originX": 14,
+      "originY": 42,
+      "bbox": [
+        0,
+        28,
+        44,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 646,
+          "srcY": 206,
+          "srcW": 28,
+          "srcH": 44,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 28,
+          "tgtH": 44,
+          "boundW": 28,
+          "boundH": 44
+        },
+        {
+          "page": 0,
+          "srcX": 676,
+          "srcY": 206,
+          "srcW": 28,
+          "srcH": 44,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 28,
+          "tgtH": 44,
+          "boundW": 28,
+          "boundH": 44
+        }
+      ]
+    },
+    "hub_dummy": {
+      "id": 96,
+      "name": "hub_dummy",
+      "width": 28,
+      "height": 40,
+      "originX": 14,
+      "originY": 38,
+      "bbox": [
+        0,
+        28,
+        40,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 2,
+          "srcY": 268,
+          "srcW": 28,
+          "srcH": 40,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 28,
+          "tgtH": 40,
+          "boundW": 28,
+          "boundH": 40
+        }
+      ]
+    },
+    "tile_crate": {
+      "id": 97,
+      "name": "tile_crate",
+      "width": 22,
+      "height": 22,
+      "originX": 11,
+      "originY": 20,
+      "bbox": [
+        0,
+        22,
+        22,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 234,
+          "srcY": 382,
+          "srcW": 22,
+          "srcH": 22,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 22,
+          "tgtH": 22,
+          "boundW": 22,
+          "boundH": 22
+        }
+      ]
+    },
+    "tile_crate_metal": {
+      "id": 98,
+      "name": "tile_crate_metal",
+      "width": 26,
+      "height": 22,
+      "originX": 13,
+      "originY": 20,
+      "bbox": [
+        0,
+        26,
+        22,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 206,
+          "srcY": 382,
+          "srcW": 26,
+          "srcH": 22,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 26,
+          "tgtH": 22,
+          "boundW": 26,
+          "boundH": 22
+        }
+      ]
+    },
+    "prop_cactus": {
+      "id": 99,
+      "name": "prop_cactus",
+      "width": 22,
+      "height": 29,
+      "originX": 11,
+      "originY": 28,
+      "bbox": [
+        0,
+        22,
+        29,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 703,
+          "srcY": 348,
+          "srcW": 22,
+          "srcH": 29,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 22,
+          "tgtH": 29,
+          "boundW": 22,
+          "boundH": 29
+        }
+      ]
+    },
+    "enemy_cactus": {
+      "id": 100,
+      "name": "enemy_cactus",
+      "width": 24,
+      "height": 32,
+      "originX": 12,
+      "originY": 31,
+      "bbox": [
+        0,
+        24,
+        32,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 167,
+          "srcY": 348,
+          "srcW": 24,
+          "srcH": 32,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 24,
+          "tgtH": 32,
+          "boundW": 24,
+          "boundH": 32
+        },
+        {
+          "page": 0,
+          "srcX": 193,
+          "srcY": 348,
+          "srcW": 24,
+          "srcH": 32,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 24,
+          "tgtH": 32,
+          "boundW": 24,
+          "boundH": 32
+        },
+        {
+          "page": 0,
+          "srcX": 219,
+          "srcY": 348,
+          "srcW": 24,
+          "srcH": 32,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 24,
+          "tgtH": 32,
+          "boundW": 24,
+          "boundH": 32
+        },
+        {
+          "page": 0,
+          "srcX": 245,
+          "srcY": 348,
+          "srcW": 24,
+          "srcH": 32,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 24,
+          "tgtH": 32,
+          "boundW": 24,
+          "boundH": 32
+        }
+      ]
+    },
+    "title_vista_px": {
+      "id": 101,
       "name": "title_vista_px",
       "width": 640,
       "height": 360,
@@ -4449,59 +4759,67 @@
     "38": "enemy_skeleton",
     "39": "enemy_snowman",
     "40": "enemy_giant",
-    "41": "enemy_cactus",
-    "42": "enemy_flier",
-    "43": "wep_pistol",
-    "44": "wep_pistol_gold",
-    "45": "wep_revolver",
-    "46": "wep_revolver_gold",
-    "47": "wep_smg",
-    "48": "wep_smg_gold",
-    "49": "wep_rifle",
-    "50": "wep_rifle_gold",
-    "51": "wep_assault",
-    "52": "wep_assault_gold",
-    "53": "wep_sniper",
-    "54": "wep_sniper_gold",
-    "55": "wep_minigun",
-    "56": "wep_minigun_gold",
-    "57": "wep_shotgun",
-    "58": "wep_shotgun_gold",
-    "59": "wep_double_barrel",
-    "60": "wep_double_barrel_gold",
-    "61": "wep_crossbow",
-    "62": "wep_crossbow_gold",
-    "63": "wep_ballista",
-    "64": "wep_ballista_gold",
-    "65": "wep_plasma",
-    "66": "wep_plasma_gold",
-    "67": "wep_laser",
-    "68": "wep_laser_gold",
-    "69": "wep_railgun",
-    "70": "wep_railgun_gold",
-    "71": "wep_staff",
-    "72": "wep_staff_gold",
-    "73": "wep_rocket",
-    "74": "wep_rocket_gold",
-    "75": "wep_grenade_launcher",
-    "76": "wep_grenade_launcher_gold",
-    "77": "wep_axe",
-    "78": "wep_axe_gold",
-    "79": "wep_dagger",
-    "80": "wep_dagger_gold",
-    "81": "wep_sword",
-    "82": "wep_sword_gold",
-    "83": "wep_greatsword",
-    "84": "wep_greatsword_gold",
-    "85": "wep_hammer",
-    "86": "wep_hammer_gold",
-    "87": "pickup_chest",
-    "88": "prop_rusted_car",
-    "89": "prop_barrel",
-    "90": "hub_loki",
-    "91": "hub_yggdrasil",
-    "92": "hub_jotunn",
-    "93": "title_vista_px"
+    "41": "enemy_flier",
+    "42": "wep_pistol",
+    "43": "wep_pistol_gold",
+    "44": "wep_revolver",
+    "45": "wep_revolver_gold",
+    "46": "wep_smg",
+    "47": "wep_smg_gold",
+    "48": "wep_rifle",
+    "49": "wep_rifle_gold",
+    "50": "wep_assault",
+    "51": "wep_assault_gold",
+    "52": "wep_sniper",
+    "53": "wep_sniper_gold",
+    "54": "wep_minigun",
+    "55": "wep_minigun_gold",
+    "56": "wep_shotgun",
+    "57": "wep_shotgun_gold",
+    "58": "wep_double_barrel",
+    "59": "wep_double_barrel_gold",
+    "60": "wep_crossbow",
+    "61": "wep_crossbow_gold",
+    "62": "wep_ballista",
+    "63": "wep_ballista_gold",
+    "64": "wep_plasma",
+    "65": "wep_plasma_gold",
+    "66": "wep_laser",
+    "67": "wep_laser_gold",
+    "68": "wep_railgun",
+    "69": "wep_railgun_gold",
+    "70": "wep_staff",
+    "71": "wep_staff_gold",
+    "72": "wep_rocket",
+    "73": "wep_rocket_gold",
+    "74": "wep_grenade_launcher",
+    "75": "wep_grenade_launcher_gold",
+    "76": "wep_axe",
+    "77": "wep_axe_gold",
+    "78": "wep_dagger",
+    "79": "wep_dagger_gold",
+    "80": "wep_sword",
+    "81": "wep_sword_gold",
+    "82": "wep_greatsword",
+    "83": "wep_greatsword_gold",
+    "84": "wep_hammer",
+    "85": "wep_hammer_gold",
+    "86": "pickup_chest",
+    "87": "prop_rusted_car",
+    "88": "prop_barrel",
+    "89": "hub_loki",
+    "90": "hub_yggdrasil",
+    "91": "hub_jotunn",
+    "92": "hub_bifrost_ring",
+    "93": "hub_modifiers",
+    "94": "hub_weapondex",
+    "95": "hub_enemydex",
+    "96": "hub_dummy",
+    "97": "tile_crate",
+    "98": "tile_crate_metal",
+    "99": "prop_cactus",
+    "100": "enemy_cactus",
+    "101": "title_vista_px"
   },
   "sounds": {},
   "soundIdToName": {},
@@ -4548,7 +4866,6 @@
     "enemy_skeleton": "enemy_skeleton",
     "enemy_snowman": "enemy_snowman",
     "enemy_giant": "enemy_giant",
-    "enemy_cactus": "enemy_cactus",
     "enemy_flier": "enemy_flier",
     "wep_pistol": "wep_pistol",
     "wep_pistol_gold": "wep_pistol_gold",
@@ -4600,6 +4917,15 @@
     "hub_loki": "hub_loki",
     "hub_yggdrasil": "hub_yggdrasil",
     "hub_jotunn": "hub_jotunn",
+    "hub_bifrost_ring": "hub_bifrost_ring",
+    "hub_modifiers": "hub_modifiers",
+    "hub_weapondex": "hub_weapondex",
+    "hub_enemydex": "hub_enemydex",
+    "hub_dummy": "hub_dummy",
+    "tile_crate": "tile_crate",
+    "tile_crate_metal": "tile_crate_metal",
+    "prop_cactus": "prop_cactus",
+    "enemy_cactus": "enemy_cactus",
     "title_vista_px": "title_vista_px",
     "hub_jotunn_matic": "hub_jotunn",
     "boss_loki_p1": "boss_loki_body_p1",

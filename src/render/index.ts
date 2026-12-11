@@ -11,8 +11,11 @@ export {
   FX_MODE_OVERDRIVE,
   FX_MODE_SHADOW,
   FX_MODE_GIB_GLOW,
+  LIGHTMAP_RANGE,
   createShaderSuite,
+  evaluateDynamicLightComposite,
   type CompiledProgram,
+  type PointLightSample,
   type ShaderSuite,
 } from './shaders';
 
@@ -27,9 +30,12 @@ export {
 } from './packManager';
 
 export {
+  MIN_RUSTED_CAR_MANHATTAN_TILES,
   WebGL2Renderer,
+  collectBiomeFloorProps,
   computeEnemyHpFillWidth,
   computeRenderCamera,
+  type BiomeFloorProp,
   type ViewportRect,
   type RendererDataResolvers,
 } from './webglRenderer';

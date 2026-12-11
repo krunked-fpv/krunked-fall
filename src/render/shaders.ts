@@ -20,6 +20,66 @@ export const FX_MODE_OVERDRIVE = 5;
 export const FX_MODE_SHADOW = 6;
 export const FX_MODE_GIB_GLOW = 7;
 
+/**
+ * Half-range lightmap scaling factor so the RGBA8 `lightFbo` preserves linear
+ * radiance headroom in `[0.0, 2.0]` under true additive `gl.blendFunc(ONE, ONE)`
+ * accumulation (full HDR `RGBA16F` bloom remains scoped to Wave 3).
+ */
+export const LIGHTMAP_RANGE = 2.0;
+
+export interface PointLightSample {
+  r: number;
+  g: number;
+  b: number;
+  intensity: number;
+  falloff: number;
+  flicker?: number;
+}
+
+/**
+ * Exact CPU mirror of `LIGHT_FS` + `gl.blendFunc(ONE, ONE)` + `LIGHTING_COMPOSITE_FS`
+ * (without neighbor bloom tap) used to verify additive lighting headroom in Node tests.
+ */
+export function evaluateDynamicLightComposite(
+  sceneRgb: readonly [number, number, number],
+  ambientRgb: readonly [number, number, number],
+  lights: readonly PointLightSample[],
+): [number, number, number] {
+  const invRange = 1 / LIGHTMAP_RANGE;
+  let accR = Math.max(0, Math.min(1, ambientRgb[0] * invRange));
+  let accG = Math.max(0, Math.min(1, ambientRgb[1] * invRange));
+  let accB = Math.max(0, Math.min(1, ambientRgb[2] * invRange));
+
+  for (const l of lights) {
+    const strength = Math.max(0, l.falloff) * Math.max(0, l.intensity) * (l.flicker ?? 1);
+    accR = Math.min(1, accR + l.r * strength * invRange);
+    accG = Math.min(1, accG + l.g * strength * invRange);
+    accB = Math.min(1, accB + l.b * strength * invRange);
+  }
+
+  const lightR = accR * LIGHTMAP_RANGE;
+  const lightG = accG * LIGHTMAP_RANGE;
+  const lightB = accB * LIGHTMAP_RANGE;
+
+  const baseR = Math.max(0.42, Math.min(1.58, lightR));
+  const baseG = Math.max(0.42, Math.min(1.58, lightG));
+  const baseB = Math.max(0.42, Math.min(1.58, lightB));
+
+  const overR = Math.max(0, lightR - 1.06);
+  const overG = Math.max(0, lightG - 1.06);
+  const overB = Math.max(0, lightB - 1.06);
+
+  let r = sceneRgb[0] * baseR + overR * (0.10 + 0.28 * sceneRgb[0]);
+  let g = sceneRgb[1] * baseG + overG * (0.10 + 0.28 * sceneRgb[1]);
+  let b = sceneRgb[2] * baseB + overB * (0.10 + 0.28 * sceneRgb[2]);
+
+  const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+  r = Math.max(0, Math.min(1, luma + (r - luma) * 1.08));
+  g = Math.max(0, Math.min(1, luma + (g - luma) * 1.08));
+  b = Math.max(0, Math.min(1, luma + (b - luma) * 1.08));
+  return [r, g, b];
+}
+
 export interface CompiledProgram {
   program: WebGLProgram;
   uniforms: Record<string, WebGLUniformLocation | null>;
@@ -121,14 +181,14 @@ void main() {
     float caustic = pow(max(0.0, sin(vWorldPos.x * 0.25 + uTime * 2.8) * cos(vWorldPos.y * 0.25 - uTime * 2.1)), 3.0);
     col.rgb += vec3(0.18, 0.34, 0.42) * caustic;
   }
-  // Boss Phase 2 overdrive & glowing eye pulse (sh_eyeglow parity)
+  // Boss Phase 2 overdrive & glowing highlight pulse (warm-neutral so boss hues stay cohesive)
   else if (mode == 5) {
-    float pulse = 0.5 + 0.5 * sin(uTime * 10.0 + vWorldPos.y * 0.25);
+    float pulse = 0.5 + 0.5 * sin(uTime * 9.0 + vWorldPos.y * 0.22);
     float lum = dot(tex.rgb, vec3(0.3, 0.59, 0.11));
     if (lum > 0.68) {
-      col.rgb = mix(col.rgb, vec3(1.0, 0.85, 0.95), 0.35 * pulse);
-    } else {
-      col.rgb += vec3(0.16, 0.02, 0.12) * pulse;
+      col.rgb = mix(col.rgb, vec3(1.0, 0.92, 0.80), 0.28 * pulse);
+    } else if (lum > 0.18) {
+      col.rgb += vec3(0.09, 0.04, 0.02) * pulse;
     }
   }
   // Overkill gib bright edge spark (sh_sprite_split parity)
@@ -234,7 +294,8 @@ void main() {
     flicker = 0.92 + 0.08 * sin(uTime * 14.0 + vExtra.y * 19.3) * cos(uTime * 7.3 + vExtra.y);
   }
   float strength = falloff * vColor.a * flicker;
-  outColor = vec4(vColor.rgb * strength, strength);
+  // Encoded at 0.5x range (LIGHTMAP_RANGE = 2.0) and accumulated via gl.blendFunc(ONE, ONE)
+  outColor = vec4(vColor.rgb * (strength * 0.5), strength * 0.5);
 }
 `;
 
@@ -253,24 +314,24 @@ out vec4 outColor;
 
 void main() {
   vec4 scene = texture(uSceneTex, vUV);
-  vec4 light = texture(uLightTex, vUV);
+  vec3 lightRgb = texture(uLightTex, vUV).rgb * 2.0;
 
-  // Crisp selective pixel-emissive bloom from bright hot light sources (muzzle/lava/Bifrost/projectiles)
+  // Gentle selective pixel-emissive halo from bright pooled light sources (full HDR bloom in Wave 3)
   vec2 texel = vec2(1.0 / 640.0, 1.0 / 360.0);
-  vec3 bloom = max(texture(uLightTex, vUV + vec2(texel.x * 2.0, 0.0)).rgb - vec3(1.05), vec3(0.0))
-             + max(texture(uLightTex, vUV - vec2(texel.x * 2.0, 0.0)).rgb - vec3(1.05), vec3(0.0))
-             + max(texture(uLightTex, vUV + vec2(0.0, texel.y * 2.0)).rgb - vec3(1.05), vec3(0.0))
-             + max(texture(uLightTex, vUV - vec2(0.0, texel.y * 2.0)).rgb - vec3(1.05), vec3(0.0));
-  bloom *= 0.14;
+  vec3 bloom = max(texture(uLightTex, vUV + vec2(texel.x * 2.0, 0.0)).rgb * 2.0 - vec3(1.22), vec3(0.0))
+             + max(texture(uLightTex, vUV - vec2(texel.x * 2.0, 0.0)).rgb * 2.0 - vec3(1.22), vec3(0.0))
+             + max(texture(uLightTex, vUV + vec2(0.0, texel.y * 2.0)).rgb * 2.0 - vec3(1.22), vec3(0.0))
+             + max(texture(uLightTex, vUV - vec2(0.0, texel.y * 2.0)).rgb * 2.0 - vec3(1.22), vec3(0.0));
+  bloom *= 0.07;
 
-  // Punchy heavy-metal shadow contrast while preserving crisp silhouette readability
-  vec3 baseLight = clamp(light.rgb, vec3(0.36), vec3(2.15));
-  vec3 overbright = max(light.rgb - vec3(1.0), vec3(0.0));
-  vec3 lit = scene.rgb * baseLight + overbright * (0.34 + 0.60 * scene.rgb) + bloom;
+  // Brighten lit focal pools warmly without lifting pitch-dark 1px pixel-art ink outlines
+  vec3 baseLight = clamp(lightRgb, vec3(0.42), vec3(1.58));
+  vec3 overbright = max(lightRgb - vec3(1.06), vec3(0.0));
+  vec3 lit = scene.rgb * baseLight + overbright * (0.10 + 0.28 * scene.rgb) + bloom;
 
-  // Subtle vibrant heavy-metal S-curve contrast & saturation lift
+  // Subtle vibrant saturation lift
   vec3 luma = vec3(dot(lit, vec3(0.299, 0.587, 0.114)));
-  lit = mix(luma, lit, 1.10);
+  lit = mix(luma, lit, 1.08);
   lit = clamp(lit, vec3(0.0), vec3(1.0));
   outColor = vec4(lit, 1.0);
 }

@@ -720,6 +720,62 @@ function makeGoldenVariant(surf) {
   return out;
 }
 
+/**
+ * Nearest-neighbor rescale preserving hard binary alpha for slight integer-grid
+ * calibration (used when gently enlarging the 56x38 Bifrost ring to 88x60
+ * without bloating interior dark stone cracks).
+ */
+function scaleNearestBinary(surf, targetW, targetH) {
+  const out = createSurface(targetW, targetH);
+  const scaleX = surf.width / targetW;
+  const scaleY = surf.height / targetH;
+  for (let ty = 0; ty < targetH; ty++) {
+    const sy = Math.min(surf.height - 1, Math.floor((ty + 0.5) * scaleY));
+    for (let tx = 0; tx < targetW; tx++) {
+      const sx = Math.min(surf.width - 1, Math.floor((tx + 0.5) * scaleX));
+      const sOff = (sy * surf.width + sx) * 4;
+      if (surf.data[sOff + 3] < ALPHA_CUTOFF) continue;
+      const dOff = (ty * targetW + tx) * 4;
+      out.data[dOff] = surf.data[sOff];
+      out.data[dOff + 1] = surf.data[sOff + 1];
+      out.data[dOff + 2] = surf.data[sOff + 2];
+      out.data[dOff + 3] = 255;
+    }
+  }
+  return out;
+}
+
+/**
+ * Generates a subtle emissive pulse variant affecting only opaque pixels matching
+ * `matchesHue(h, s, l)`, keeping carved dark stone and 1 px ink outlines fixed.
+ */
+function makeHuePulseFrame(surf, matchesHue, lumDelta, satMult = 1.08, hueDelta = 0) {
+  const out = createSurface(surf.width, surf.height);
+  for (let i = 0; i < surf.data.length; i += 4) {
+    if (surf.data[i + 3] < ALPHA_CUTOFF) continue;
+    const r = surf.data[i];
+    const g = surf.data[i + 1];
+    const b = surf.data[i + 2];
+    const [h, s, l] = rgbToHsl(r, g, b);
+    if (matchesHue(h, s, l)) {
+      const [nr, ng, nb] = hslToRgb(
+        h + hueDelta,
+        Math.max(0, Math.min(1, s * satMult)),
+        Math.max(0.08, Math.min(0.95, l + lumDelta)),
+      );
+      out.data[i] = nr;
+      out.data[i + 1] = ng;
+      out.data[i + 2] = nb;
+    } else {
+      out.data[i] = r;
+      out.data[i + 1] = g;
+      out.data[i + 2] = b;
+    }
+    out.data[i + 3] = 255;
+  }
+  return out;
+}
+
 function makeShrineGlowFrame(surf) {
   const out = createSurface(surf.width, surf.height);
   for (let i = 0; i < surf.data.length; i += 4) {
@@ -925,6 +981,24 @@ function main() {
     hub_jotunn: wpGrid[1][5],
   };
 
+  // 7. Hub Stations & World Combat Props (256x144 logical grid, 4x2)
+  const hubPropsGrid = segmentGridByGutters(
+    loadLogicalGrid(inputDir, 'kf1x-hub-world-props.png', 256, 144),
+    2,
+    4,
+    'kf1x-hub-world-props',
+  );
+  const rawHubWorldProps = {
+    hub_bifrost_ring: hubPropsGrid[0][0],
+    hub_modifiers: hubPropsGrid[0][1],
+    hub_weapondex: hubPropsGrid[0][2],
+    hub_enemydex: hubPropsGrid[0][3],
+    hub_dummy: hubPropsGrid[1][0],
+    tile_crate: hubPropsGrid[1][1],
+    tile_crate_metal: hubPropsGrid[1][2],
+    prop_cactus: hubPropsGrid[1][3],
+  };
+
   // Collect atlas sprite definitions
   const spriteDefs = [];
   const frameEntries = [];
@@ -1006,12 +1080,11 @@ function main() {
     ['enemy_mushroom', 'rolypoly', { hueShift: -86, satMult: 1.38, lumMult: 1.06, tint: [176, 98, 228], tintMix: 0.44, preserveHotEyes: true }, false],
     ['enemy_mimic', 'rolypoly', { hueShift: 24, satMult: 1.45, lumMult: 1.1, tint: [222, 168, 58], tintMix: 0.42, preserveHotEyes: true }, false],
     ['enemy_robot', 'cyber_marauder', null, false],
-    ['enemy_trooper', 'cyber_marauder', { hueShift: 122, satMult: 1.12, tint: [86, 152, 232], tintMix: 0.38 }, false],
+    ['enemy_trooper', 'cyber_marauder', { hueShift: 92, satMult: 0.36, lumMult: 0.90, tint: [94, 118, 126], tintMix: 0.46, preserveHotEyes: true }, false],
     ['enemy_bomber', 'cyber_marauder', { hueShift: -88, satMult: 1.3, lumMult: 1.04, tint: [236, 98, 58], tintMix: 0.42 }, false],
     ['enemy_skeleton', 'skull_trooper', null, false],
     ['enemy_snowman', 'frost_construct', null, false],
     ['enemy_giant', 'frost_construct', { satMult: 0.32, lumMult: 0.86, tint: [148, 126, 108], tintMix: 0.42, preserveBrightLum: 0.96 }, false],
-    ['enemy_cactus', 'frost_construct', { hueShift: -72, satMult: 1.02, lumMult: 0.88, tint: [84, 178, 96], tintMix: 0.42, preserveBrightLum: 0.96 }, false],
     ['enemy_flier', 'security_drone', null, true],
   ];
   for (const [name, baseKey, paletteOpts, isFlier] of enemySpecs) {
@@ -1080,9 +1153,77 @@ function main() {
     const f1 = makeShrineGlowFrame(f0);
     addSprite(hubKey, [f0, f1], Math.floor(f0.width / 2), f0.height - 2);
   }
+
+  // Wave 1C Hub Stations & World Combat Props (from kf1x-hub-world-props.png)
+  // 1. Runic stone cyan-teal Bifrost portal ring (88x60, center pivot, gentle 4-frame pulse)
+  const bifrostBase = scaleNearestBinary(rawHubWorldProps.hub_bifrost_ring, 88, 60);
+  const isCyanVortex = (h, s, l) => h >= 165 && h <= 225 && s > 0.30 && l > 0.24;
+  const bifrostFrames = [
+    bifrostBase,
+    makeHuePulseFrame(bifrostBase, isCyanVortex, 0.05, 1.06, -3),
+    makeHuePulseFrame(bifrostBase, isCyanVortex, 0.10, 1.10, -6),
+    makeHuePulseFrame(bifrostBase, isCyanVortex, 0.04, 1.05, -2),
+  ];
+  addSprite('hub_bifrost_ring', bifrostFrames, 44, 30);
+
+  // 2. Runestone Modifiers Obelisk (30x42, feet pivot, gentle violet rune pulse)
+  const modifiersBase = scalePropNearestOutlineSafe(rawHubWorldProps.hub_modifiers, 30, 42);
+  const modifiersGlow = makeHuePulseFrame(
+    modifiersBase,
+    (h, s, l) => h >= 245 && h <= 315 && s > 0.35 && l > 0.30,
+    0.11,
+    1.12,
+  );
+  addSprite('hub_modifiers', [modifiersBase, modifiersGlow], 15, 40);
+
+  // 3. Arsenal Gunsmith Terminal + Weapon Rack (44x40, feet pivot, monitor gleam pulse)
+  const weapondexBase = scalePropNearestOutlineSafe(rawHubWorldProps.hub_weapondex, 44, 40);
+  const weapondexGlow = makeHuePulseFrame(
+    weapondexBase,
+    (h, s, l) => h >= 165 && h <= 215 && s > 0.22 && l > 0.28,
+    0.09,
+    1.14,
+  );
+  addSprite('hub_weapondex', [weapondexBase, weapondexGlow], 22, 38);
+
+  // 4. Bestiary Crimson Holographic Skull Console (28x44, feet pivot, holo pulse)
+  const enemydexBase = scalePropNearestOutlineSafe(rawHubWorldProps.hub_enemydex, 28, 44);
+  const enemydexGlow = makeHuePulseFrame(
+    enemydexBase,
+    (h, s, l) => (h <= 18 || h >= 338) && s > 0.35 && l > 0.28,
+    0.09,
+    1.10,
+  );
+  addSprite('hub_enemydex', [enemydexBase, enemydexGlow], 14, 42);
+
+  // 5. Viking Straw Training Dummy (28x40, feet pivot)
+  const dummyBase = scalePropNearestOutlineSafe(rawHubWorldProps.hub_dummy, 28, 40);
+  addSprite('hub_dummy', [dummyBase], 14, 38);
+
+  // 6. Wooden Supply Crate (22x22, feet pivot)
+  const woodCrate = scalePropNearestOutlineSafe(rawHubWorldProps.tile_crate, 22, 22);
+  addSprite('tile_crate', [woodCrate], 11, 20);
+
+  // 7. Armored Military Hazard-Stripe Cover Crate (26x22, feet pivot)
+  const metalCrate = scalePropNearestOutlineSafe(rawHubWorldProps.tile_crate_metal, 26, 22);
+  addSprite('tile_crate_metal', [metalCrate], 13, 20);
+
+  // 8. Chunky Dusty Olive-Green Saguaro Cactus (22x29 prop + 4-frame enemy_cactus strip)
+  const cactusBase = scalePropNearestOutlineSafe(rawHubWorldProps.prop_cactus, 22, 29);
+  addSprite('prop_cactus', [cactusBase], 11, 28);
+  addSprite(
+    'enemy_cactus',
+    makeShiftStrip(cactusBase, 24, 32, 31, [[0, 0], [0, -1], [0, 0], [1, 0]]),
+    12,
+    31,
+  );
+
   console.log(
     `  props/hub: car=${car.width}x${car.height}, chest=${chestClosed.width}x${chestClosed.height}, barrel=${barrel.width}x${barrel.height}, ` +
-      `loki=${rawProps.hub_loki.width}x${rawProps.hub_loki.height}, ygg=${rawProps.hub_yggdrasil.width}x${rawProps.hub_yggdrasil.height}, jotunn=${rawProps.hub_jotunn.width}x${rawProps.hub_jotunn.height}`,
+      `loki=${rawProps.hub_loki.width}x${rawProps.hub_loki.height}, ygg=${rawProps.hub_yggdrasil.width}x${rawProps.hub_yggdrasil.height}, jotunn=${rawProps.hub_jotunn.width}x${rawProps.hub_jotunn.height}, ` +
+      `bifrost=${bifrostBase.width}x${bifrostBase.height}, mod=${modifiersBase.width}x${modifiersBase.height}, wepdex=${weapondexBase.width}x${weapondexBase.height}, ` +
+      `enemydex=${enemydexBase.width}x${enemydexBase.height}, dummy=${dummyBase.width}x${dummyBase.height}, crate=${woodCrate.width}x${woodCrate.height}, ` +
+      `metalCrate=${metalCrate.width}x${metalCrate.height}, cactus=${cactusBase.width}x${cactusBase.height}`,
   );
 
   // Pack atlas page 0 with 2 px transparent gutter between all rects

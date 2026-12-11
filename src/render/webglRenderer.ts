@@ -36,6 +36,7 @@ import {
   type SimState,
   type SkinDef,
   type SkinId,
+  type TileMapState,
   type WeaponDef,
   type WeaponInstance,
 } from '../contracts/index';
@@ -55,6 +56,7 @@ import {
   FX_MODE_OVERDRIVE,
   FX_MODE_SHADOW,
   FX_MODE_WATER,
+  LIGHTMAP_RANGE,
   createShaderSuite,
   type ShaderSuite,
 } from './shaders';
@@ -184,13 +186,155 @@ interface DecalStamp {
 
 const MAX_PERSISTENT_NON_BLOOD_DECALS = 256;
 
-// Single source of truth for Hub courtyard brazier tile coordinates (bowls + Pass 5 lights)
+// Single source of truth for Hub courtyard brazier tile coordinates (bowls + Pass 5 lights).
+// Upper pair sits symmetrically 5.5 tiles outward from the Runic Bifrost center (tx = 17.5).
 const HUB_BRAZIER_TILES: readonly (readonly [number, number])[] = [
-  [13.8, 4.6],
-  [21.2, 4.6],
+  [12.0, 5.2],
+  [23.0, 5.2],
   [6.8, 17.5],
   [29.5, 17.5],
 ];
+
+export const MIN_RUSTED_CAR_MANHATTAN_TILES = 6;
+
+export interface BiomeFloorProp {
+  tx: number;
+  ty: number;
+  x: number;
+  y: number;
+  key: string;
+  alpha: number;
+  tall: boolean;
+}
+
+/**
+ * Deterministically collects scenic biome props across the full map once per room
+ * so camera scrolling never pops props and multi-tile `prop_rusted_car` wrecks
+ * stay separated by at least `MIN_RUSTED_CAR_MANHATTAN_TILES` tiles.
+ */
+export function collectBiomeFloorProps(
+  map: TileMapState,
+  artFamily: BiomeArtFamily,
+  isHub: boolean,
+): BiomeFloorProp[] {
+  // Keep the Three-Rock Hub flagstones crisp & unobstructed (zero white snow-drift smudges)
+  if (isHub || artFamily === 'hub') return [];
+
+  const ts = map.tileSize || TILE_SIZE;
+  const isFloor = (tx: number, ty: number): boolean => {
+    if (tx < 1 || ty < 1 || tx >= map.width - 1 || ty >= map.height - 1) return false;
+    return (map.tiles[ty * map.width + tx] as TileKind) === TileKind.Floor;
+  };
+  const isSolid = (tx: number, ty: number): boolean => {
+    if (tx < 0 || ty < 0 || tx >= map.width || ty >= map.height) return true;
+    const tk = map.tiles[ty * map.width + tx] as TileKind;
+    return tk === TileKind.WallDestructible || tk === TileKind.WallBedrock;
+  };
+  const hasWallOrCrateNearby = (tx: number, ty: number): boolean =>
+    !isFloor(tx, ty - 1) || !isFloor(tx, ty + 1) || !isFloor(tx - 1, ty) || !isFloor(tx + 1, ty);
+  const canFitRustedCar = (tx: number, ty: number): boolean => {
+    for (let dy = -1; dy <= 0; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (!isFloor(tx + dx, ty + dy)) return false;
+      }
+    }
+    return !isSolid(tx - 1, ty + 1) && !isSolid(tx, ty + 1) && !isSolid(tx + 1, ty + 1);
+  };
+
+  const out: BiomeFloorProp[] = [];
+  const cars: Array<{ tx: number; ty: number }> = [];
+  const tallProps: Array<{ tx: number; ty: number }> = [];
+  const isBossSized = map.width === 42 && map.height === 28;
+  const maxCars = isBossSized ? 2 : 3;
+  const maxCacti = 5;
+  let cactusCount = 0;
+
+  for (let ty = 2; ty < map.height - 2; ty++) {
+    const rowOffset = ty * map.width;
+    for (let tx = 2; tx < map.width - 2; tx++) {
+      if ((map.tiles[rowOffset + tx] as TileKind) !== TileKind.Floor) continue;
+      if (hasWallOrCrateNearby(tx, ty)) continue;
+      const wx = tx * ts + ts * 0.5;
+      const wy = ty * ts + ts * 0.5;
+      if (Math.hypot(wx - map.spawnX, wy - map.spawnY) < 76) continue;
+      if (Math.hypot(wx - map.exitX, wy - map.exitY) < 72) continue;
+      if (isBossSized && Math.abs(tx - 21) <= 5 && Math.abs(ty - 11) <= 5) continue;
+
+      const propHash = (((tx * 374761393) ^ (ty * 668265263) ^ 0x5bd1e995) >>> 0) % 1000;
+      let propKey: string | null = null;
+      let tall = false;
+
+      if (artFamily === 'jotunheim') {
+        if (propHash < 12) propKey = 'prop_snow_drift';
+        else if (propHash >= 994) propKey = 'prop_bone_fragments';
+      } else if (artFamily === 'darkcity') {
+        if (propHash < 12 && cars.length < maxCars) {
+          propKey = 'prop_rusted_car';
+          tall = true;
+        } else if (propHash >= 12 && propHash < 21) {
+          propKey = 'prop_sewer_grate';
+        } else if (propHash >= 995) {
+          propKey = 'prop_tech_pad';
+        }
+      } else if (artFamily === 'forest') {
+        if (propHash < 14) propKey = 'prop_moss_cluster';
+        else if (propHash >= 995) propKey = 'prop_broken_pillar';
+      } else if (artFamily === 'sewer') {
+        if (propHash < 11) propKey = 'prop_sewer_grate';
+        else if (propHash < 18) propKey = 'prop_moss_cluster';
+      } else if (artFamily === 'helheim') {
+        if (propHash < 9) propKey = 'prop_skull_pile';
+        else if (propHash < 17) propKey = 'prop_bone_fragments';
+      } else if (artFamily === 'muspelheim') {
+        if (propHash < 10) propKey = 'prop_ember_vent';
+        else if (propHash >= 994) propKey = 'prop_skull_pile';
+      } else {
+        // canyon / desert (warm cohesive props only — omit cool-grey broken pillar blocks)
+        if (propHash < 8) propKey = 'prop_bone_fragments';
+        else if (propHash < 12) propKey = 'prop_skull_pile';
+        else if (propHash >= 988 && cars.length < maxCars) {
+          propKey = 'prop_rusted_car';
+          tall = true;
+        } else if (propHash >= 972 && propHash < 988 && cactusCount < maxCacti) {
+          propKey = 'prop_cactus';
+          tall = true;
+        }
+      }
+
+      if (!propKey) continue;
+
+      if (propKey === 'prop_rusted_car') {
+        if (Math.hypot(wx - map.spawnX, wy - map.spawnY) < 92) continue;
+        if (!canFitRustedCar(tx, ty)) continue;
+        if (cars.some((c) => Math.abs(tx - c.tx) + Math.abs(ty - c.ty) < MIN_RUSTED_CAR_MANHATTAN_TILES)) {
+          continue;
+        }
+        if (tallProps.some((p) => Math.abs(tx - p.tx) + Math.abs(ty - p.ty) < 4)) continue;
+        cars.push({ tx, ty });
+        tallProps.push({ tx, ty });
+      } else if (propKey === 'prop_cactus') {
+        if (Math.hypot(wx - map.spawnX, wy - map.spawnY) < 84) continue;
+        if (tallProps.some((p) => Math.abs(tx - p.tx) + Math.abs(ty - p.ty) < 5)) continue;
+        cactusCount++;
+        tallProps.push({ tx, ty });
+      } else if (out.some((p) => Math.abs(tx - p.tx) + Math.abs(ty - p.ty) < 3)) {
+        continue;
+      }
+
+      out.push({
+        tx,
+        ty,
+        x: wx,
+        y: tall ? ty * ts + ts - 2 : wy,
+        key: propKey,
+        alpha: propKey === 'prop_snow_drift' ? 0.85 : 1.0,
+        tall,
+      });
+    }
+  }
+
+  return out;
+}
 
 interface WeatherMote {
   x: number;
@@ -202,7 +346,7 @@ interface WeatherMote {
 
 interface YSortItem {
   sortY: number;
-  kind: 'player' | 'enemy' | 'pickup' | 'companion' | 'crystal';
+  kind: 'player' | 'enemy' | 'pickup' | 'companion' | 'crystal' | 'wall_row' | 'crate_row' | 'tall_prop';
   index: number;
 }
 
@@ -435,6 +579,7 @@ function inferEnemySpriteKey(enemy: EnemyState, def?: EnemyDef): string {
     return `boss_${enemy.bossId}_p${enemy.bossPhase}`;
   }
   const id = enemy.defId.toLowerCase();
+  if (id === 'training_dummy') return 'hub_dummy';
   if (id.includes('bear')) return 'enemy_bear';
   if (id.includes('walker') || id.includes('ganger')) return 'enemy_walker';
   if (id.includes('trooper') || id === 'bluebandit') return 'enemy_trooper';
@@ -495,7 +640,44 @@ export function computeRenderCamera(
   let camX = state.camera.prevX + (state.camera.x - state.camera.prevX) * a;
   let camY = state.camera.prevY + (state.camera.y - state.camera.prevY) * a;
   const zoom = Math.max(0.65, Math.min(1.6, state.camera.zoom || 1));
+  const viewW = LOGICAL_WIDTH / zoom;
   const viewH = LOGICAL_HEIGHT / zoom;
+
+  // Viewport-aware clamping to active playable room bounds so the camera never drifts far into dead bedrock
+  const map = state.map;
+  if (map && map.width > 0 && map.height > 0 && map.tiles.length >= map.width * map.height) {
+    const ts = map.tileSize || TILE_SIZE;
+    let minTx = map.width;
+    let maxTx = -1;
+    let minTy = map.height;
+    let maxTy = -1;
+    for (let ty = 0; ty < map.height; ty++) {
+      const rowOff = ty * map.width;
+      for (let tx = 0; tx < map.width; tx++) {
+        const tk = map.tiles[rowOff + tx] as TileKind;
+        if (tk !== TileKind.WallDestructible && tk !== TileKind.WallBedrock) {
+          if (tx < minTx) minTx = tx;
+          if (tx > maxTx) maxTx = tx;
+          if (ty < minTy) minTy = ty;
+          if (ty > maxTy) maxTy = ty;
+        }
+      }
+    }
+    if (maxTx >= minTx && maxTy >= minTy) {
+      const mapW = map.width * ts;
+      const mapH = map.height * ts;
+      const boundMinX = Math.max(0, (minTx - 1.5) * ts);
+      const boundMaxX = Math.min(mapW, (maxTx + 2.5) * ts);
+      const boundMinY = Math.max(0, (minTy - 2.0) * ts);
+      const boundMaxY = Math.min(mapH, (maxTy + 2.5) * ts);
+      const minCamX = boundMinX + viewW * 0.5;
+      const maxCamX = boundMaxX - viewW * 0.5;
+      camX = minCamX <= maxCamX ? Math.max(minCamX, Math.min(maxCamX, camX)) : (boundMinX + boundMaxX) * 0.5;
+      const minCamY = boundMinY + viewH * 0.5;
+      const maxCamY = boundMaxY - viewH * 0.5;
+      camY = minCamY <= maxCamY ? Math.max(minCamY, Math.min(maxCamY, camY)) : (boundMinY + boundMaxY) * 0.5;
+    }
+  }
 
   // Cinematic Boss Framing: gently bias render camera toward active boss (zero sim mutation!)
   // while clamping vertical pull so the player never slips behind bottom/top HUD chrome.
@@ -505,8 +687,16 @@ export function computeRenderCamera(
       const bx = boss.prevX + (boss.x - boss.prevX) * a;
       const by = boss.prevY + (boss.y - boss.prevY) * a - 28;
       const py = state.player.prevY + (state.player.y - state.player.prevY) * a;
+      const mapW = map ? map.width * (map.tileSize || TILE_SIZE) : 0;
+      const mapH = map ? map.height * (map.tileSize || TILE_SIZE) : 0;
       camX += Math.max(-64, Math.min(64, (bx - camX) * 0.24));
       camY += Math.max(-44, Math.min(32, (by - camY) * 0.28));
+      if (mapW > viewW) {
+        camX = Math.max(viewW * 0.5, Math.min(mapW - viewW * 0.5, camX));
+      }
+      if (mapH > viewH) {
+        camY = Math.max(viewH * 0.5, Math.min(mapH - viewH * 0.5, camY));
+      }
       const bottomSafeMargin = 38;
       const topSafeMargin = 48;
       const minCamY = py - (viewH * 0.5 - bottomSafeMargin);
@@ -570,8 +760,10 @@ export class WebGL2Renderer {
   private readonly titleProj = new Float32Array(16);
   private readonly shockwaveUniformData = new Float32Array(MAX_SHOCKWAVES * 4);
 
-  // Room tracking for automatic Decal FBO clearing
+  // Room tracking for automatic Decal FBO clearing & cached scenic props
   private lastRoomKey = '';
+  private cachedPropsRoomKey = '';
+  private cachedFloorProps: BiomeFloorProp[] = [];
   private decalWorldW = 1024;
   private decalWorldH = 1024;
   private frameCounter = 0;
@@ -1829,11 +2021,8 @@ export class WebGL2Renderer {
     const artFamily: BiomeArtFamily = resolveBiomeArtFamily(biomeId);
     const isCustomMode = this.packManager.getMode() === 'custom';
     const floorBiomeKey = isCustomMode ? `tile_floor_${biomeId}` : `tile_floor_${artFamily}`;
-    const wallBiomeKey = isCustomMode ? `tile_wall_${biomeId}` : `tile_wall_auto_${artFamily}`;
     const wallFaceBiomeKey = isCustomMode ? `tile_wall_face_${biomeId}` : `tile_wall_face_${artFamily}`;
-    const wallBrokenBiomeKey = `tile_wall_broken_${biomeId}`;
     const rubbleBiomeKey = `tile_rubble_${biomeId}`;
-    const bedrockBiomeKey = `tile_bedrock_${artFamily}`;
     const animFrame4 = Math.floor(timeSec * 5) % 4;
     const white = this.packManager.getWhitePixel();
 
@@ -1946,84 +2135,37 @@ export class WebGL2Renderer {
       }
     }
 
-    // 1A-bis. Rare Hand-Curated Biome Storytelling Floor Props (Zero Collision, Never Clutters Floor!)
-    const hasWallNearby = (tx: number, ty: number): boolean =>
-      isSolidWall(tx, ty - 1) ||
-      isSolidWall(tx, ty + 1) ||
-      isSolidWall(tx - 1, ty) ||
-      isSolidWall(tx + 1, ty);
-    for (let ty = minTy; ty <= maxTy; ty++) {
-      const rowOffset = ty * map.width;
-      for (let tx = minTx; tx <= maxTx; tx++) {
-        if ((map.tiles[rowOffset + tx] as TileKind) !== TileKind.Floor) continue;
-        // Skip tiles adjacent to walls or crates so floor props breathe cleanly in open spaces
-        if (hasWallNearby(tx, ty)) continue;
-        const propHash = (((tx * 374761393) ^ (ty * 668265263) ^ 0x5bd1e995) >>> 0) % 1000;
-        const wx = tx * ts + ts * 0.5;
-        const wy = ty * ts + ts * 0.5;
-        // Keep clear of spawn, exit, and boss arena center!
-        if (Math.hypot(wx - map.spawnX, wy - map.spawnY) < 56) continue;
-        if (Math.hypot(wx - map.exitX, wy - map.exitY) < 64) continue;
-        if (state.screenMode === 'hub') {
-          // Hub: only subtle rare mossy tufts & occasional soft snow wisps near edges
-          if (propHash >= 14 && propHash < 992) continue;
-        }
-
-        let propKey: string | null = null;
-        if (artFamily === 'hub') {
-          if (propHash < 10) propKey = 'prop_snow_drift';
-          else if (propHash >= 992) propKey = 'prop_moss_cluster';
-        } else if (artFamily === 'jotunheim') {
-          if (propHash < 14) propKey = 'prop_snow_drift';
-          else if (propHash >= 994) propKey = 'prop_bone_fragments';
-        } else if (artFamily === 'darkcity') {
-          if (propHash < 4) propKey = 'prop_rusted_car';
-          else if (propHash < 14) propKey = 'prop_sewer_grate';
-          else if (propHash >= 995) propKey = 'prop_tech_pad';
-        } else if (artFamily === 'forest') {
-          if (propHash < 16) propKey = 'prop_moss_cluster';
-          else if (propHash >= 994) propKey = 'prop_broken_pillar';
-        } else if (artFamily === 'sewer') {
-          if (propHash < 12) propKey = 'prop_sewer_grate';
-          else if (propHash < 20) propKey = 'prop_moss_cluster';
-        } else if (artFamily === 'helheim') {
-          if (propHash < 10) propKey = 'prop_skull_pile';
-          else if (propHash < 20) propKey = 'prop_bone_fragments';
-        } else if (artFamily === 'muspelheim') {
-          if (propHash < 10) propKey = 'prop_ember_vent';
-          else if (propHash >= 994) propKey = 'prop_skull_pile';
-        } else {
-          // canyon / desert
-          if (propHash < 9) propKey = 'prop_bone_fragments';
-          else if (propHash < 14) propKey = 'prop_skull_pile';
-          else if (propHash >= 996) propKey = 'prop_rusted_car';
-          else if (propHash >= 991) propKey = 'prop_broken_pillar';
-        }
-
-        if (propKey) {
-          const psp = this.packManager.resolveBuiltinSprite(propKey, 0);
-          batch.drawSprite(
-            psp.pageTexture,
-            wx,
-            wy,
-            psp.width,
-            psp.height,
-            psp.originX,
-            psp.originY,
-            1,
-            1,
-            0,
-            psp.u0,
-            psp.v0,
-            psp.u1,
-            psp.v1,
-            1,
-            1,
-            1,
-            propKey === 'prop_snow_drift' ? 0.92 : 0.96,
-          );
-        }
-      }
+    // 1A-bis. Cached Deterministic Flat Biome Storytelling Props (tall cars/cacti Y-sort in Pass 4)
+    const propsRoomKey = `${this.lastRoomKey}|${state.seed}|${state.currentNodeId}|${state.screenMode}|${artFamily}|${map.width}x${map.height}`;
+    if (this.cachedPropsRoomKey !== propsRoomKey) {
+      this.cachedPropsRoomKey = propsRoomKey;
+      this.cachedFloorProps = collectBiomeFloorProps(map, artFamily, state.screenMode === 'hub');
+    }
+    for (let i = 0; i < this.cachedFloorProps.length; i++) {
+      const prop = this.cachedFloorProps[i];
+      if (prop.tall) continue;
+      if (prop.tx < minTx - 1 || prop.tx > maxTx + 1 || prop.ty < minTy - 1 || prop.ty > maxTy + 1) continue;
+      const psp = this.packManager.resolveBuiltinSprite(prop.key, 0);
+      batch.drawSprite(
+        psp.pageTexture,
+        prop.x,
+        prop.y,
+        psp.width,
+        psp.height,
+        psp.originX,
+        psp.originY,
+        1,
+        1,
+        0,
+        psp.u0,
+        psp.v0,
+        psp.u1,
+        psp.v1,
+        1,
+        1,
+        1,
+        prop.alpha,
+      );
     }
 
     // 1B. Composite Persistent Floor Decals (Blood, Blast Craters, Shell Casings) OVER floors!
@@ -2044,7 +2186,9 @@ export class WebGL2Renderer {
       1,
     );
 
-    // 1C. 3D-Extruded 16-State Autotiled Seamless Walls (12px Tall South Faces!) & 2.5D Crates
+    // 1C. 3D-Extruded Exposed South Wall Cliff Faces (12px tall).
+    // Raised 12px wall-cap roofs, crack overlays & 2.5D CoverCrates Y-sort cleanly in Pass 4
+    // so chests, pickups, turrets & enemies behind a south wall NEVER float on top of its roof!
     const wallDepth = 12;
     for (let ty = minTy; ty <= maxTy; ty++) {
       const rowOffset = ty * map.width;
@@ -2052,205 +2196,47 @@ export class WebGL2Renderer {
       for (let tx = minTx; tx <= maxTx; tx++) {
         const idx = rowOffset + tx;
         const kind = map.tiles[idx] as TileKind;
+        if (kind !== TileKind.WallDestructible && kind !== TileKind.WallBedrock) continue;
+        if (isSolidWall(tx, ty + 1)) continue;
         const wx = tx * ts;
         const tileHash = ((tx * 73856093) ^ (ty * 19349663)) >>> 0;
-
-        if (kind === TileKind.CoverCrate) {
-          const crateVariant = tileHash % 5 === 0 ? 1 : 0; // 20% rusted explosive barrels, 80% iron-bound Norse crates
-          const crate =
-            crateVariant === 1 && this.packManager.getMode() !== 'custom'
-              ? this.packManager.resolveSpriteWithFallback('prop_barrel', 'tile_crate', 1)
-              : this.packManager.resolveSprite('tile_crate', crateVariant);
-          batch.drawSprite(
-            crate.pageTexture,
-            wx + ts * 0.5,
-            wy + ts - 2,
-            crate.width,
-            crate.height,
-            crate.originX,
-            crate.originY,
-            1,
-            1,
-            0,
-            crate.u0,
-            crate.v0,
-            crate.u1,
-            crate.v1,
-            1,
-            1,
-            1,
+        const faceProbe = this.packManager.resolveSpriteWithFallback(wallFaceBiomeKey, 'tile_wall_face', 0);
+        const faceIdx = faceProbe.frameCount > 1 ? tileHash % faceProbe.frameCount : 0;
+        const face = this.packManager.resolveSpriteWithFallback(wallFaceBiomeKey, 'tile_wall_face', faceIdx);
+        if (face.sourcePack === 'custom') {
+          const fScale = kind === TileKind.WallBedrock ? 0.84 : 1.0;
+          batch.drawQuad(
+            face.pageTexture,
+            wx,
+            wy + ts - wallDepth,
+            ts,
+            wallDepth,
+            face.u0,
+            face.v0,
+            face.u1,
+            face.v1,
+            0.92 * fScale,
+            0.92 * fScale,
+            0.96 * fScale,
             1,
           );
-          continue;
-        }
-
-        if (kind === TileKind.WallDestructible || kind === TileKind.WallBedrock) {
-          const nWall = isSolidWall(tx, ty - 1);
-          const eWall = isSolidWall(tx + 1, ty);
-          const sWall = isSolidWall(tx, ty + 1);
-          const wWall = isSolidWall(tx - 1, ty);
-          const autoMask = (nWall ? 1 : 0) | (eWall ? 2 : 0) | (sWall ? 4 : 0) | (wWall ? 8 : 0);
-
-          // South 12px tall 3D front face when exposed above walkable ground
-          if (!sWall) {
-            const faceProbe = this.packManager.resolveSpriteWithFallback(wallFaceBiomeKey, 'tile_wall_face', 0);
-            const faceIdx = faceProbe.frameCount > 1 ? tileHash % faceProbe.frameCount : 0;
-            const face = this.packManager.resolveSpriteWithFallback(wallFaceBiomeKey, 'tile_wall_face', faceIdx);
-            if (face.sourcePack === 'custom') {
-              const fScale = kind === TileKind.WallBedrock ? 0.86 : 1.0;
-              batch.drawQuad(
-                face.pageTexture,
-                wx,
-                wy + ts - wallDepth,
-                ts,
-                wallDepth,
-                face.u0,
-                face.v0,
-                face.u1,
-                face.v1,
-                0.92 * fScale,
-                0.92 * fScale,
-                0.96 * fScale,
-                1,
-              );
-            } else {
-              const bScale = kind === TileKind.WallBedrock ? 0.88 : 1.0;
-              batch.drawQuad(
-                face.pageTexture,
-                wx,
-                wy + ts - wallDepth,
-                ts,
-                wallDepth,
-                face.u0,
-                face.v0,
-                face.u1,
-                face.v1,
-                subFloorTint[0] * bScale,
-                subFloorTint[1] * bScale,
-                subFloorTint[2] * bScale,
-                1,
-              );
-            }
-          }
-
-          // Top cap raised 12px for dramatic 2.5D top-down depth!
-          // Deep interior bedrock renders seamless void/cliff rock; exposed edges use full 16-state autotiling!
-          if (!isCustomMode) {
-            const useBedrockFill = kind === TileKind.WallBedrock && autoMask === 15;
-            const topSp = useBedrockFill
-              ? this.packManager.resolveBuiltinSprite(bedrockBiomeKey, 0)
-              : this.packManager.resolveBuiltinSprite(wallBiomeKey, autoMask);
-            const bScale = kind === TileKind.WallBedrock && !useBedrockFill ? 0.86 : 1.0;
-            batch.drawQuad(
-              topSp.pageTexture,
-              wx,
-              wy - wallDepth,
-              ts,
-              ts,
-              topSp.u0,
-              topSp.v0,
-              topSp.u1,
-              topSp.v1,
-              subFloorTint[0] * bScale,
-              subFloorTint[1] * bScale,
-              subFloorTint[2] * bScale,
-              1,
-            );
-          } else {
-            const topProbe = this.packManager.resolveSpriteWithFallback(wallBiomeKey, 'tile_wall', 0);
-            let wallFrameIdx = 0;
-            if (topProbe.sourcePack === 'custom' && topProbe.frameCount > 1) {
-              if (biomeId === 'darkcity') {
-                const texturedDarkcity = [0, 2, 6, 7];
-                wallFrameIdx = texturedDarkcity[tileHash % texturedDarkcity.length] % topProbe.frameCount;
-              } else {
-                wallFrameIdx = 1 + (tileHash % Math.min(6, topProbe.frameCount - 1));
-              }
-            }
-            const topSp =
-              topProbe.sourcePack === 'custom' && topProbe.frameCount > 1
-                ? this.packManager.resolveSpriteWithFallback(wallBiomeKey, 'tile_wall', wallFrameIdx)
-                : topProbe;
-            const topR = kind === TileKind.WallBedrock ? 0.92 : 1.08;
-            const topG = kind === TileKind.WallBedrock ? 0.95 : 1.08;
-            const topB = kind === TileKind.WallBedrock ? 1.02 : 1.12;
-            batch.drawQuad(
-              topSp.pageTexture,
-              wx,
-              wy - wallDepth,
-              ts,
-              ts,
-              topSp.u0,
-              topSp.v0,
-              topSp.u1,
-              topSp.v1,
-              topR,
-              topG,
-              topB,
-              1,
-            );
-            if (!sWall) {
-              batch.drawQuad(
-                white.pageTexture,
-                wx,
-                wy - wallDepth + ts - 1,
-                ts,
-                1,
-                white.u0,
-                white.v0,
-                white.u1,
-                white.v1,
-                0.72,
-                0.78,
-                0.90,
-                0.28,
-              );
-            }
-          }
-
-          // Progressive crack overlays at <66% and <33% HP
-          if (kind === TileKind.WallDestructible) {
-            const maxHp = map.tileMaxHp[idx];
-            const hp = map.tileHp[idx];
-            if (maxHp > 0 && hp < maxHp) {
-              const ratio = hp / maxHp;
-              if (ratio < 0.66) {
-                const crackProbe = this.packManager.resolveSpriteWithFallback(
-                  wallBrokenBiomeKey,
-                  'tile_wall_broken',
-                  0,
-                );
-                const crackFrame =
-                  crackProbe.sourcePack === 'custom'
-                    ? ratio < 0.33
-                      ? Math.min(3, Math.max(0, crackProbe.frameCount - 1))
-                      : Math.min(1, Math.max(0, crackProbe.frameCount - 1))
-                    : ratio < 0.33
-                      ? 1
-                      : 0;
-                const crackSp = this.packManager.resolveSpriteWithFallback(
-                  wallBrokenBiomeKey,
-                  'tile_wall_broken',
-                  crackFrame,
-                );
-                batch.drawQuad(
-                  crackSp.pageTexture,
-                  wx,
-                  wy - wallDepth,
-                  ts,
-                  ts,
-                  crackSp.u0,
-                  crackSp.v0,
-                  crackSp.u1,
-                  crackSp.v1,
-                  1.02,
-                  1.02,
-                  1.02,
-                  1,
-                );
-              }
-            }
-          }
+        } else {
+          const bScale = kind === TileKind.WallBedrock ? 0.86 : 1.0;
+          batch.drawQuad(
+            face.pageTexture,
+            wx,
+            wy + ts - wallDepth,
+            ts,
+            wallDepth,
+            face.u0,
+            face.v0,
+            face.u1,
+            face.v1,
+            subFloorTint[0] * bScale,
+            subFloorTint[1] * bScale,
+            subFloorTint[2] * bScale,
+            1,
+          );
         }
       }
     }
@@ -2357,7 +2343,7 @@ export class WebGL2Renderer {
       const wu = (white.u0 + white.u1) * 0.5;
       const wv = (white.v0 + white.v1) * 0.5;
 
-      // Ground Norse tech-rune sanctuary pad under spawn point
+      // Ground Norse tech-rune sanctuary pad under spawn point (crisp integer 1.0 scale)
       const spawnPad = this.packManager.resolveBuiltinSprite('prop_tech_pad', 0);
       batch.drawSprite(
         spawnPad.pageTexture,
@@ -2367,8 +2353,8 @@ export class WebGL2Renderer {
         spawnPad.height,
         spawnPad.originX,
         spawnPad.originY,
-        1.15,
-        1.15,
+        1,
+        1,
         0,
         spawnPad.u0,
         spawnPad.v0,
@@ -2406,13 +2392,14 @@ export class WebGL2Renderer {
           );
         }
 
-        // Monumental 128x128 Carved Stone Bifrost Rune Amphitheater in Built-In Mode at clean integer scale 1.0
+        // Crisp integer 1.0 Runic stone cyan-teal Bifrost portal ring with gentle 4-frame pulse
         if (item.id === 'bifrost' && !isCustomMode) {
-          const ringSp = this.packManager.resolveBuiltinSprite('hub_bifrost_ring', animFrame4);
+          const ringFrame = Math.floor(timeSec * 3.2) % 4;
+          const ringSp = this.packManager.resolveBuiltinSprite('hub_bifrost_ring', ringFrame);
           batch.drawSprite(
             ringSp.pageTexture,
             item.x,
-            item.y + 16,
+            item.y + 10,
             ringSp.width,
             ringSp.height,
             ringSp.originX,
@@ -2431,6 +2418,11 @@ export class WebGL2Renderer {
             near ? 0.14 : 0,
             FX_MODE_NORMAL,
           );
+          continue;
+        }
+
+        // Avoid double-drawing the static dummy underneath the live shootable `training_dummy` actor
+        if (item.id === 'training_dummy' && state.enemies.some((e) => e.defId === 'training_dummy' && e.hp > 0)) {
           continue;
         }
 
@@ -2546,7 +2538,7 @@ export class WebGL2Renderer {
 
     batch.begin(shaders.sprite, this.worldProj, timeSec, 'normal');
 
-    // Cast deep dramatic 3D wall drop shadows (10px South + 6px East projection!)
+    // Crisp grounded wall drop shadows hugging the floor (5px South + 4px East band)
     const minTx = Math.max(0, Math.floor(viewLeft / ts) - 1);
     const maxTx = Math.min(map.width - 1, Math.ceil((viewLeft + viewW) / ts) + 1);
     const minTy = Math.max(0, Math.floor(viewTop / ts) - 1);
@@ -2556,60 +2548,11 @@ export class WebGL2Renderer {
       const k = map.tiles[ty * map.width + tx] as TileKind;
       return k === TileKind.WallDestructible || k === TileKind.WallBedrock;
     };
-    for (let ty = minTy; ty <= maxTy; ty++) {
-      for (let tx = minTx; tx <= maxTx; tx++) {
-        const k = map.tiles[ty * map.width + tx] as TileKind;
-        if (k === TileKind.WallDestructible || k === TileKind.WallBedrock) {
-          if (ty + 1 < map.height && !isWallAt(tx, ty + 1)) {
-            batch.drawQuad(
-              white.pageTexture,
-              tx * ts + 2,
-              (ty + 1) * ts,
-              ts,
-              10,
-              white.u0,
-              white.v0,
-              white.u1,
-              white.v1,
-              0.01, 0.01, 0.04, 1.0, 0, FX_MODE_SHADOW,
-            );
-          }
-          if (tx + 1 < map.width && !isWallAt(tx + 1, ty)) {
-            batch.drawQuad(
-              white.pageTexture,
-              (tx + 1) * ts,
-              ty * ts - 4,
-              6,
-              ts + 8,
-              white.u0,
-              white.v0,
-              white.u1,
-              white.v1,
-              0.01, 0.01, 0.04, 1.0, 0, FX_MODE_SHADOW,
-            );
-          }
-        } else if (k === TileKind.CoverCrate) {
-          batch.drawQuad(
-            white.pageTexture,
-            tx * ts + 3,
-            ty * ts + 5,
-            ts,
-            ts - 1,
-            white.u0,
-            white.v0,
-            white.u1,
-            white.v1,
-            0.02, 0.01, 0.05, 1.0, 0, FX_MODE_SHADOW,
-          );
-        }
-      }
-    }
-
     const drawOvalShadow = (x: number, y: number, scaleX: number, scaleY: number) => {
       batch.drawSprite(
         shadowSp.pageTexture,
-        x + 2,
-        y + 3,
+        x + 1,
+        y + 2,
         shadowSp.width,
         shadowSp.height,
         shadowSp.originX,
@@ -2624,6 +2567,91 @@ export class WebGL2Renderer {
         0.02, 0.01, 0.05, 1.0, 0, FX_MODE_SHADOW,
       );
     };
+    const drawCenteredOvalShadow = (x: number, y: number, scaleX: number, scaleY: number) => {
+      batch.drawSprite(
+        shadowSp.pageTexture,
+        Math.round(x),
+        Math.round(y),
+        shadowSp.width,
+        shadowSp.height,
+        shadowSp.originX,
+        shadowSp.originY,
+        scaleX,
+        scaleY,
+        0,
+        shadowSp.u0,
+        shadowSp.v0,
+        shadowSp.u1,
+        shadowSp.v1,
+        0.02, 0.01, 0.05, 1.0, 0, FX_MODE_SHADOW,
+      );
+    };
+
+    for (let ty = minTy; ty <= maxTy; ty++) {
+      for (let tx = minTx; tx <= maxTx; tx++) {
+        const k = map.tiles[ty * map.width + tx] as TileKind;
+        if (k === TileKind.WallDestructible || k === TileKind.WallBedrock) {
+          const openS = ty + 1 < map.height && !isWallAt(tx, ty + 1);
+          const openE = tx + 1 < map.width && !isWallAt(tx + 1, ty);
+          if (openS) {
+            batch.drawQuad(
+              white.pageTexture,
+              tx * ts,
+              (ty + 1) * ts,
+              ts,
+              5,
+              white.u0,
+              white.v0,
+              white.u1,
+              white.v1,
+              0.01, 0.01, 0.04, 1.0, 0, FX_MODE_SHADOW,
+            );
+          }
+          if (openE) {
+            batch.drawQuad(
+              white.pageTexture,
+              (tx + 1) * ts,
+              ty * ts,
+              4,
+              ts,
+              white.u0,
+              white.v0,
+              white.u1,
+              white.v1,
+              0.01, 0.01, 0.04, 1.0, 0, FX_MODE_SHADOW,
+            );
+          }
+          if (openS && openE && !isWallAt(tx + 1, ty + 1)) {
+            batch.drawQuad(
+              white.pageTexture,
+              (tx + 1) * ts,
+              (ty + 1) * ts,
+              4,
+              5,
+              white.u0,
+              white.v0,
+              white.u1,
+              white.v1,
+              0.01, 0.01, 0.04, 1.0, 0, FX_MODE_SHADOW,
+            );
+          }
+        } else if (k === TileKind.CoverCrate) {
+          drawCenteredOvalShadow(tx * ts + ts * 0.5, (ty + 1) * ts - 1, 0.86, 0.44);
+        }
+      }
+    }
+
+    // Grounded elliptical contact shadows for tall scenic wasteland props (rusted cars & saguaro cacti)
+    for (let i = 0; i < this.cachedFloorProps.length; i++) {
+      const prop = this.cachedFloorProps[i];
+      if (!prop.tall) continue;
+      if (prop.tx < minTx - 2 || prop.tx > maxTx + 2 || prop.ty < minTy - 2 || prop.ty > maxTy + 2) continue;
+      if (prop.key === 'prop_rusted_car') {
+        drawCenteredOvalShadow(prop.x, prop.y, 1.85, 0.62);
+      } else {
+        drawCenteredOvalShadow(prop.x, prop.y, 0.64, 0.36);
+      }
+    }
 
     // True angled cast silhouette shadow (heavy-metal arcade directional sun shadow!)
     const drawSkewedShadow = (sp: ResolvedSprite, x: number, y: number, facing: number, scale = 1.0) => {
@@ -2654,7 +2682,7 @@ export class WebGL2Renderer {
     drawSkewedShadow(pSp, px, py, state.player.facing, 1.0);
     drawOvalShadow(px, py + 1, 0.95, 0.72);
 
-    // Enemies & Colossal Bosses skewed silhouette shadows!
+    // Enemies cast compact shadows; Bosses use a clean centered elliptical contact shadow anchored under their paws
     for (let i = 0; i < state.enemies.length; i++) {
       const e = state.enemies[i];
       const ex = this.interpCoord(e.prevX, e.x, alpha, pixelSnap);
@@ -2665,9 +2693,17 @@ export class WebGL2Renderer {
         ? (e.bossPhase === 2 ? bDef.spritePhase2Key : bDef.spritePhase1Key)
         : inferEnemySpriteKey(e, eDef);
       const eSp = this.packManager.resolveSprite(sKey, e.animFrame);
-      drawSkewedShadow(eSp, ex, ey, e.facing, 1.0);
-      const sc = e.isBoss ? Math.max(2.6, e.radius / 9) : Math.max(0.85, e.radius / 9);
-      drawOvalShadow(ex, ey + 2, sc, sc * 0.72);
+      if (e.isBoss) {
+        const sx = Math.max(2.1, (eSp.width * 0.72) / Math.max(8, shadowSp.width));
+        const sy = Math.max(0.95, Math.min(1.25, (e.radius * 0.62) / Math.max(6, shadowSp.height)));
+        drawCenteredOvalShadow(ex, ey - 1, sx, sy);
+      } else if (sKey === 'hub_dummy' || sKey === 'enemy_cactus') {
+        drawCenteredOvalShadow(ex, ey, 0.72, 0.42);
+      } else {
+        drawSkewedShadow(eSp, ex, ey, e.facing, 1.0);
+        const sc = Math.max(0.75, e.radius / 10);
+        drawOvalShadow(ex, ey + 1, sc, sc * 0.64);
+      }
     }
 
     // Hub Landmarks cast shadows
@@ -2720,7 +2756,7 @@ export class WebGL2Renderer {
       1,
       1,
       1,
-      0.54,
+      0.46,
     );
     batch.flush();
   }
@@ -2824,6 +2860,38 @@ export class WebGL2Renderer {
       count++;
     };
 
+    const map = state.map;
+    const ts = map.tileSize || TILE_SIZE;
+    const minTx = Math.max(0, Math.floor(viewLeft / ts) - 1);
+    const maxTx = Math.min(map.width - 1, Math.ceil((viewLeft + viewW) / ts) + 1);
+    const minTy = Math.max(0, Math.floor(viewTop / ts) - 2);
+    const maxTy = Math.min(map.height - 1, Math.ceil((viewTop + viewH) / ts) + 2);
+    for (let ty = minTy; ty <= maxTy; ty++) {
+      const rowOffset = ty * map.width;
+      let hasWall = false;
+      let hasCrate = false;
+      for (let tx = minTx; tx <= maxTx; tx++) {
+        const k = map.tiles[rowOffset + tx] as TileKind;
+        if (k === TileKind.WallDestructible || k === TileKind.WallBedrock) hasWall = true;
+        else if (k === TileKind.CoverCrate) hasCrate = true;
+        if (hasWall && hasCrate) break;
+      }
+      if (hasWall) {
+        // Raised 12px wall roofs overhang tile row `ty - 1`, so sorting at `ty * ts + 0.5`
+        // occludes chests, pickups, turrets & enemies standing behind them cleanly.
+        pushSort(ty * ts + 0.5, 'wall_row', ty);
+      }
+      if (hasCrate) {
+        pushSort((ty + 1) * ts - 1, 'crate_row', ty);
+      }
+    }
+    for (let i = 0; i < this.cachedFloorProps.length; i++) {
+      const prop = this.cachedFloorProps[i];
+      if (!prop.tall) continue;
+      if (prop.tx < minTx - 2 || prop.tx > maxTx + 2 || prop.ty < minTy - 2 || prop.ty > maxTy + 2) continue;
+      pushSort(prop.y, 'tall_prop', i);
+    }
+
     const playerY = this.interpCoord(state.player.prevY, state.player.y, alpha, pixelSnap);
     pushSort(playerY, 'player', 0);
 
@@ -2860,10 +2928,48 @@ export class WebGL2Renderer {
       this.ySortBuffer[j + 1].index = curIdx;
     }
 
-    // 4C. Render Y-Sorted Entities
+    // 4C. Render Y-Sorted Entities, 2.5D Wall-Cap Roofs, Cover Crates & Tall Wasteland Props
+    const biomeId = (map.biomeId || 'canyon').toLowerCase();
+    const artFamily: BiomeArtFamily = resolveBiomeArtFamily(biomeId);
+    const isCustomMode = this.packManager.getMode() === 'custom';
+    let subWallTint: readonly [number, number, number] = [1.0, 1.0, 1.0];
+    if (biomeId === 'desert') subWallTint = [1.14, 1.06, 0.90];
+    else if (biomeId === 'saltpan') subWallTint = [1.24, 1.20, 1.18];
+    else if (biomeId === 'mushroom') subWallTint = [1.18, 0.82, 1.22];
+    else if (biomeId === 'shrine') subWallTint = [1.15, 0.86, 1.06];
+    else if (biomeId === 'ashwastes' || biomeId === 'ash_wastes') subWallTint = [1.12, 1.12, 1.16];
+    else if (biomeId === 'lab') subWallTint = [0.92, 1.06, 1.18];
+
     for (let i = 0; i < count; i++) {
       const item = this.ySortBuffer[i];
-      if (item.kind === 'pickup') {
+      if (item.kind === 'wall_row') {
+        this.drawWallCapRow(batch, map, item.index, minTx, maxTx, biomeId, artFamily, isCustomMode, subWallTint);
+      } else if (item.kind === 'crate_row') {
+        this.drawCrateRow(batch, map, item.index, minTx, maxTx, artFamily, isCustomMode, state.screenMode === 'hub');
+      } else if (item.kind === 'tall_prop') {
+        const prop = this.cachedFloorProps[item.index];
+        const psp = this.packManager.resolveBuiltinSprite(prop.key, 0);
+        batch.drawSprite(
+          psp.pageTexture,
+          Math.round(prop.x),
+          Math.round(prop.y),
+          psp.width,
+          psp.height,
+          psp.originX,
+          psp.originY,
+          1,
+          1,
+          0,
+          psp.u0,
+          psp.v0,
+          psp.u1,
+          psp.v1,
+          1,
+          1,
+          1,
+          prop.alpha,
+        );
+      } else if (item.kind === 'pickup') {
         this.drawPickup(batch, state.pickups[item.index], timeSec);
       } else if (item.kind === 'companion') {
         this.drawCompanion(batch, state.companions[item.index], state, alpha, pixelSnap, timeSec);
@@ -2914,6 +3020,23 @@ export class WebGL2Renderer {
         col[0] * 0.4 + 0.6, col[1] * 0.4 + 0.6, col[2] * 0.4 + 0.6,
         pr.ethereal ? 0.68 : 1.0
       );
+      if (pr.owner === 'enemy' || pr.owner === 'frost') {
+        batch.drawQuad(
+          white.pageTexture,
+          Math.round(px) - 1,
+          Math.round(py) - 1,
+          2,
+          2,
+          white.u0,
+          white.v0,
+          white.u1,
+          white.v1,
+          1,
+          0.98,
+          0.95,
+          0.95,
+        );
+      }
     }
 
     // 4E. Directional Melee Slash Arc Ribbons (Additive bright crescent)
@@ -3078,17 +3201,28 @@ export class WebGL2Renderer {
                   : 50;
         if (
           this.packManager.getMode() !== 'custom' &&
-          this.packManager.isBuiltinRasterLoaded() &&
-          (item.id === 'loki' || item.id === 'jotunn_matic' || item.id === 'skill_tree')
+          this.packManager.isBuiltinRasterLoaded()
         ) {
-          const spKey =
-            item.id === 'loki'
-              ? 'hub_loki'
-              : item.id === 'jotunn_matic'
-                ? 'hub_jotunn'
-                : 'hub_yggdrasil';
-          const sp = this.packManager.resolveBuiltinSprite(spKey, 0);
-          heightOffset = Math.max(40, Math.round(sp.originY + 12));
+          if (item.id === 'bifrost') {
+            heightOffset = 30;
+          } else {
+            const spKey =
+              item.id === 'loki'
+                ? 'hub_loki'
+                : item.id === 'jotunn_matic'
+                  ? 'hub_jotunn'
+                  : item.id === 'skill_tree'
+                    ? 'hub_yggdrasil'
+                    : item.id === 'modifiers'
+                      ? 'hub_modifiers'
+                      : item.id === 'weapondex'
+                        ? 'hub_weapondex'
+                        : item.id === 'enemydex'
+                          ? 'hub_enemydex'
+                          : 'hub_dummy';
+            const sp = this.packManager.resolveBuiltinSprite(spKey, 0);
+            heightOffset = Math.max(38, Math.round(sp.originY + 9));
+          }
         }
         const labelY = Math.round(item.y - heightOffset);
         const measured = measurePixelText(text, scale);
@@ -3212,6 +3346,233 @@ export class WebGL2Renderer {
     }
 
     batch.flush();
+  }
+
+  private drawWallCapRow(
+    batch: SpriteBatch,
+    map: TileMapState,
+    ty: number,
+    minTx: number,
+    maxTx: number,
+    biomeId: string,
+    artFamily: BiomeArtFamily,
+    isCustomMode: boolean,
+    subFloorTint: readonly [number, number, number],
+  ): void {
+    const ts = map.tileSize || TILE_SIZE;
+    const wallDepth = 12;
+    const wy = ty * ts;
+    const rowOffset = ty * map.width;
+    const wallBiomeKey = isCustomMode ? `tile_wall_${biomeId}` : `tile_wall_auto_${artFamily}`;
+    const wallBrokenBiomeKey = `tile_wall_broken_${biomeId}`;
+    const bedrockBiomeKey = `tile_bedrock_${artFamily}`;
+    const white = this.packManager.getWhitePixel();
+    const isSolidWall = (tx: number, y: number): boolean => {
+      if (tx < 0 || y < 0 || tx >= map.width || y >= map.height) return true;
+      const tk = map.tiles[y * map.width + tx] as TileKind;
+      return tk === TileKind.WallDestructible || tk === TileKind.WallBedrock;
+    };
+
+    for (let tx = minTx; tx <= maxTx; tx++) {
+      const idx = rowOffset + tx;
+      const kind = map.tiles[idx] as TileKind;
+      if (kind !== TileKind.WallDestructible && kind !== TileKind.WallBedrock) continue;
+      const wx = tx * ts;
+      const tileHash = ((tx * 73856093) ^ (ty * 19349663)) >>> 0;
+      const nWall = isSolidWall(tx, ty - 1);
+      const eWall = isSolidWall(tx + 1, ty);
+      const sWall = isSolidWall(tx, ty + 1);
+      const wWall = isSolidWall(tx - 1, ty);
+      const autoMask = (nWall ? 1 : 0) | (eWall ? 2 : 0) | (sWall ? 4 : 0) | (wWall ? 8 : 0);
+
+      if (!isCustomMode) {
+        const useBedrockFill = kind === TileKind.WallBedrock && autoMask === 15;
+        const topSp = useBedrockFill
+          ? this.packManager.resolveBuiltinSprite(bedrockBiomeKey, 0)
+          : this.packManager.resolveBuiltinSprite(wallBiomeKey, autoMask);
+        const bScale = kind === TileKind.WallBedrock && !useBedrockFill ? 0.88 : 1.0;
+        batch.drawQuad(
+          topSp.pageTexture,
+          wx,
+          wy - wallDepth,
+          ts,
+          ts,
+          topSp.u0,
+          topSp.v0,
+          topSp.u1,
+          topSp.v1,
+          subFloorTint[0] * bScale,
+          subFloorTint[1] * bScale,
+          subFloorTint[2] * bScale,
+          1,
+        );
+        if (!sWall) {
+          // Crisp 1px top-edge rim lip separating roof overhang from darker south cliff face
+          batch.drawQuad(
+            white.pageTexture,
+            wx,
+            wy - wallDepth + ts - 2,
+            ts,
+            1,
+            white.u0,
+            white.v0,
+            white.u1,
+            white.v1,
+            1.0,
+            0.94,
+            0.86,
+            0.22,
+          );
+        }
+      } else {
+        const topProbe = this.packManager.resolveSpriteWithFallback(wallBiomeKey, 'tile_wall', 0);
+        let wallFrameIdx = 0;
+        if (topProbe.sourcePack === 'custom' && topProbe.frameCount > 1) {
+          if (biomeId === 'darkcity') {
+            const texturedDarkcity = [0, 2, 6, 7];
+            wallFrameIdx = texturedDarkcity[tileHash % texturedDarkcity.length] % topProbe.frameCount;
+          } else {
+            wallFrameIdx = 1 + (tileHash % Math.min(6, topProbe.frameCount - 1));
+          }
+        }
+        const topSp =
+          topProbe.sourcePack === 'custom' && topProbe.frameCount > 1
+            ? this.packManager.resolveSpriteWithFallback(wallBiomeKey, 'tile_wall', wallFrameIdx)
+            : topProbe;
+        const topR = kind === TileKind.WallBedrock ? 0.92 : 1.08;
+        const topG = kind === TileKind.WallBedrock ? 0.95 : 1.08;
+        const topB = kind === TileKind.WallBedrock ? 1.02 : 1.12;
+        batch.drawQuad(
+          topSp.pageTexture,
+          wx,
+          wy - wallDepth,
+          ts,
+          ts,
+          topSp.u0,
+          topSp.v0,
+          topSp.u1,
+          topSp.v1,
+          topR,
+          topG,
+          topB,
+          1,
+        );
+        if (!sWall) {
+          batch.drawQuad(
+            white.pageTexture,
+            wx,
+            wy - wallDepth + ts - 1,
+            ts,
+            1,
+            white.u0,
+            white.v0,
+            white.u1,
+            white.v1,
+            0.72,
+            0.78,
+            0.90,
+            0.28,
+          );
+        }
+      }
+
+      // Progressive crack overlays at <66% and <33% HP
+      if (kind === TileKind.WallDestructible) {
+        const maxHp = map.tileMaxHp[idx];
+        const hp = map.tileHp[idx];
+        if (maxHp > 0 && hp < maxHp) {
+          const ratio = hp / maxHp;
+          if (ratio < 0.66) {
+            const crackProbe = this.packManager.resolveSpriteWithFallback(
+              wallBrokenBiomeKey,
+              'tile_wall_broken',
+              0,
+            );
+            const crackFrame =
+              crackProbe.sourcePack === 'custom'
+                ? ratio < 0.33
+                  ? Math.min(3, Math.max(0, crackProbe.frameCount - 1))
+                  : Math.min(1, Math.max(0, crackProbe.frameCount - 1))
+                : ratio < 0.33
+                  ? 1
+                  : 0;
+            const crackSp = this.packManager.resolveSpriteWithFallback(
+              wallBrokenBiomeKey,
+              'tile_wall_broken',
+              crackFrame,
+            );
+            batch.drawQuad(
+              crackSp.pageTexture,
+              wx,
+              wy - wallDepth,
+              ts,
+              ts,
+              crackSp.u0,
+              crackSp.v0,
+              crackSp.u1,
+              crackSp.v1,
+              1.02,
+              1.02,
+              1.02,
+              1,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  private drawCrateRow(
+    batch: SpriteBatch,
+    map: TileMapState,
+    ty: number,
+    minTx: number,
+    maxTx: number,
+    artFamily: BiomeArtFamily,
+    isCustomMode: boolean,
+    isHub: boolean,
+  ): void {
+    const ts = map.tileSize || TILE_SIZE;
+    const wy = ty * ts;
+    const rowOffset = ty * map.width;
+    for (let tx = minTx; tx <= maxTx; tx++) {
+      if ((map.tiles[rowOffset + tx] as TileKind) !== TileKind.CoverCrate) continue;
+      const wx = tx * ts;
+      const tileHash = ((tx * 73856093) ^ (ty * 19349663)) >>> 0;
+      const mod = tileHash % 5;
+      let crate: ResolvedSprite;
+      if (isCustomMode) {
+        crate = this.packManager.resolveSprite('tile_crate', mod === 0 ? 1 : 0);
+      } else if (isHub) {
+        crate = this.packManager.resolveSpriteWithFallback('tile_crate_metal', 'tile_crate', 0);
+      } else if (mod === 0) {
+        crate = this.packManager.resolveSpriteWithFallback('prop_barrel', 'tile_crate', 1);
+      } else if (artFamily === 'darkcity' ? mod !== 1 : mod === 2) {
+        crate = this.packManager.resolveSpriteWithFallback('tile_crate_metal', 'tile_crate', 0);
+      } else {
+        crate = this.packManager.resolveSprite('tile_crate', 0);
+      }
+      batch.drawSprite(
+        crate.pageTexture,
+        wx + ts * 0.5,
+        wy + ts - 1,
+        crate.width,
+        crate.height,
+        crate.originX,
+        crate.originY,
+        1,
+        1,
+        0,
+        crate.u0,
+        crate.v0,
+        crate.u1,
+        crate.v1,
+        1,
+        1,
+        1,
+        1,
+      );
+    }
   }
 
   private drawBossTelegraph(
@@ -3392,7 +3753,8 @@ export class WebGL2Renderer {
       frame = p.opened ? 1 : 0;
     }
     const sp = this.packManager.resolveSprite(key, frame);
-    const scale = p.kind === 'weapon' ? 0.9 : 1.0;
+    // Strict integer 1.0 scale for all floor pickups including weapons (zero mixels)
+    const scale = 1.0;
     batch.drawSprite(
       sp.pageTexture,
       p.x,
@@ -3466,15 +3828,19 @@ export class WebGL2Renderer {
 
     const sp = this.packManager.resolveSprite(spriteKey, e.animFrame);
 
-    // Base tint + elemental status tinting
+    // Base tint + elemental status tinting (preserve pure raster colors on cactus & training dummy)
     let r = 1.0;
     let g = 1.0;
     let b = 1.0;
-    if (e.tintColor && e.tintColor !== '#ffffff' && !e.isBoss) {
+    const preservePureRaster =
+      this.packManager.getMode() !== 'custom' &&
+      this.packManager.isBuiltinRasterLoaded() &&
+      (spriteKey === 'enemy_cactus' || spriteKey === 'hub_dummy');
+    if (!preservePureRaster && e.tintColor && e.tintColor !== '#ffffff' && !e.isBoss) {
       const tint = parseHexRgb(e.tintColor, [1, 1, 1]);
-      r = 0.55 + tint[0] * 0.45;
-      g = 0.55 + tint[1] * 0.45;
-      b = 0.55 + tint[2] * 0.45;
+      r = 0.62 + tint[0] * 0.38;
+      g = 0.62 + tint[1] * 0.38;
+      b = 0.62 + tint[2] * 0.38;
     }
 
     if (e.status.freezeTicks > 0) {
@@ -3569,8 +3935,8 @@ export class WebGL2Renderer {
         stashSp.height,
         stashSp.originX,
         stashSp.originY,
-        p.facing * 0.82,
-        0.82,
+        p.facing,
+        1.0,
         p.facing > 0 ? -2.25 : 2.25,
         stashSp.u0,
         stashSp.v0,
@@ -3814,83 +4180,116 @@ export class WebGL2Renderer {
     const batch = this.batch!;
 
     if (!settings.lightingEnabled) {
-      // Direct pass-through blit sceneFbo -> litFbo
-      gl.bindFramebuffer(gl.FRAMEBUFFER, this.litFbo!.fbo);
-      gl.viewport(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
-      gl.disable(gl.BLEND);
-      gl.useProgram(shaders.lightingComposite.program);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, this.sceneFbo!.tex);
-      gl.uniform1i(shaders.lightingComposite.uniforms.uSceneTex, 0);
-      // Bind white ambient fallback via lightFbo cleared to 1.0
-      gl.bindFramebuffer(gl.FRAMEBUFFER, this.lightFbo!.fbo);
-      gl.clearColor(1, 1, 1, 1);
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, this.litFbo!.fbo);
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, this.lightFbo!.tex);
-      gl.uniform1i(shaders.lightingComposite.uniforms.uLightTex, 1);
-      gl.bindVertexArray(this.emptyVao);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      // Exact 1:1 unlit pass-through blit sceneFbo -> litFbo
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.sceneFbo!.fbo);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.litFbo!.fbo);
+      gl.blitFramebuffer(
+        0,
+        0,
+        LOGICAL_WIDTH,
+        LOGICAL_HEIGHT,
+        0,
+        0,
+        LOGICAL_WIDTH,
+        LOGICAL_HEIGHT,
+        gl.COLOR_BUFFER_BIT,
+        gl.NEAREST,
+      );
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
       return;
     }
 
-    // 5A. Render additive point lights into lightFbo cleared to rich moody biome ambientColor
+    // 5A. Render linear premultiplied additive point lights (`gl.blendFunc(ONE, ONE)`)
+    // encoded at `1 / LIGHTMAP_RANGE` (0.5x) so RGBA8 preserves `[0.0, 2.0]` glow headroom.
+    const invRange = 1 / LIGHTMAP_RANGE;
+    let hasBoss = state.activeBossId !== null || state.enemies.some((e) => e.isBoss && e.hp > 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.lightFbo!.fbo);
     gl.viewport(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
     const amb = biome.ambientColor;
-    const ambR = Math.min(0.76, Math.max(0.42, amb[0] * 1.18));
-    const ambG = Math.min(0.76, Math.max(0.42, amb[1] * 1.18));
-    const ambB = Math.min(0.80, Math.max(0.46, amb[2] * 1.22));
-    gl.clearColor(ambR, ambG, ambB, 1.0);
+    let ambR: number;
+    let ambG: number;
+    let ambB: number;
+    if (state.screenMode === 'hub') {
+      // Cool twilight Nordic slate so warm amber braziers, cyan Bifrost & emerald shrines pop richly
+      ambR = 0.62;
+      ambG = 0.67;
+      ambB = 0.76;
+    } else if (hasBoss && state.screenMode === 'combat') {
+      ambR = Math.min(0.68, Math.max(0.54, amb[0] * 0.94));
+      ambG = Math.min(0.70, Math.max(0.56, amb[1] * 0.96));
+      ambB = Math.min(0.74, Math.max(0.58, amb[2] * 1.0));
+    } else {
+      // Sunlit/readable combat floor so lighting ON enriches & lifts focal zones above OFF (never muddies Act 1)
+      ambR = Math.min(0.84, Math.max(0.66, amb[0] * 1.06));
+      ambG = Math.min(0.82, Math.max(0.66, amb[1] * 1.06));
+      ambB = Math.min(0.84, Math.max(0.68, amb[2] * 1.08));
+    }
+    gl.clearColor(ambR * invRange, ambG * invRange, ambB * invRange, 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT);
 
-    batch.begin(shaders.light, this.worldProj, timeSec, 'additive');
+    batch.begin(shaders.light, this.worldProj, timeSec, 'additive_one');
 
-    // Player crisp warm-cyan visibility lantern light + Outcast Power overdrive aura
+    // Player warm focal key light + Outcast Power overdrive aura
     const px = this.interpCoord(state.player.prevX, state.player.x, alpha, settings.pixelSnap60);
     const py = this.interpCoord(state.player.prevY, state.player.y, alpha, settings.pixelSnap60);
-    batch.drawLight(px, py - 10, 148, 0.88, 0.94, 1.0, 0.86, 1.65, 0);
+    if (state.screenMode === 'hub') {
+      batch.drawLight(px, py - 10, 128, 0.96, 0.96, 1.0, 0.42, 1.75, 0);
+    } else {
+      batch.drawLight(px, py - 10, 172, 1.0, 0.94, 0.84, 0.48, 1.65, 0);
+    }
     if (state.player.powerActiveTicks > 0) {
-      batch.drawLight(px, py - 10, 124, 1.0, 0.82, 0.28, 1.12, 1.55, 2.2);
+      batch.drawLight(px, py - 10, 132, 1.0, 0.82, 0.28, 0.82, 1.55, 2.2);
     }
 
-    // Active projectiles glowing light pools
+    // Active projectiles vivid colored additive glow pools on floors & nearby walls
     for (let i = 0; i < state.projectiles.length; i++) {
       const pr = state.projectiles[i];
-      const col = parseHexRgb(pr.color, [1.0, 0.85, 0.4]);
-      const rad = pr.owner === 'enemy' ? 36 : pr.explosiveTier > 0 ? 58 : 40;
-      batch.drawLight(pr.x, pr.y, rad, col[0], col[1], col[2], 0.90, 1.9, pr.id * 0.37);
+      const col = parseHexRgb(pr.color, pr.owner === 'enemy' ? [1.0, 0.34, 0.26] : [1.0, 0.84, 0.36]);
+      const rad = pr.owner === 'enemy' ? 44 : pr.explosiveTier > 0 ? 68 : 48;
+      const intensity = pr.owner === 'enemy' ? 0.78 : 0.72;
+      batch.drawLight(pr.x, pr.y, rad, col[0], col[1], col[2], intensity, 1.72, pr.id * 0.37);
     }
 
-    // Glowing Enemy & Boss Eyes + Phase 2 Reactor Aura (sh_eyeglow parity)
-    let hasBoss = state.activeBossId !== null;
+    // Glowing Enemy accents & Boss core reactors (Meltdown Fenrir P2 casts molten lava glow!)
     for (let i = 0; i < state.enemies.length; i++) {
       const e = state.enemies[i];
       if (e.isBoss) {
         hasBoss = true;
         const isP2 = e.bossPhase === 2;
-        const bc = isP2 ? ([1.0, 0.28, 0.66] as const) : ([0.36, 0.94, 1.0] as const);
-        batch.drawLight(e.x, e.y - 16, isP2 ? 152 : 118, bc[0], bc[1], bc[2], isP2 ? 1.25 : 0.92, 1.7, e.id);
-        // Pinpoint glowing boss eye glare
-        batch.drawLight(e.x, e.y - 26, 34, 1.0, isP2 ? 0.48 : 0.94, isP2 ? 0.78 : 1.0, 0.95, 2.0, e.id + 1);
+        if (e.bossId === 'fenrir' && isP2) {
+          batch.drawLight(e.x, e.y - 12, 196, 1.0, 0.44, 0.08, 1.18, 1.42, e.id + 0.3);
+          batch.drawLight(e.x, e.y - 20, 86, 1.0, 0.84, 0.28, 0.82, 1.75, e.id + 1.1);
+        } else {
+          const bDef = e.bossId ? this.resolvers.getBossDef?.(e.bossId) : undefined;
+          const bc = parseHexRgb(
+            isP2 ? bDef?.phase2Color : bDef?.accentColor,
+            isP2 ? [1.0, 0.40, 0.18] : [0.36, 0.94, 0.82],
+          );
+          batch.drawLight(e.x, e.y - 14, isP2 ? 156 : 124, bc[0], bc[1], bc[2], isP2 ? 0.86 : 0.64, 1.6, e.id);
+          batch.drawLight(e.x, e.y - 24, 48, 1.0, Math.min(1, bc[1] + 0.35), Math.min(1, bc[2] + 0.3), 0.48, 1.9, e.id + 1);
+        }
       } else {
-        // Enemy glowing eye pinpoint + elemental burn/freeze/acid aura
-        batch.drawLight(e.x, e.y - 10, 22, 1.0, 0.28, 0.30, 0.56, 2.3, e.id * 0.5);
-        if (e.status.burnTicks > 0) batch.drawLight(e.x, e.y - 6, 40, 1.0, 0.48, 0.14, 0.84, 1.9, e.id);
-        if (e.status.freezeTicks > 0) batch.drawLight(e.x, e.y - 6, 38, 0.36, 0.92, 1.0, 0.78, 1.9, 0);
+        if (e.defId !== 'training_dummy') {
+          batch.drawLight(e.x, e.y - 10, 26, 1.0, 0.42, 0.28, 0.28, 2.2, e.id * 0.5);
+        }
+        if (e.status.burnTicks > 0) batch.drawLight(e.x, e.y - 6, 46, 1.0, 0.48, 0.14, 0.68, 1.8, e.id);
+        if (e.status.freezeTicks > 0) batch.drawLight(e.x, e.y - 6, 42, 0.36, 0.92, 1.0, 0.62, 1.8, 0);
         if (e.status.acidTicks > 0 || e.status.radTicks > 0) {
-          batch.drawLight(e.x, e.y - 6, 38, 0.58, 1.0, 0.26, 0.76, 1.9, 0);
+          batch.drawLight(e.x, e.y - 6, 42, 0.56, 1.0, 0.24, 0.60, 1.8, 0);
         }
       }
     }
 
-    // Glowing Arena Corner Braziers in Boss Arenas (synced with dry-floor corner braziers!)
+    // Warm flame-lit Boss Arena corner braziers (matches animated fire bowls!)
     if (hasBoss && state.screenMode === 'combat') {
       const ts = state.map.tileSize || TILE_SIZE;
       const arenaW = state.map.width * ts;
       const arenaH = state.map.height * ts;
       const acc = biome.accentGlow;
+      const brR = 1.0 * 0.78 + acc[0] * 0.22;
+      const brG = 0.54 * 0.78 + acc[1] * 0.22;
+      const brB = 0.16 * 0.78 + acc[2] * 0.22;
       const insetX = ts * 5.5;
       const insetY = ts * 5.2;
       const braziers: readonly (readonly [number, number])[] = [
@@ -3901,66 +4300,73 @@ export class WebGL2Renderer {
       ];
       for (let b = 0; b < braziers.length; b++) {
         const [bx, by] = braziers[b];
-        batch.drawLight(bx, by, 128, acc[0], acc[1], acc[2], 0.80, 1.75, b * 1.3 + 0.7);
+        batch.drawLight(bx, by, 148, brR, brG, brB, 0.94, 1.48, b * 1.3 + 0.7);
       }
     }
 
-    // Pickups & Chests subtle jewel glint
+    // Pickups & Chests warm glint pools
     for (let i = 0; i < state.pickups.length; i++) {
       const pk = state.pickups[i];
+      const isChest = pk.kind === 'chest_weapon' || pk.kind === 'chest_mod' || pk.kind === 'chest_gold';
       const c =
         pk.kind === 'hp'
-          ? ([1.0, 0.25, 0.35] as const)
-          : pk.kind === 'gold'
-            ? ([1.0, 0.82, 0.25] as const)
+          ? ([1.0, 0.28, 0.36] as const)
+          : pk.kind === 'gold' || pk.kind === 'chest_gold' || pk.kind === 'chest_weapon'
+            ? ([1.0, 0.80, 0.26] as const)
             : pk.kind === 'xp'
               ? ([0.28, 0.92, 1.0] as const)
-              : ([0.75, 0.45, 1.0] as const);
-      batch.drawLight(pk.x, pk.y, 28, c[0], c[1], c[2], 0.52, 2.1, pk.id * 0.4);
+              : ([0.78, 0.46, 1.0] as const);
+      batch.drawLight(pk.x, pk.y, isChest ? 44 : 28, c[0], c[1], c[2], isChest ? 0.44 : 0.36, 2.0, pk.id * 0.4);
     }
 
     // Frost Crystals icy glare
     for (let i = 0; i < state.freezeStorm.crystals.length; i++) {
       const cr = state.freezeStorm.crystals[i];
-      batch.drawLight(cr.x, cr.y - 8, 66, 0.38, 0.94, 1.0, 1.0, 1.75, cr.id);
+      batch.drawLight(cr.x, cr.y - 8, 70, 0.36, 0.94, 1.0, 0.78, 1.7, cr.id);
     }
 
-    // Bifrost Exit Portal rainbow glow
+    // Bifrost Exit Portal luminous cyan-teal aura
     if (state.map.exitUnlocked && state.screenMode === 'combat') {
-      const r = 0.5 + 0.5 * Math.sin(timeSec * 3.0);
-      const g = 0.5 + 0.5 * Math.sin(timeSec * 3.0 + 2.1);
-      const b = 0.5 + 0.5 * Math.sin(timeSec * 3.0 + 4.2);
-      batch.drawLight(state.map.exitX, state.map.exitY, 116, r, g, b, 1.22, 1.65, 1.0);
+      batch.drawLight(state.map.exitX, state.map.exitY, 124, 0.20, 0.88, 1.0, 0.86, 1.6, 1.0);
     }
 
-    // Hub Landmarks ambient neon glows + 4 Hub Courtyard Fire Braziers (synced to exact open-floor bowls!)
+    // Hub Landmarks cohesive pools + 4 warm amber-orange courtyard fire braziers
     if (state.screenMode === 'hub') {
       const ts = state.map.tileSize || TILE_SIZE;
       for (let b = 0; b < HUB_BRAZIER_TILES.length; b++) {
         const [bx, by] = HUB_BRAZIER_TILES[b];
-        batch.drawLight(bx * ts, by * ts - 10, 108, 1.0, 0.64, 0.24, 0.82, 1.72, b + 0.5);
+        batch.drawLight(bx * ts, by * ts - 8, 132, 1.0, 0.56, 0.14, 1.02, 1.45, b + 0.5);
       }
 
       for (let i = 0; i < state.hubInteractables.length; i++) {
         const it = state.hubInteractables[i];
         const hc =
           it.id === 'loki'
-            ? ([0.20, 1.0, 0.62] as const)
+            ? ([0.18, 0.96, 0.54] as const)
             : it.id === 'jotunn_matic'
-              ? ([0.24, 0.90, 1.0] as const)
+              ? ([0.24, 0.88, 1.0] as const)
               : it.id === 'skill_tree'
-                ? ([0.42, 1.0, 0.48] as const)
+                ? ([0.30, 0.98, 0.46] as const)
                 : it.id === 'modifiers'
-                  ? ([0.82, 0.34, 1.0] as const)
+                  ? ([0.78, 0.34, 1.0] as const)
                   : it.id === 'weapondex'
-                    ? ([1.0, 0.72, 0.24] as const)
+                    ? ([1.0, 0.74, 0.30] as const)
                     : it.id === 'enemydex'
-                      ? ([1.0, 0.28, 0.38] as const)
+                      ? ([1.0, 0.24, 0.34] as const)
                       : it.id === 'bifrost'
-                        ? ([0.36, 0.94, 1.0] as const)
-                        : ([0.98, 0.76, 0.34] as const);
-        const rad = it.id === 'bifrost' ? 148 : 102;
-        batch.drawLight(it.x, it.y - 12, rad, hc[0], hc[1], hc[2], it.id === 'bifrost' ? 1.15 : 0.90, 1.68, i + 1);
+                        ? ([0.16, 0.88, 1.0] as const)
+                        : ([0.96, 0.78, 0.44] as const);
+        const rad = it.id === 'bifrost' ? 132 : it.id === 'training_dummy' ? 56 : 86;
+        const intensity =
+          it.id === 'bifrost'
+            ? 0.80
+            : it.id === 'training_dummy'
+              ? 0.26
+              : it.id === 'weapondex'
+                ? 0.42
+                : 0.56;
+        const ly = it.id === 'bifrost' ? it.y + 10 : it.y - 12;
+        batch.drawLight(it.x, ly, rad, hc[0], hc[1], hc[2], intensity, 1.65, i + 1);
       }
     }
 

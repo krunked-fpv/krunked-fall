@@ -96,17 +96,7 @@ export function generateHubLayout(): GeneratedWorld {
   const height = 24;
   const map = createEmptyTileMap(width, height, 'hub', TileKind.Floor, TILE_SIZE);
 
-  // Outer courtyard corner pillars kept generously clear of every Hub station & label
-  const pillars: Array<[number, number]> = [
-    [3, 5], [3, 19],
-    [31, 5], [31, 19],
-  ];
-  for (const [px, py] of pillars) {
-    setTileAt(map, px, py, TileKind.WallDestructible, 120);
-    setTileAt(map, px + 1, py, TileKind.WallDestructible, 120);
-  }
-
-  // East shooting range cover crates
+  // East shooting range cover crates (corner wall-blocks removed for clean courtyard sightlines)
   for (let cy = 9; cy <= 14; cy += 2) {
     setTileAt(map, 28, cy, TileKind.CoverCrate, 35);
   }
@@ -353,11 +343,75 @@ function generateTrainingRoom(node: BiomeNodeDef): GeneratedWorld {
   };
 }
 
+function isWallTileAt(map: TileMapState, tx: number, ty: number): boolean {
+  if (tx < 0 || ty < 0 || tx >= map.width || ty >= map.height) return true;
+  const k = map.tiles[ty * map.width + tx] as TileKind;
+  return k === TileKind.WallDestructible || k === TileKind.WallBedrock;
+}
+
+function clearCircularPlaza(map: TileMapState, cx: number, cy: number, radius: number): void {
+  const rCeil = Math.ceil(radius);
+  for (let dy = -rCeil; dy <= rCeil; dy++) {
+    for (let dx = -rCeil; dx <= rCeil; dx++) {
+      if (Math.hypot(dx, dy) > radius) continue;
+      const tx = cx + dx;
+      const ty = cy + dy;
+      if (tx < 2 || ty < 2 || tx >= map.width - 2 || ty >= map.height - 2) continue;
+      setTileAt(map, tx, ty, TileKind.Floor);
+    }
+  }
+}
+
+function pickSpacedTiles(
+  rng: RngCarrier,
+  primary: ReadonlyArray<{ tx: number; ty: number }>,
+  fallback: ReadonlyArray<{ tx: number; ty: number }>,
+  count: number,
+  minDist: number,
+  avoid: ReadonlyArray<{ tx: number; ty: number }> = [],
+  avoidDist = 0,
+): Array<{ tx: number; ty: number }> {
+  const chosen: Array<{ tx: number; ty: number }> = [];
+  const pools = [primary, fallback];
+  const distScales = [1.0, 0.72, 0.48, 0];
+
+  for (const scale of distScales) {
+    const reqSelf = minDist * scale;
+    const reqAvoid = avoidDist * Math.max(0.5, scale);
+    for (const pool of pools) {
+      if (chosen.length >= count || pool.length === 0) continue;
+      const attempts = Math.min(pool.length * 3, 240);
+      for (let a = 0; a < attempts && chosen.length < count; a++) {
+        const cand = pool[nextInt(rng, 0, pool.length - 1)];
+        let ok = true;
+        for (let i = 0; i < chosen.length; i++) {
+          if (Math.hypot(cand.tx - chosen[i].tx, cand.ty - chosen[i].ty) < reqSelf) {
+            ok = false;
+            break;
+          }
+        }
+        if (!ok) continue;
+        if (reqAvoid > 0) {
+          for (let i = 0; i < avoid.length; i++) {
+            if (Math.hypot(cand.tx - avoid[i].tx, cand.ty - avoid[i].ty) < reqAvoid) {
+              ok = false;
+              break;
+            }
+          }
+        }
+        if (ok) chosen.push(cand);
+      }
+    }
+    if (chosen.length >= count) break;
+  }
+  return chosen;
+}
+
 function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWorld {
   const isArena = node.nodeType === 'arena';
   const rc = Math.max(1, Math.min(4, node.roomCount || 2));
-  const width = isArena ? 38 : 30 + rc * 7;
-  const height = isArena ? 26 : 20 + rc * 4;
+  const width = isArena ? 42 : 38 + rc * 5;
+  const height = isArena ? 26 : 24 + rc * 3;
 
   // Start filled with destructible stone walls so combat feels richly carved & breachable
   const map = createEmptyTileMap(
@@ -373,73 +427,152 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
   if (isArena) {
     // Open coliseum with radial destructible cover rings
     for (let i = 0; i < 4; i++) {
-      const rx = i % 2 === 0 ? 9 : width - 12;
+      const rx = i % 2 === 0 ? 10 : width - 13;
       const ry = i < 2 ? 7 : height - 10;
       setTileAt(map, rx, ry, TileKind.WallDestructible, 70);
       setTileAt(map, rx + 1, ry, TileKind.WallDestructible, 70);
       setTileAt(map, rx, ry + 1, TileKind.CoverCrate, 35);
       setTileAt(map, rx + 1, ry + 1, TileKind.CoverCrate, 35);
     }
-    map.spawnX = tileToWorldCenter(5, TILE_SIZE);
+    map.spawnX = tileToWorldCenter(6, TILE_SIZE);
     map.spawnY = tileToWorldCenter(Math.floor(height / 2), TILE_SIZE);
-    map.exitX = tileToWorldCenter(width - 5, TILE_SIZE);
+    map.exitX = tileToWorldCenter(width - 6, TILE_SIZE);
     map.exitY = tileToWorldCenter(Math.floor(height / 2), TILE_SIZE);
   } else {
-    const targetRooms = Math.max(4, rc * 2 + 2);
-    for (let i = 0; i < targetRooms; i++) {
-      const rw = nextInt(rng, 7, 12);
-      const rh = nextInt(rng, 6, 9);
-      const rx = nextInt(rng, 2, Math.max(2, width - rw - 3));
-      const ry = nextInt(rng, 2, Math.max(2, height - rh - 3));
-      carveRect(map, rx, ry, rw, rh);
-      rooms.push({
-        x: rx,
-        y: ry,
-        w: rw,
-        h: rh,
-        cx: Math.floor(rx + rw / 2),
-        cy: Math.floor(ry + rh / 2),
-      });
+    const addRoom = (rx: number, ry: number, rw: number, rh: number): RoomRect => {
+      const cw = Math.min(rw, width - 4);
+      const ch = Math.min(rh, height - 4);
+      const cx0 = Math.max(2, Math.min(width - cw - 2, rx));
+      const cy0 = Math.max(2, Math.min(height - ch - 2, ry));
+      carveRect(map, cx0, cy0, cw, ch);
+      const room: RoomRect = {
+        x: cx0,
+        y: cy0,
+        w: cw,
+        h: ch,
+        cx: Math.floor(cx0 + cw / 2),
+        cy: Math.floor(cy0 + ch / 2),
+      };
+      rooms.push(room);
+      return room;
+    };
+
+    // Three wide anchor halls spanning west -> center -> east so active arenas fill 640x360 cleanly
+    const westW = nextInt(rng, 16, 20);
+    const westH = nextInt(rng, 14, 18);
+    const startRoom = addRoom(
+      nextInt(rng, 2, 4),
+      Math.floor((height - westH) / 2) + nextInt(rng, -2, 2),
+      westW,
+      westH,
+    );
+
+    const midW = nextInt(rng, 18, 24);
+    const midH = nextInt(rng, 14, Math.min(20, height - 4));
+    addRoom(
+      Math.floor((width - midW) / 2) + nextInt(rng, -2, 2),
+      Math.floor((height - midH) / 2) + nextInt(rng, -2, 2),
+      midW,
+      midH,
+    );
+
+    const eastW = nextInt(rng, 16, 20);
+    const eastH = nextInt(rng, 14, 18);
+    const endRoom = addRoom(
+      width - eastW - nextInt(rng, 2, 4),
+      Math.floor((height - eastH) / 2) + nextInt(rng, -2, 2),
+      eastW,
+      eastH,
+    );
+
+    // Carve generous flanking alcoves for organic canyon/ruin wall silhouettes
+    const extraRooms = Math.max(2, rc + 1);
+    for (let i = 0; i < extraRooms; i++) {
+      const rw = nextInt(rng, 13, 18);
+      const rh = nextInt(rng, 10, 14);
+      const rx = nextInt(rng, 2, Math.max(2, width - rw - 2));
+      const ry =
+        i % 2 === 0
+          ? nextInt(rng, 2, Math.max(2, Math.floor((height - rh) * 0.45)))
+          : nextInt(rng, Math.max(2, Math.floor((height - rh) * 0.55)), Math.max(2, height - rh - 2));
+      addRoom(rx, ry, rw, rh);
     }
 
-    // Sort rooms west-to-east so spawn -> exit spans the full dungeon naturally
-    rooms.sort((a, b) => a.cx - b.cx);
-    for (let i = 1; i < rooms.length; i++) {
-      carveCorridor(map, rooms[i - 1].cx, rooms[i - 1].cy, rooms[i].cx, rooms[i].cy, 1);
-      // Extra loop corridor for fun flanking routes
-      if (i >= 2 && chance(rng, 0.45)) {
-        carveCorridor(map, rooms[i - 2].cx, rooms[i - 2].cy, rooms[i].cx, rooms[i].cy, 1);
+    // Wide 5-tile corridors & flanking loops prevent cramped closets or dead pockets
+    const sortedRooms = [...rooms].sort((a, b) => a.cx - b.cx);
+    for (let i = 1; i < sortedRooms.length; i++) {
+      carveCorridor(map, sortedRooms[i - 1].cx, sortedRooms[i - 1].cy, sortedRooms[i].cx, sortedRooms[i].cy, 2);
+      if (i >= 2 && chance(rng, 0.7)) {
+        carveCorridor(map, sortedRooms[i - 2].cx, sortedRooms[i - 2].cy, sortedRooms[i].cx, sortedRooms[i].cy, 2);
       }
     }
 
-    const startRoom = rooms[0];
-    const endRoom = rooms[rooms.length - 1];
-    map.spawnX = tileToWorldCenter(startRoom.cx, TILE_SIZE);
-    map.spawnY = tileToWorldCenter(startRoom.cy, TILE_SIZE);
-    map.exitX = tileToWorldCenter(endRoom.cx, TILE_SIZE);
-    map.exitY = tileToWorldCenter(endRoom.cy, TILE_SIZE);
+    const spawnTileX = Math.max(5, Math.min(width - 6, startRoom.cx));
+    const spawnTileY = Math.max(5, Math.min(height - 6, startRoom.cy));
+    const exitTileX = Math.max(5, Math.min(width - 6, endRoom.cx));
+    const exitTileY = Math.max(5, Math.min(height - 6, endRoom.cy));
 
-    // Scatter interior destructible cover pillars & crates proportional to destructibleRatio
-    const coverChance = Math.max(0.04, Math.min(0.18, node.destructibleRatio * 0.28));
-    for (let i = 0; i < rooms.length; i++) {
-      const rm = rooms[i];
-      for (let ty = rm.y + 1; ty < rm.y + rm.h - 1; ty++) {
-        for (let tx = rm.x + 1; tx < rm.x + rm.w - 1; tx++) {
-          const distSpawn = Math.hypot(tx - startRoom.cx, ty - startRoom.cy);
-          const distExit = Math.hypot(tx - endRoom.cx, ty - endRoom.cy);
-          if (distSpawn < 3.5 || distExit < 3.5) continue;
-          if (chance(rng, coverChance)) {
-            const isCrate = chance(rng, 0.55);
-            setTileAt(
-              map,
-              tx,
-              ty,
-              isCrate ? TileKind.CoverCrate : TileKind.WallDestructible,
-              isCrate ? 35 : 70,
-            );
-          }
+    // Guarantee open breathing plaza around player spawn (>= 4.5 tiles clear) & exit
+    clearCircularPlaza(map, spawnTileX, spawnTileY, 4.8);
+    clearCircularPlaza(map, exitTileX, exitTileY, 3.6);
+
+    map.spawnX = tileToWorldCenter(spawnTileX, TILE_SIZE);
+    map.spawnY = tileToWorldCenter(spawnTileY, TILE_SIZE);
+    map.exitX = tileToWorldCenter(exitTileX, TILE_SIZE);
+    map.exitY = tileToWorldCenter(exitTileY, TILE_SIZE);
+
+    // Count walkable floor to size spaced tactical cover clusters cleanly (no confetti clutter)
+    let floorCount = 0;
+    for (let i = 0; i < map.tiles.length; i++) {
+      if ((map.tiles[i] as TileKind) === TileKind.Floor) floorCount++;
+    }
+    const targetClusters = Math.max(
+      4,
+      Math.min(11, Math.round((floorCount / 115) * (0.85 + Math.min(0.6, node.destructibleRatio * 0.5)))),
+    );
+    const placedClusters: Array<{ tx: number; ty: number }> = [];
+    const hasOpenClusterFootprint = (ax: number, ay: number): boolean => {
+      for (let dy = -1; dy <= 2; dy++) {
+        for (let dx = -1; dx <= 2; dx++) {
+          const tx = ax + dx;
+          const ty = ay + dy;
+          if (tx < 3 || ty < 3 || tx >= width - 3 || ty >= height - 3) return false;
+          if ((map.tiles[ty * width + tx] as TileKind) !== TileKind.Floor) return false;
         }
       }
+      return true;
+    };
+
+    const clusterAttempts = targetClusters * 28;
+    for (let attempt = 0; attempt < clusterAttempts && placedClusters.length < targetClusters; attempt++) {
+      const ax = nextInt(rng, 4, width - 6);
+      const ay = nextInt(rng, 4, height - 6);
+      // Keep >= 5.5 tiles clear of player spawn and >= 4.5 tiles clear of exit
+      if (Math.hypot(ax + 0.5 - spawnTileX, ay + 0.5 - spawnTileY) < 5.8) continue;
+      if (Math.hypot(ax + 0.5 - exitTileX, ay + 0.5 - exitTileY) < 4.5) continue;
+      if (placedClusters.some((c) => Math.hypot(ax - c.tx, ay - c.ty) < 5.5)) continue;
+      if (!hasOpenClusterFootprint(ax, ay)) continue;
+
+      if (chance(rng, 0.42)) {
+        // Chunky 2x2 destructible pillar with wide firing lanes on all four sides
+        setTileAt(map, ax, ay, TileKind.WallDestructible, 70);
+        setTileAt(map, ax + 1, ay, TileKind.WallDestructible, 70);
+        setTileAt(map, ax, ay + 1, TileKind.WallDestructible, 70);
+        setTileAt(map, ax + 1, ay + 1, TileKind.WallDestructible, 70);
+      } else {
+        // Compact 2-3 piece cover crate/barrel cluster
+        const shape = nextInt(rng, 0, 2);
+        setTileAt(map, ax, ay, TileKind.CoverCrate, 35);
+        if (shape === 0) {
+          setTileAt(map, ax + 1, ay, TileKind.CoverCrate, 35);
+        } else if (shape === 1) {
+          setTileAt(map, ax, ay + 1, TileKind.CoverCrate, 35);
+        } else {
+          setTileAt(map, ax + 1, ay, TileKind.CoverCrate, 35);
+          setTileAt(map, ax, ay + 1, TileKind.CoverCrate, 35);
+        }
+      }
+      placedClusters.push({ tx: ax, ty: ay });
     }
 
     // Biome hazards (Lava pools / Water pits) placed sparingly away from spawn & exit
@@ -448,10 +581,10 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
       const poolCount = nextInt(rng, 1, 3);
       for (let p = 0; p < poolCount; p++) {
         const rm = rooms[nextInt(rng, 0, rooms.length - 1)];
-        const px = nextInt(rng, rm.x + 1, Math.max(rm.x + 1, rm.x + rm.w - 3));
-        const py = nextInt(rng, rm.y + 1, Math.max(rm.y + 1, rm.y + rm.h - 3));
-        if (Math.hypot(px - startRoom.cx, py - startRoom.cy) < 4) continue;
-        if (Math.hypot(px - endRoom.cx, py - endRoom.cy) < 4) continue;
+        const px = nextInt(rng, rm.x + 2, Math.max(rm.x + 2, rm.x + rm.w - 4));
+        const py = nextInt(rng, rm.y + 2, Math.max(rm.y + 2, rm.y + rm.h - 4));
+        if (Math.hypot(px - spawnTileX, py - spawnTileY) < 6) continue;
+        if (Math.hypot(px - exitTileX, py - exitTileY) < 4.5) continue;
         setTileAt(map, px, py, hazard);
         setTileAt(map, px + 1, py, hazard);
       }
@@ -461,9 +594,10 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
   enforceOuterBedrock(map);
   ensureMapConnectivity(map);
 
-  // Collect verified BFS-reachable spawn & chest points
+  // Collect verified BFS-reachable spawn & chest points (strictly >= 6 tiles from player spawn)
   const reachable = computeReachableMask(map);
-  const reachableTiles: Array<{ tx: number; ty: number }> = [];
+  const openSightlineTiles: Array<{ tx: number; ty: number }> = [];
+  const allReachableTiles: Array<{ tx: number; ty: number }> = [];
   const spawnTx = worldToTile(map.spawnX, TILE_SIZE);
   const spawnTy = worldToTile(map.spawnY, TILE_SIZE);
   const exitTx = worldToTile(map.exitX, TILE_SIZE);
@@ -472,9 +606,24 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
   for (let ty = 2; ty < height - 2; ty++) {
     for (let tx = 2; tx < width - 2; tx++) {
       const idx = ty * width + tx;
-      if (!reachable[idx] || !isWalkableTile(map.tiles[idx] as TileKind)) continue;
-      if (Math.hypot(tx - spawnTx, ty - spawnTy) < 7) continue;
-      reachableTiles.push({ tx, ty });
+      if (!reachable[idx] || (map.tiles[idx] as TileKind) !== TileKind.Floor) continue;
+      if (Math.hypot(tx - spawnTx, ty - spawnTy) < 6.5) continue;
+      const pt = { tx, ty };
+      allReachableTiles.push(pt);
+      // Prefer tiles clear of raised 12 px south wall overhangs so foes & chests read immediately
+      if (!isWallTileAt(map, tx, ty + 1)) {
+        openSightlineTiles.push(pt);
+      }
+    }
+  }
+  if (allReachableTiles.length === 0) {
+    for (let ty = 2; ty < height - 2; ty++) {
+      for (let tx = 2; tx < width - 2; tx++) {
+        const idx = ty * width + tx;
+        if (!reachable[idx] || !isWalkableTile(map.tiles[idx] as TileKind)) continue;
+        if (Math.hypot(tx - spawnTx, ty - spawnTy) < 5.0) continue;
+        allReachableTiles.push({ tx, ty });
+      }
     }
   }
 
@@ -498,33 +647,37 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
     }
   }
 
-  if (reachableTiles.length > 0) {
-    const desiredSpawns = Math.min(24, Math.max(6, Math.floor(reachableTiles.length / 10)));
-    for (let i = 0; i < desiredSpawns; i++) {
-      const chosen = reachableTiles[nextInt(rng, 0, reachableTiles.length - 1)];
+  if (allReachableTiles.length > 0) {
+    const desiredSpawns = Math.min(24, Math.max(10, Math.floor(allReachableTiles.length / 26)));
+    const pickedSpawns = pickSpacedTiles(rng, openSightlineTiles, allReachableTiles, desiredSpawns, 4.2);
+    for (const chosen of pickedSpawns) {
       spawnPoints.push({
         x: tileToWorldCenter(chosen.tx, TILE_SIZE),
         y: tileToWorldCenter(chosen.ty, TILE_SIZE),
       });
     }
 
-    // Place 1-2 treasure chests at reachable tiles away from spawn/exit
+    // Place 1-2 well-separated treasure chests clear of spawn, exit, and immediate south walls
     const chestCount = isArena ? 1 : 2;
-    for (let c = 0; c < chestCount; c++) {
-      const chosen = reachableTiles[nextInt(rng, 0, reachableTiles.length - 1)];
-      if (Math.hypot(chosen.tx - exitTx, chosen.ty - exitTy) > 2) {
-        chestPoints.push({
-          x: tileToWorldCenter(chosen.tx, TILE_SIZE),
-          y: tileToWorldCenter(chosen.ty, TILE_SIZE),
-        });
-      }
+    const chestPool = openSightlineTiles.filter(
+      (pt) => Math.hypot(pt.tx - exitTx, pt.ty - exitTy) > 3.5 && !isWallTileAt(map, pt.tx, pt.ty - 1),
+    );
+    const chestFallback = allReachableTiles.filter(
+      (pt) => Math.hypot(pt.tx - exitTx, pt.ty - exitTy) > 2.5,
+    );
+    const pickedChests = pickSpacedTiles(rng, chestPool, chestFallback, chestCount, 8.0, pickedSpawns, 2.5);
+    for (const chosen of pickedChests) {
+      chestPoints.push({
+        x: tileToWorldCenter(chosen.tx, TILE_SIZE),
+        y: tileToWorldCenter(chosen.ty, TILE_SIZE),
+      });
     }
 
-    // Place 2-3 guaranteed BFS-reachable ammo supply pickups in non-arena combat dungeons
+    // Place 2-3 guaranteed spaced BFS-reachable ammo supply pickups in non-arena combat dungeons
     if (!isArena) {
       const ammoCount = rc >= 3 ? 3 : 2;
-      for (let a = 0; a < ammoCount; a++) {
-        const chosen = reachableTiles[nextInt(rng, 0, reachableTiles.length - 1)];
+      const pickedAmmo = pickSpacedTiles(rng, openSightlineTiles, allReachableTiles, ammoCount, 7.0, pickedChests, 3.0);
+      for (const chosen of pickedAmmo) {
         ammoPoints.push({
           x: tileToWorldCenter(chosen.tx, TILE_SIZE),
           y: tileToWorldCenter(chosen.ty, TILE_SIZE),

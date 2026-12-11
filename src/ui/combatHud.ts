@@ -1,17 +1,19 @@
 // ============================================================================
-// KRUNKEDFALL — Zero-Churn Pixel-Crisp Combat HUD & Dynamic Crosshair
+// KRUNKEDFALL — Zero-Churn Retail-Slim Combat HUD & Dynamic Crosshair
 // ============================================================================
 // Mutates cached DOM element refs directly (zero innerHTML churn at 120 FPS).
-// Covers:
-//   - Top-Left: Live Outcast pixel-art portrait, segmented HP bar with white
-//     damage-drain trail & hit-rim flash, Shield bar, Ability charge pips,
-//     Power meter (glows when ready), XP bar, Level & Gold
-//   - Top-Center: Boss Phase 1/Phase 2 HP bar with damage-drain trail + Freeze Storm
-//   - Top-Right: Act/Loop/Node banner + Enemies/Exit badge + quick Bench/Pause
-//   - Bottom-Left: 2-Slot Weapon Cards with live pixel-art weapon thumbnails,
-//     heat gauge, attached mod pips + 6 Ammo Counters with low-ammo warning
-//   - Bottom-Center: Reactive Loki portrait commentary toast + [E] prompt
-//   - Dynamic Crosshair with hitmarker pulse tracking cursor / twin-stick aim
+// Slim borderless arcade HUD over gameplay:
+//   - Top-Left: Outcast icon + white-bordered segmented HP pill (+ hairline XP
+//     & conditional Shield), active ammo bar + bold numeral + tiny reserve pips,
+//     and compact stacked Active (bright) / Secondary (dimmed) weapon thumbnails
+//     with tiny mod-socket pips & heat hairline.
+//   - Bottom-Left: Minimal floating diagonal cyan/emerald dash chevrons above a
+//     slim glowing orange Power charge bar (zero boxed card backdrop).
+//   - Top-Center: High-contrast Norse iron-framed Boss HP bar + Freeze Storm.
+//   - Top-Right: Compact Gold counter + stage/foe tag; touch-only BENCH/PAUSE
+//     pills shown strictly when touch controls are active.
+//   - Bottom-Center: Sleek auto-fading translucent Loki dialogue strip + [E] prompt.
+//   - Dynamic Crosshair with hitmarker pulse tracking cursor / twin-stick aim.
 
 import {
   AMMO_NAMES,
@@ -43,7 +45,7 @@ function formatPromptTag(raw: string): string {
 
 function compactAbilityTag(raw: string): string {
   const upper = raw.trim().toUpperCase();
-  if (upper === 'SPACE' || upper === '[SPACE]') return '[SPC]';
+  if (upper === 'SPACE' || upper === '[SPACE]') return '[SPACE]';
   return formatPromptTag(raw);
 }
 
@@ -57,13 +59,14 @@ export interface CombatHudCallbacks {
 const AMMO_SHORT: readonly string[] = ['MEL', 'BUL', 'SHL', 'BLT', 'NRG', 'EXP'];
 const TIER_COLORS: readonly string[] = [
   '#92a6bf',
-  '#b8c7d9',
+  '#c4d2e0',
   '#3df299',
   '#38e0ff',
   '#c278ff',
   '#ff9c2a',
   '#ff3d5e',
 ];
+const LOKI_FADE_TICKS = 48;
 
 export class CombatHud {
   private readonly root: HTMLElement;
@@ -71,32 +74,50 @@ export class CombatHud {
   private readonly cb: CombatHudCallbacks;
   private visible = false;
 
-  // Cached DOM refs for allocation-free 120 FPS updates
-  private readonly tlPanel: HTMLElement;
+  // Top-Left compact combat stack
+  private readonly tlStack: HTMLElement;
   private readonly portraitBox: HTMLElement;
   private readonly portraitImg: HTMLImageElement;
-  private readonly outcastLabel: HTMLElement;
-  private readonly levelGoldLabel: HTMLElement;
+  private readonly levelTag: HTMLElement;
   private readonly hpTrail: HTMLElement;
   private readonly hpFill: HTMLElement;
   private readonly hpText: HTMLElement;
   private readonly shieldWrap: HTMLElement;
   private readonly shieldFill: HTMLElement;
   private readonly shieldText: HTMLElement;
+  private readonly xpFill: HTMLElement;
+
+  // Active ammo bar + large bold counter + subtle hairline reserve pips
+  private readonly ammoRow: HTMLElement;
+  private readonly ammoFill: HTMLElement;
+  private readonly ammoCountEl: HTMLElement;
+  private readonly ammoTypeEl: HTMLElement;
+  private readonly reservePips: HTMLElement[];
+
+  // Stacked compact weapon icons (Active bright, Secondary dimmed)
+  private readonly slotRows: [HTMLElement, HTMLElement];
+  private readonly slotThumbs: [HTMLImageElement, HTMLImageElement];
+  private readonly slotModPips: [HTMLElement, HTMLElement];
+  private readonly slotHeatTracks: [HTMLElement, HTMLElement];
+  private readonly slotHeatFills: [HTMLElement, HTMLElement];
+  private readonly slotEmptyLabels: [HTMLElement, HTMLElement];
+
+  // Bottom-Left minimal floating dash chevrons & power charge bar
   private readonly abilityPips: HTMLElement;
   private readonly abilityText: HTMLElement;
   private readonly powerWrap: HTMLElement;
   private readonly powerFill: HTMLElement;
   private readonly powerText: HTMLElement;
-  private readonly xpFill: HTMLElement;
 
-  // Top-Right node banner
-  private readonly nodeBannerText: HTMLElement;
-  private readonly enemiesLeftPill: HTMLElement;
+  // Top-Right sleek gold + stage/foe tag (+ touch-only quick actions)
+  private readonly goldValEl: HTMLElement;
+  private readonly stageTextEl: HTMLElement;
+  private readonly foesTextEl: HTMLElement;
+  private readonly touchActionsRow: HTMLElement;
   private readonly benchQuickBtn: HTMLButtonElement;
   private readonly pauseQuickBtn: HTMLButtonElement;
 
-  // Top-Center Boss & Freeze Storm
+  // Top-Center Norse iron-framed Boss HP bar & Freeze Storm
   private readonly bossBox: HTMLElement;
   private readonly bossNameEl: HTMLElement;
   private readonly bossPhasePill: HTMLElement;
@@ -108,30 +129,19 @@ export class CombatHud {
   private readonly freezeText: HTMLElement;
   private readonly freezeFill: HTMLElement;
 
-  // Bottom-Left weapons & ammo
-  private readonly slotCards: [HTMLElement, HTMLElement];
-  private readonly slotThumbs: [HTMLImageElement, HTMLImageElement];
-  private readonly slotNames: [HTMLElement, HTMLElement];
-  private readonly slotBadges: [HTMLElement, HTMLElement];
-  private readonly slotHeatFills: [HTMLElement, HTMLElement];
-  private readonly slotModPips: [HTMLElement, HTMLElement];
-  private readonly ammoCells: HTMLElement[];
-  private readonly ammoVals: HTMLElement[];
-
-  // Bottom-Center toast & prompt
+  // Bottom-Center translucent auto-fading Loki strip & interact prompt
   private readonly lokiToastEl: HTMLElement;
   private readonly lokiToastImg: HTMLImageElement | null;
   private readonly lokiToastText: HTMLElement;
   private readonly promptEl: HTMLElement;
   private lastLokiPreviewVersion = -1;
 
-  // Lightweight change-detection caches (zero unnecessary DOM writes)
+  // Change-detection caches
   private lastPortraitSig = '';
   private lastAbilitySig = '';
   private lastModSigs: [string, string] = ['', ''];
   private lastWeaponThumbSigs: [string, string] = ['', ''];
-  private lastBenchLabel = '[TAB] BENCH';
-  private lastPauseLabel = '[ESC] PAUSE';
+  private lastTouchVisible = false;
   private lastPlayerHpPct = 100;
   private lastBossId = -1;
   private lastBossHpPct = 100;
@@ -145,10 +155,10 @@ export class CombatHud {
     this.root.className = 'kf-combat-hud';
     this.root.style.display = 'none';
 
-    // ---- TOP-LEFT: Player Vitals with Live Portrait & Damage Trail ----
+    // ---- TOP-LEFT: Outcast Icon + Segmented White-Bordered HP Pill + Ammo + Stacked Weapons ----
     const tl = document.createElement('div');
-    tl.className = 'kf-panel kf-panel-cyan kf-hud-tl';
-    this.tlPanel = tl;
+    tl.className = 'kf-hud-tl';
+    this.tlStack = tl;
 
     const vitalsHead = document.createElement('div');
     vitalsHead.className = 'kf-hud-vitals-head';
@@ -156,110 +166,214 @@ export class CombatHud {
     this.portraitBox = document.createElement('div');
     this.portraitBox.className = 'kf-hud-portrait';
     this.portraitImg = document.createElement('img');
-    this.portraitImg.width = 36;
-    this.portraitImg.height = 36;
+    this.portraitImg.width = 28;
+    this.portraitImg.height = 28;
     this.portraitImg.className = 'kf-pixel-img';
     this.portraitImg.alt = '';
-    this.portraitBox.appendChild(this.portraitImg);
+    this.levelTag = document.createElement('span');
+    this.levelTag.className = 'kf-hud-lvl-badge';
+    this.portraitBox.append(this.portraitImg, this.levelTag);
 
-    const vitalsId = document.createElement('div');
-    vitalsId.className = 'kf-hud-vitals-id';
+    const barsCol = document.createElement('div');
+    barsCol.className = 'kf-hud-vitals-id';
 
-    const headerRow = document.createElement('div');
-    headerRow.className = 'kf-vitals-row';
-    this.outcastLabel = document.createElement('strong');
-    this.outcastLabel.style.fontFamily = 'var(--kf-font-display)';
-    this.outcastLabel.style.fontSize = '12px';
-    this.outcastLabel.style.letterSpacing = '0.08em';
-
-    this.levelGoldLabel = document.createElement('span');
-    this.levelGoldLabel.style.fontFamily = 'var(--kf-font)';
-    this.levelGoldLabel.style.fontSize = '11px';
-    this.levelGoldLabel.style.fontWeight = '800';
-    this.levelGoldLabel.style.color = 'var(--kf-amber)';
-    headerRow.append(this.outcastLabel, this.levelGoldLabel);
-
-    // HP Bar with White Damage-Drain Trail
     const hpTrack = document.createElement('div');
-    hpTrack.className = 'kf-bar-track kf-bar-track-lg';
+    hpTrack.className = 'kf-hp-pill';
     this.hpTrail = document.createElement('div');
     this.hpTrail.className = 'kf-bar-trail';
     this.hpTrail.style.width = '100%';
     this.hpFill = document.createElement('div');
-    this.hpFill.className = 'kf-bar-fill';
-    this.hpFill.style.background = '#e63946';
+    this.hpFill.className = 'kf-bar-fill kf-hp-fill';
     const hpSeg = document.createElement('div');
-    hpSeg.className = 'kf-bar-segments';
+    hpSeg.className = 'kf-bar-segments kf-hp-segments';
     this.hpText = document.createElement('div');
-    this.hpText.className = 'kf-bar-label';
+    this.hpText.className = 'kf-hp-label';
     hpTrack.append(this.hpTrail, this.hpFill, hpSeg, this.hpText);
 
-    vitalsId.append(headerRow, hpTrack);
-    vitalsHead.append(this.portraitBox, vitalsId);
-
-    // Shield Bar
     this.shieldWrap = document.createElement('div');
-    this.shieldWrap.className = 'kf-bar-track kf-bar-track-sm';
+    this.shieldWrap.className = 'kf-shield-pill';
     this.shieldWrap.style.display = 'none';
     this.shieldFill = document.createElement('div');
     this.shieldFill.className = 'kf-bar-fill';
     this.shieldFill.style.background = '#38e0ff';
     this.shieldText = document.createElement('div');
-    this.shieldText.className = 'kf-bar-label';
+    this.shieldText.className = 'kf-shield-label';
     this.shieldWrap.append(this.shieldFill, this.shieldText);
 
-    // Ability Pips + Power Charge
+    const xpTrack = document.createElement('div');
+    xpTrack.className = 'kf-xp-hairline';
+    this.xpFill = document.createElement('div');
+    this.xpFill.className = 'kf-xp-hairline-fill';
+    xpTrack.appendChild(this.xpFill);
+
+    barsCol.append(hpTrack, this.shieldWrap, xpTrack);
+    vitalsHead.append(this.portraitBox, barsCol);
+
+    // Active ammo bar + large crisp active counter directly under HP pill
+    this.ammoRow = document.createElement('div');
+    this.ammoRow.className = 'kf-hud-ammo-row';
+
+    const ammoBarCol = document.createElement('div');
+    ammoBarCol.className = 'kf-hud-ammo-bar-col';
+
+    const ammoTrack = document.createElement('div');
+    ammoTrack.className = 'kf-ammo-track';
+    this.ammoFill = document.createElement('div');
+    this.ammoFill.className = 'kf-ammo-fill';
+    ammoTrack.appendChild(this.ammoFill);
+
+    const reserveRow = document.createElement('div');
+    reserveRow.className = 'kf-ammo-reserve-pips';
+    this.reservePips = [];
+    for (let a = 1; a < 6; a++) {
+      const pip = document.createElement('span');
+      pip.className = 'kf-ammo-reserve-pip';
+      pip.title = AMMO_NAMES[a];
+      reserveRow.appendChild(pip);
+      this.reservePips.push(pip);
+    }
+    ammoBarCol.append(ammoTrack, reserveRow);
+
+    const ammoReadout = document.createElement('div');
+    ammoReadout.className = 'kf-ammo-readout';
+    this.ammoCountEl = document.createElement('strong');
+    this.ammoCountEl.className = 'kf-ammo-count';
+    this.ammoTypeEl = document.createElement('span');
+    this.ammoTypeEl.className = 'kf-ammo-type';
+    ammoReadout.append(this.ammoCountEl, this.ammoTypeEl);
+
+    this.ammoRow.append(ammoBarCol, ammoReadout);
+
+    // Stacked Active (bright) + Secondary (dimmed) compact weapon icons with tiny mod-socket pips
+    const weaponsStack = document.createElement('div');
+    weaponsStack.className = 'kf-weapon-slots kf-interactive';
+    weaponsStack.dataset.uiInteractive = 'true';
+
+    const rows: HTMLElement[] = [];
+    const thumbs: HTMLImageElement[] = [];
+    const mods: HTMLElement[] = [];
+    const heatTracks: HTMLElement[] = [];
+    const heatFills: HTMLElement[] = [];
+    const emptyLabels: HTMLElement[] = [];
+
+    for (let s = 0; s < 2; s++) {
+      const row = document.createElement('div');
+      row.className = 'kf-weapon-chip';
+      row.title = 'Click or press Q / 1 / 2 to swap weapon';
+      row.addEventListener('click', () => {
+        this.cb.onPlayUiClick();
+        this.cb.onSwapWeapon();
+      });
+
+      const thumbWrap = document.createElement('div');
+      thumbWrap.className = 'kf-weapon-chip-thumb';
+      const thumbImg = document.createElement('img');
+      thumbImg.width = 48;
+      thumbImg.height = 24;
+      thumbImg.className = 'kf-pixel-img';
+      thumbImg.alt = '';
+      const emptyLbl = document.createElement('span');
+      emptyLbl.className = 'kf-weapon-chip-empty';
+      emptyLbl.textContent = `[${s + 1}] —`;
+      thumbWrap.append(thumbImg, emptyLbl);
+
+      const metaCol = document.createElement('div');
+      metaCol.className = 'kf-weapon-chip-meta';
+      const modRow = document.createElement('div');
+      modRow.className = 'kf-mod-pips';
+      const heatTrack = document.createElement('div');
+      heatTrack.className = 'kf-weapon-heat';
+      heatTrack.style.display = 'none';
+      const heatFill = document.createElement('div');
+      heatFill.className = 'kf-weapon-heat-fill';
+      heatTrack.appendChild(heatFill);
+      metaCol.append(modRow, heatTrack);
+
+      row.append(thumbWrap, metaCol);
+      weaponsStack.appendChild(row);
+
+      rows.push(row);
+      thumbs.push(thumbImg);
+      mods.push(modRow);
+      heatTracks.push(heatTrack);
+      heatFills.push(heatFill);
+      emptyLabels.push(emptyLbl);
+    }
+
+    this.slotRows = [rows[0], rows[1]];
+    this.slotThumbs = [thumbs[0], thumbs[1]];
+    this.slotModPips = [mods[0], mods[1]];
+    this.slotHeatTracks = [heatTracks[0], heatTracks[1]];
+    this.slotHeatFills = [heatFills[0], heatFills[1]];
+    this.slotEmptyLabels = [emptyLabels[0], emptyLabels[1]];
+
+    tl.append(vitalsHead, this.ammoRow, weaponsStack);
+
+    // ---- BOTTOM-LEFT: Minimal Diagonal Dash Chevrons + Slim Glowing Orange Power Bar ----
+    const bl = document.createElement('div');
+    bl.className = 'kf-hud-bl';
+
     const abilRow = document.createElement('div');
     abilRow.className = 'kf-ability-row';
     this.abilityPips = document.createElement('div');
-    this.abilityPips.style.display = 'flex';
-    this.abilityPips.style.gap = '3px';
+    this.abilityPips.className = 'kf-dash-chevrons';
     this.abilityText = document.createElement('span');
-    this.abilityText.style.fontFamily = 'var(--kf-font)';
-    this.abilityText.style.fontSize = '9.5px';
-    this.abilityText.style.color = 'var(--kf-cyan)';
+    this.abilityText.className = 'kf-dash-hint';
+    abilRow.append(this.abilityPips, this.abilityText);
 
+    const powerRow = document.createElement('div');
+    powerRow.className = 'kf-power-row';
     this.powerWrap = document.createElement('div');
-    this.powerWrap.className = 'kf-bar-track kf-power-meter';
+    this.powerWrap.className = 'kf-power-track';
     this.powerFill = document.createElement('div');
-    this.powerFill.className = 'kf-bar-fill';
-    this.powerFill.style.background = '#ff9c2a';
-    this.powerText = document.createElement('div');
-    this.powerText.className = 'kf-bar-label';
-    this.powerWrap.append(this.powerFill, this.powerText);
-    abilRow.append(this.abilityPips, this.abilityText, this.powerWrap);
+    this.powerFill.className = 'kf-power-fill';
+    this.powerWrap.appendChild(this.powerFill);
+    this.powerText = document.createElement('span');
+    this.powerText.className = 'kf-power-hint';
+    powerRow.append(this.powerWrap, this.powerText);
 
-    // XP Strip
-    const xpTrack = document.createElement('div');
-    xpTrack.className = 'kf-bar-track kf-bar-track-sm';
-    xpTrack.style.height = '4px';
-    this.xpFill = document.createElement('div');
-    this.xpFill.className = 'kf-bar-fill';
-    this.xpFill.style.background = '#3df299';
-    xpTrack.append(this.xpFill);
+    bl.append(abilRow, powerRow);
 
-    tl.append(vitalsHead, this.shieldWrap, abilRow, xpTrack);
-
-    // ---- TOP-RIGHT: Node Banner & Quick Buttons ----
+    // ---- TOP-RIGHT: Compact Gold Coin Counter + Stage/Foe Tag (Touch-Only Bench/Pause) ----
     const tr = document.createElement('div');
     tr.className = 'kf-hud-tr';
-    const banner = document.createElement('div');
-    banner.className = 'kf-panel kf-hud-node-banner';
-    this.nodeBannerText = document.createElement('span');
-    this.enemiesLeftPill = document.createElement('span');
-    this.enemiesLeftPill.className = 'kf-pill kf-pill-cyan';
-    banner.append(this.nodeBannerText, this.enemiesLeftPill);
+
+    const statusStrip = document.createElement('div');
+    statusStrip.className = 'kf-hud-status-strip';
+
+    const goldWrap = document.createElement('span');
+    goldWrap.className = 'kf-hud-gold';
+    const coinDot = document.createElement('span');
+    coinDot.className = 'kf-coin-pip';
+    this.goldValEl = document.createElement('strong');
+    goldWrap.append(coinDot, this.goldValEl);
+
+    const sep = document.createElement('span');
+    sep.className = 'kf-hud-sep';
+    sep.textContent = '·';
+
+    this.stageTextEl = document.createElement('span');
+    this.stageTextEl.className = 'kf-hud-stage';
+
+    const sep2 = document.createElement('span');
+    sep2.className = 'kf-hud-sep';
+    sep2.textContent = '·';
+
+    this.foesTextEl = document.createElement('span');
+    this.foesTextEl.className = 'kf-hud-foes';
+
+    statusStrip.append(goldWrap, sep, this.stageTextEl, sep2, this.foesTextEl);
 
     const trBtns = document.createElement('div');
-    trBtns.style.display = 'flex';
-    trBtns.style.gap = '6px';
-    trBtns.className = 'kf-interactive';
+    trBtns.className = 'kf-hud-touch-actions kf-interactive';
     trBtns.dataset.uiInteractive = 'true';
+    trBtns.style.display = 'none';
+    this.touchActionsRow = trBtns;
 
     const benchQuick = document.createElement('button');
     benchQuick.type = 'button';
     benchQuick.className = 'kf-btn kf-btn-sm';
-    benchQuick.textContent = '[TAB] BENCH';
+    benchQuick.textContent = 'BENCH';
     benchQuick.dataset.testid = 'hud-workbench-btn';
     benchQuick.addEventListener('click', () => {
       this.cb.onPlayUiClick();
@@ -270,7 +384,7 @@ export class CombatHud {
     const pauseQuick = document.createElement('button');
     pauseQuick.type = 'button';
     pauseQuick.className = 'kf-btn kf-btn-sm';
-    pauseQuick.textContent = '[ESC] PAUSE';
+    pauseQuick.textContent = 'PAUSE';
     pauseQuick.dataset.testid = 'hud-pause-btn';
     pauseQuick.addEventListener('click', () => {
       this.cb.onPlayUiClick();
@@ -279,9 +393,9 @@ export class CombatHud {
     this.pauseQuickBtn = pauseQuick;
 
     trBtns.append(benchQuick, pauseQuick);
-    tr.append(banner, trBtns);
+    tr.append(statusStrip, trBtns);
 
-    // ---- TOP-CENTER: Boss 2-Phase HP Bar (with Drain Trail) & Freeze Storm ----
+    // ---- TOP-CENTER: High-Contrast Norse Iron-Framed Boss HP Bar & Freeze Storm ----
     const tc = document.createElement('div');
     tc.className = 'kf-hud-tc';
 
@@ -293,22 +407,22 @@ export class CombatHud {
     const bossHeader = document.createElement('div');
     bossHeader.className = 'kf-boss-title-row';
     this.bossNameEl = document.createElement('span');
+    this.bossNameEl.className = 'kf-boss-name';
     this.bossPhasePill = document.createElement('span');
-    this.bossPhasePill.className = 'kf-pill kf-pill-crimson';
+    this.bossPhasePill.className = 'kf-boss-phase-tag';
     bossHeader.append(this.bossNameEl, this.bossPhasePill);
 
     const bossTrack = document.createElement('div');
-    bossTrack.className = 'kf-bar-track kf-bar-track-lg';
+    bossTrack.className = 'kf-boss-track';
     this.bossHpTrail = document.createElement('div');
     this.bossHpTrail.className = 'kf-bar-trail';
     this.bossHpTrail.style.width = '100%';
     this.bossHpFill = document.createElement('div');
-    this.bossHpFill.className = 'kf-bar-fill';
-    this.bossHpFill.style.background = '#ff3d5e';
+    this.bossHpFill.className = 'kf-bar-fill kf-boss-fill';
     const bossSeg = document.createElement('div');
     bossSeg.className = 'kf-bar-segments';
     this.bossHpText = document.createElement('div');
-    this.bossHpText.className = 'kf-bar-label';
+    this.bossHpText.className = 'kf-boss-hp-label';
     bossTrack.append(this.bossHpTrail, this.bossHpFill, bossSeg, this.bossHpText);
     this.bossBox.append(bossHeader, bossTrack);
 
@@ -323,130 +437,12 @@ export class CombatHud {
     this.freezeFill = document.createElement('div');
     this.freezeFill.className = 'kf-bar-fill';
     this.freezeFill.style.background = '#38e0ff';
-    freezeTrack.append(this.freezeFill);
+    freezeTrack.appendChild(this.freezeFill);
     this.freezeBox.append(this.freezeText, freezeTrack);
 
     tc.append(this.bossBox, this.freezeBox);
 
-    // ---- BOTTOM-LEFT: 2-Slot Weapon Cards (with Pixel Sprites) + 6 Ammo Counters ----
-    const bl = document.createElement('div');
-    bl.className = 'kf-hud-bl';
-
-    const slotsRow = document.createElement('div');
-    slotsRow.className = 'kf-weapon-slots kf-interactive';
-    slotsRow.dataset.uiInteractive = 'true';
-
-    const cards: HTMLElement[] = [];
-    const thumbs: HTMLImageElement[] = [];
-    const names: HTMLElement[] = [];
-    const badges: HTMLElement[] = [];
-    const heats: HTMLElement[] = [];
-    const mods: HTMLElement[] = [];
-
-    for (let s = 0; s < 2; s++) {
-      const card = document.createElement('div');
-      card.className = 'kf-weapon-card';
-      card.style.cursor = 'pointer';
-      card.title = 'Click or press E / 1 / 2 to swap weapon';
-      card.addEventListener('click', () => {
-        this.cb.onPlayUiClick();
-        this.cb.onSwapWeapon();
-      });
-
-      const mainRow = document.createElement('div');
-      mainRow.className = 'kf-weapon-card-main';
-
-      const thumbWrap = document.createElement('div');
-      thumbWrap.className = 'kf-weapon-hud-thumb';
-      const thumbImg = document.createElement('img');
-      thumbImg.width = 48;
-      thumbImg.height = 26;
-      thumbImg.className = 'kf-pixel-img';
-      thumbImg.alt = '';
-      thumbWrap.appendChild(thumbImg);
-
-      const textWrap = document.createElement('div');
-      textWrap.style.flex = '1';
-      textWrap.style.minWidth = '0';
-      textWrap.style.display = 'flex';
-      textWrap.style.flexDirection = 'column';
-      textWrap.style.gap = '3px';
-
-      const topLine = document.createElement('div');
-      topLine.style.display = 'flex';
-      topLine.style.justifyContent = 'space-between';
-      topLine.style.alignItems = 'center';
-      topLine.style.gap = '4px';
-
-      const wName = document.createElement('strong');
-      wName.style.fontFamily = 'var(--kf-font-display)';
-      wName.style.fontSize = '11px';
-      wName.style.letterSpacing = '0.04em';
-      wName.style.whiteSpace = 'nowrap';
-      wName.style.overflow = 'hidden';
-      wName.style.textOverflow = 'ellipsis';
-
-      const wBadge = document.createElement('span');
-      wBadge.className = 'kf-pill';
-      wBadge.style.fontSize = '9px';
-      wBadge.style.padding = '1px 4px';
-      topLine.append(wName, wBadge);
-
-      const modRow = document.createElement('div');
-      modRow.className = 'kf-mod-pips';
-
-      textWrap.append(topLine, modRow);
-      mainRow.append(thumbWrap, textWrap);
-
-      const heatTrack = document.createElement('div');
-      heatTrack.className = 'kf-bar-track kf-bar-track-sm';
-      heatTrack.style.height = '4px';
-      const heatFill = document.createElement('div');
-      heatFill.className = 'kf-bar-fill';
-      heatFill.style.background = '#ff9c2a';
-      heatTrack.append(heatFill);
-
-      card.append(mainRow, heatTrack);
-      slotsRow.appendChild(card);
-
-      cards.push(card);
-      thumbs.push(thumbImg);
-      names.push(wName);
-      badges.push(wBadge);
-      heats.push(heatFill);
-      mods.push(modRow);
-    }
-
-    this.slotCards = [cards[0], cards[1]];
-    this.slotThumbs = [thumbs[0], thumbs[1]];
-    this.slotNames = [names[0], names[1]];
-    this.slotBadges = [badges[0], badges[1]];
-    this.slotHeatFills = [heats[0], heats[1]];
-    this.slotModPips = [mods[0], mods[1]];
-
-    const ammoStrip = document.createElement('div');
-    ammoStrip.className = 'kf-panel kf-ammo-strip';
-    this.ammoCells = [];
-    this.ammoVals = [];
-    for (let a = 0; a < 6; a++) {
-      const cell = document.createElement('div');
-      cell.className = 'kf-ammo-cell';
-      cell.title = AMMO_NAMES[a];
-      const lbl = document.createElement('span');
-      lbl.style.fontSize = '8px';
-      lbl.style.color = 'var(--kf-text-muted)';
-      lbl.textContent = AMMO_SHORT[a];
-      const val = document.createElement('strong');
-      val.style.fontSize = '10px';
-      cell.append(lbl, val);
-      ammoStrip.appendChild(cell);
-      this.ammoCells.push(cell);
-      this.ammoVals.push(val);
-    }
-
-    bl.append(slotsRow, ammoStrip);
-
-    // ---- BOTTOM-CENTER: Loki Portrait Toast & Contextual [E] Prompt ----
+    // ---- BOTTOM-CENTER: Sleek Auto-Fading Translucent Loki Strip & [E] Prompt ----
     const bc = document.createElement('div');
     bc.className = 'kf-hud-bc';
 
@@ -456,12 +452,12 @@ export class CombatHud {
 
     const lokiAvatar = document.createElement('div');
     lokiAvatar.className = 'kf-loki-toast-avatar';
-    const lokiUrl = getLokiPortraitUrl(28);
+    const lokiUrl = getLokiPortraitUrl(20);
     if (lokiUrl) {
       const lImg = document.createElement('img');
       lImg.src = lokiUrl;
-      lImg.width = 28;
-      lImg.height = 28;
+      lImg.width = 20;
+      lImg.height = 20;
       lImg.className = 'kf-pixel-img';
       lImg.alt = 'Loki';
       lokiAvatar.appendChild(lImg);
@@ -473,6 +469,7 @@ export class CombatHud {
     }
 
     this.lokiToastText = document.createElement('span');
+    this.lokiToastText.className = 'kf-loki-toast-text';
     this.lokiToastEl.append(lokiAvatar, this.lokiToastText);
 
     this.promptEl = document.createElement('div');
@@ -513,40 +510,28 @@ export class CombatHud {
 
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const activeDevice = controllerStatus?.activeDevice ?? 'keyboard';
-    const benchLabel =
-      activeDevice === 'touch'
-        ? 'BENCH'
-        : prompts
-          ? `${formatPromptTag(prompts.workbench)} BENCH`
-          : '[TAB] BENCH';
-    if (benchLabel !== this.lastBenchLabel) {
-      this.lastBenchLabel = benchLabel;
-      this.benchQuickBtn.textContent = benchLabel;
+    const showTouchButtons = Boolean(
+      controllerStatus?.touchControlsVisible || activeDevice === 'touch',
+    );
+    if (showTouchButtons !== this.lastTouchVisible) {
+      this.lastTouchVisible = showTouchButtons;
+      this.touchActionsRow.style.display = showTouchButtons ? 'flex' : 'none';
+      this.benchQuickBtn.textContent = 'BENCH';
+      this.pauseQuickBtn.textContent = 'PAUSE';
     }
 
-    const pauseLabel =
+    const abilityTag =
       activeDevice === 'touch'
-        ? 'PAUSE'
-        : prompts
-          ? `${formatPromptTag(prompts.pause)} PAUSE`
-          : '[ESC] PAUSE';
-    if (pauseLabel !== this.lastPauseLabel) {
-      this.lastPauseLabel = pauseLabel;
-      this.pauseQuickBtn.textContent = pauseLabel;
-    }
-
-    const abilityReadyLabel =
-      activeDevice === 'touch'
-        ? 'ABIL'
+        ? ''
         : prompts
           ? compactAbilityTag(prompts.ability)
-          : '[SPC]';
-    const powerReadyLabel =
+          : '[SPACE]';
+    const powerKeyTag =
       activeDevice === 'touch'
-        ? 'PWR READY!'
+        ? 'PWR'
         : prompts
-          ? `${formatPromptTag(prompts.power)} POWER READY!`
-          : '[Q] POWER READY!';
+          ? formatPromptTag(prompts.power)
+          : '[Q]';
     const interactTag =
       activeDevice === 'touch'
         ? '[USE]'
@@ -562,14 +547,14 @@ export class CombatHud {
     const previewVer = getSpritePreviewVersion();
     if (this.lokiToastImg && previewVer !== this.lastLokiPreviewVersion) {
       this.lastLokiPreviewVersion = previewVer;
-      const freshLoki = getLokiPortraitUrl(28);
+      const freshLoki = getLokiPortraitUrl(20);
       if (freshLoki) this.lokiToastImg.src = freshLoki;
     }
     const pSig = `${previewVer}|${p.outcastId}|${p.skinId}`;
     if (pSig !== this.lastPortraitSig) {
       this.lastPortraitSig = pSig;
       this.portraitBox.style.borderColor = outcast.accentColor;
-      const url = getOutcastPortraitUrl(p.outcastId, p.skinId, 36);
+      const url = getOutcastPortraitUrl(p.outcastId, p.skinId, 28);
       if (url) {
         this.portraitImg.src = url;
         this.portraitImg.style.display = 'block';
@@ -577,42 +562,73 @@ export class CombatHud {
         this.portraitImg.style.display = 'none';
       }
     }
+    this.levelTag.textContent = `${p.level}`;
 
-    this.outcastLabel.textContent = `${outcast.name} · LVL ${p.level}`;
-    this.levelGoldLabel.textContent = `${p.gold}G`;
-
-    // Player HP bar + delayed white damage-drain trail + hit pulse
+    // White-bordered segmented HP pill + delayed drain trail
     const hpPct = Math.max(0, Math.min(100, (p.hp / Math.max(1, p.maxHp)) * 100));
     this.hpFill.style.width = `${hpPct.toFixed(1)}%`;
     this.hpTrail.style.width = `${hpPct.toFixed(1)}%`;
     this.hpFill.style.background =
-      hpPct <= 25 ? '#ff2a4b' : hpPct <= 55 ? '#ff9c2a' : '#e63946';
-    this.hpText.textContent = `${Math.ceil(p.hp)} / ${p.maxHp} HP${state.godMode ? ' [GOD]' : ''}`;
-    this.tlPanel.classList.toggle('kf-hud-damaged', p.hitFlashTicks > 0 || hpPct < this.lastPlayerHpPct - 0.5);
+      hpPct <= 25
+        ? 'linear-gradient(180deg, #ff4d6a 0%, #c81937 100%)'
+        : hpPct <= 55
+          ? 'linear-gradient(180deg, #ffb347 0%, #d96b14 100%)'
+          : 'linear-gradient(180deg, #f24b59 0%, #bd1e31 100%)';
+    this.hpText.textContent = `${Math.ceil(p.hp)}/${p.maxHp}${state.godMode ? ' GOD' : ''}`;
+    this.tlStack.classList.toggle('kf-hud-damaged', p.hitFlashTicks > 0 || hpPct < this.lastPlayerHpPct - 0.5);
     this.lastPlayerHpPct = hpPct;
 
     if (p.maxShield > 0) {
       this.shieldWrap.style.display = 'block';
       const shPct = Math.max(0, Math.min(100, (p.shield / p.maxShield) * 100));
       this.shieldFill.style.width = `${shPct.toFixed(1)}%`;
-      this.shieldText.textContent = `${Math.ceil(p.shield)} / ${p.maxShield} SHD`;
+      this.shieldText.textContent = `${Math.ceil(p.shield)}`;
     } else {
       this.shieldWrap.style.display = 'none';
     }
 
+    const xpPct = Math.max(0, Math.min(100, (p.xp / Math.max(1, p.xpToNext)) * 100));
+    this.xpFill.style.width = `${xpPct.toFixed(1)}%`;
+
+    // Active ammo bar + large counter + 5 hairline reserve pips
+    const activeWep = p.weapons[p.activeSlot];
+    const activeAmmoType = activeWep ? getWeaponDef(activeWep.uniqueId).ammoType : 0;
+    const isMelee = activeAmmoType === 0;
+    const activeCount = p.ammo[activeAmmoType];
+    const activeMax = Math.max(1, p.maxAmmo[activeAmmoType] || 1);
+    const ammoPct = isMelee ? 100 : Math.max(0, Math.min(100, (activeCount / activeMax) * 100));
+    const isLow = !isMelee && activeCount <= 10;
+    this.ammoFill.style.width = `${ammoPct.toFixed(1)}%`;
+    this.ammoRow.classList.toggle('melee', isMelee);
+    this.ammoRow.classList.toggle('low', isLow);
+    this.ammoCountEl.textContent = isMelee ? '∞' : String(activeCount);
+    this.ammoTypeEl.textContent = AMMO_SHORT[activeAmmoType];
+    for (let a = 1; a < 6; a++) {
+      const pip = this.reservePips[a - 1];
+      const cnt = p.ammo[a];
+      pip.classList.toggle('active', a === activeAmmoType);
+      pip.classList.toggle('empty', cnt <= 0);
+      pip.title = `${AMMO_NAMES[a]}: ${cnt}`;
+    }
+
+    // Compact stacked weapon chips (active on top via CSS order)
+    this.updateWeaponChip(0, p.weapons[0], p.activeSlot === 0);
+    this.updateWeaponChip(1, p.weapons[1], p.activeSlot === 1);
+
+    // Bottom-Left diagonal dash/ability chevrons + slim glowing orange Power charge bar
     const abilSig = `${p.abilityCharges}/${p.abilityMaxCharges}`;
     if (abilSig !== this.lastAbilitySig) {
       this.lastAbilitySig = abilSig;
       this.abilityPips.innerHTML = '';
       for (let i = 0; i < p.abilityMaxCharges; i++) {
-        const pip = document.createElement('span');
-        pip.className = i < p.abilityCharges ? 'kf-pip ready' : 'kf-pip';
-        this.abilityPips.appendChild(pip);
+        const chev = document.createElement('span');
+        chev.className = i < p.abilityCharges ? 'kf-dash-chevron ready' : 'kf-dash-chevron';
+        this.abilityPips.appendChild(chev);
       }
     }
     this.abilityText.textContent =
       p.abilityCharges > 0
-        ? abilityReadyLabel
+        ? abilityTag
         : `${(p.abilityCooldown / 60).toFixed(1)}s`;
 
     const pwrRatio = Math.max(
@@ -621,31 +637,28 @@ export class CombatHud {
     );
     this.powerFill.style.width = `${(pwrRatio * 100).toFixed(1)}%`;
     const pwrReady = pwrRatio >= 1;
-    this.powerWrap.classList.toggle('kf-power-ready', pwrReady);
-    this.powerFill.style.background =
-      p.powerActiveTicks > 0 ? '#3df299' : pwrReady ? '#ffd257' : '#ff9c2a';
-    this.powerText.textContent =
-      p.powerActiveTicks > 0
-        ? `ACTIVE ${(p.powerActiveTicks / 60).toFixed(1)}s`
-        : pwrReady
-          ? powerReadyLabel
-          : `PWR ${Math.floor(pwrRatio * 100)}%`;
+    const pwrActive = p.powerActiveTicks > 0;
+    this.powerWrap.classList.toggle('ready', pwrReady);
+    this.powerWrap.classList.toggle('active', pwrActive);
+    this.powerText.textContent = pwrActive
+      ? `${(p.powerActiveTicks / 60).toFixed(1)}s`
+      : pwrReady
+        ? `${powerKeyTag} READY`
+        : `${powerKeyTag} ${Math.floor(pwrRatio * 100)}%`;
 
-    const xpPct = Math.max(0, Math.min(100, (p.xp / Math.max(1, p.xpToNext)) * 100));
-    this.xpFill.style.width = `${xpPct.toFixed(1)}%`;
-
-    // Top-Right Node Banner
-    const loopTag = state.loopCount > 0 ? ` · LOOP ${state.loopCount}` : '';
-    this.nodeBannerText.textContent = `ACT ${state.act} · ${node.displayName}${loopTag}`;
+    // Top-Right sleek gold + stage/foe tag
+    this.goldValEl.textContent = `${p.gold}`;
+    const loopTag = state.loopCount > 0 ? ` · L${state.loopCount}` : '';
+    this.stageTextEl.textContent = `ACT ${state.act} · ${node.displayName}${loopTag}`;
     if (state.map.exitUnlocked) {
-      this.enemiesLeftPill.className = 'kf-pill kf-pill-emerald';
-      this.enemiesLeftPill.textContent = 'EXIT OPEN';
+      this.foesTextEl.className = 'kf-hud-foes clear';
+      this.foesTextEl.textContent = 'EXIT OPEN';
     } else {
-      this.enemiesLeftPill.className = 'kf-pill kf-pill-crimson';
-      this.enemiesLeftPill.textContent = `${state.enemies.length} FOES`;
+      this.foesTextEl.className = 'kf-hud-foes';
+      this.foesTextEl.textContent = `${state.enemies.length} FOES`;
     }
 
-    // Top-Center Boss Phase 1 / Phase 2 Bar with Damage-Drain Trail
+    // Top-Center Boss Phase 1 / Phase 2 Bar with high-contrast numerals
     const activeBoss = state.enemies.find((e) => e.isBoss && e.hp > 0);
     if (activeBoss && activeBoss.bossId) {
       const bDef = getBossDef(activeBoss.bossId);
@@ -653,11 +666,9 @@ export class CombatHud {
       this.bossBox.style.display = 'block';
       this.bossBox.classList.toggle('phase2', isP2);
       this.bossNameEl.textContent = isP2 ? bDef.phase2Name : bDef.phase1Name;
-      this.bossNameEl.style.color = isP2 ? bDef.phase2Color : bDef.accentColor;
-      this.bossPhasePill.textContent = isP2 ? 'PHASE II' : 'PHASE I';
+      this.bossPhasePill.textContent = isP2 ? 'II' : 'I';
       const bPct = Math.max(0, Math.min(100, (activeBoss.hp / Math.max(1, activeBoss.maxHp)) * 100));
       if (this.lastBossId !== activeBoss.id || bPct > this.lastBossHpPct + 10) {
-        // Instant snap on new boss or Phase 2 full heal
         this.bossHpTrail.style.transition = 'none';
         this.bossHpTrail.style.width = `${bPct.toFixed(1)}%`;
         void this.bossHpTrail.offsetWidth;
@@ -668,7 +679,9 @@ export class CombatHud {
       this.lastBossId = activeBoss.id;
       this.lastBossHpPct = bPct;
       this.bossHpFill.style.width = `${bPct.toFixed(1)}%`;
-      this.bossHpFill.style.background = isP2 ? bDef.phase2Color : bDef.accentColor;
+      this.bossHpFill.style.background = isP2
+        ? `linear-gradient(180deg, ${bDef.phase2Color} 0%, #8f141e 100%)`
+        : `linear-gradient(180deg, ${bDef.accentColor} 0%, #3a5c14 100%)`;
       this.bossHpText.textContent = `${Math.ceil(activeBoss.hp)} / ${activeBoss.maxHp}`;
     } else {
       this.bossBox.style.display = 'none';
@@ -683,31 +696,20 @@ export class CombatHud {
       const pct = fs.active ? Math.max(10, fs.intensity * 100) : Math.min(100, warnRatio * 100);
       this.freezeFill.style.width = `${pct.toFixed(1)}%`;
       this.freezeText.textContent = fs.active
-        ? `FIMBULWINTER ACTIVE · ${fs.crystals.length} FROST CRYSTAL(S) · ${Math.round(fs.intensity * 100)}%`
-        : 'FIMBULWINTER APPROACHING — KEEP MOVING!';
+        ? `FIMBULWINTER · ${fs.crystals.length} CRYSTAL(S) · ${Math.round(fs.intensity * 100)}%`
+        : 'FIMBULWINTER APPROACHING';
     } else {
       this.freezeBox.style.display = 'none';
     }
 
-    // Bottom-Left 2-Slot Weapons
-    this.updateWeaponCard(0, p.weapons[0], p.activeSlot === 0);
-    this.updateWeaponCard(1, p.weapons[1], p.activeSlot === 1);
-
-    // 6 Ammo Counters with Low-Ammo Warning
-    const activeWep = p.weapons[p.activeSlot];
-    const activeAmmoType = activeWep ? getWeaponDef(activeWep.uniqueId).ammoType : 0;
-    for (let a = 0; a < 6; a++) {
-      const count = p.ammo[a];
-      const isLow = a > 0 && count <= 10;
-      this.ammoCells[a].classList.toggle('active', a === activeAmmoType);
-      this.ammoCells[a].classList.toggle('low', isLow && a === activeAmmoType);
-      this.ammoVals[a].textContent = a === 0 ? '∞' : String(count);
-    }
-
-    // Loki Toast
+    // Sleek auto-fading Loki dialogue strip
     if (state.lokiToast && state.lokiToast.ticksLeft > 0) {
+      const fade = Math.min(1, state.lokiToast.ticksLeft / LOKI_FADE_TICKS);
       this.lokiToastEl.style.display = 'flex';
-      this.lokiToastText.textContent = state.lokiToast.text;
+      this.lokiToastEl.style.opacity = fade.toFixed(2);
+      if (this.lokiToastText.textContent !== state.lokiToast.text) {
+        this.lokiToastText.textContent = state.lokiToast.text;
+      }
     } else {
       this.lokiToastEl.style.display = 'none';
       if (this.lokiToastText.textContent) {
@@ -718,7 +720,7 @@ export class CombatHud {
     // Contextual Interact Pickup / Exit Prompt
     let promptText = '';
     if (state.map.exitUnlocked && Math.hypot(p.x - state.map.exitX, p.y - state.map.exitY) <= 44) {
-      promptText = `${interactTag} ENTER BIFROST PORTAL → OVERWORLD`;
+      promptText = `${interactTag} ENTER BIFROST → OVERWORLD`;
     } else {
       for (let i = 0; i < state.pickups.length; i++) {
         const pk = state.pickups[i];
@@ -769,20 +771,21 @@ export class CombatHud {
     }
   }
 
-  private updateWeaponCard(
+  private updateWeaponChip(
     slot: 0 | 1,
     inst: WeaponInstance | null,
     isActive: boolean,
   ): void {
-    const card = this.slotCards[slot];
-    card.classList.toggle('active', isActive);
-    card.classList.toggle('golden', Boolean(inst?.golden));
+    const row = this.slotRows[slot];
+    row.classList.toggle('active', isActive);
+    row.classList.toggle('secondary', !isActive);
+    row.classList.toggle('golden', Boolean(inst?.golden));
 
     if (!inst) {
-      this.slotNames[slot].textContent = `[${slot + 1}] EMPTY SLOT`;
-      this.slotNames[slot].style.color = 'var(--kf-text-muted)';
-      this.slotBadges[slot].textContent = '---';
-      this.slotHeatFills[slot].style.width = '0%';
+      row.style.borderLeftColor = 'rgba(180, 198, 220, 0.25)';
+      row.title = `Slot ${slot + 1} empty`;
+      this.slotEmptyLabels[slot].style.display = 'inline';
+      this.slotHeatTracks[slot].style.display = 'none';
       if (this.lastWeaponThumbSigs[slot] !== 'empty') {
         this.lastWeaponThumbSigs[slot] = 'empty';
         this.slotThumbs[slot].style.display = 'none';
@@ -795,12 +798,24 @@ export class CombatHud {
     }
 
     const def = getWeaponDef(inst.uniqueId);
-    const tierCol = TIER_COLORS[def.weaponTier] ?? '#fff';
+    const tierCol = inst.golden ? '#ffd257' : (TIER_COLORS[def.weaponTier] ?? '#eef4fc');
+    row.style.borderLeftColor = isActive ? tierCol : 'rgba(180, 198, 220, 0.35)';
+    row.title = `[${slot + 1}] ${def.name} (T${def.weaponTier}) — click to swap`;
+    this.slotEmptyLabels[slot].style.display = 'none';
 
     const thumbSig = `${getSpritePreviewVersion()}|${inst.uniqueId}|${inst.golden ? 'g' : 'n'}`;
     if (thumbSig !== this.lastWeaponThumbSigs[slot]) {
       this.lastWeaponThumbSigs[slot] = thumbSig;
-      const url = getWeaponThumbUrl(def.ammoType, def.class, def.uniqueId, inst.golden, 48, 26, def.spriteKey, def.spriteId);
+      const url = getWeaponThumbUrl(
+        def.ammoType,
+        def.class,
+        def.uniqueId,
+        inst.golden,
+        48,
+        24,
+        def.spriteKey,
+        def.spriteId,
+      );
       if (url) {
         this.slotThumbs[slot].src = url;
         this.slotThumbs[slot].style.display = 'block';
@@ -809,16 +824,15 @@ export class CombatHud {
       }
     }
 
-    this.slotNames[slot].textContent = `${inst.golden ? '★ ' : ''}[${slot + 1}] ${def.name}`;
-    this.slotNames[slot].style.color = inst.golden ? 'var(--kf-amber)' : '#fff';
-    this.slotBadges[slot].textContent = `T${def.weaponTier}`;
-    this.slotBadges[slot].style.borderColor = tierCol;
-    this.slotBadges[slot].style.color = tierCol;
-
     const heatPct = Math.max(0, Math.min(100, inst.overheat * 100));
-    this.slotHeatFills[slot].style.width = `${heatPct.toFixed(0)}%`;
-    this.slotHeatFills[slot].style.background =
-      inst.overheatedLockTicks > 0 ? '#ff3d5e' : heatPct > 70 ? '#ff6d00' : '#ff9c2a';
+    if (heatPct > 1 || inst.overheatedLockTicks > 0) {
+      this.slotHeatTracks[slot].style.display = 'block';
+      this.slotHeatFills[slot].style.width = `${heatPct.toFixed(0)}%`;
+      this.slotHeatFills[slot].style.background =
+        inst.overheatedLockTicks > 0 ? '#ff3d5e' : heatPct > 70 ? '#ff6d00' : '#ffb347';
+    } else {
+      this.slotHeatTracks[slot].style.display = 'none';
+    }
 
     const modSig = inst.mods.join(',');
     if (modSig !== this.lastModSigs[slot]) {
