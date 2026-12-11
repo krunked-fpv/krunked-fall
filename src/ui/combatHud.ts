@@ -30,6 +30,7 @@ import type { GamepadGlyphSet } from '../input/index.js';
 import {
   getLokiPortraitUrl,
   getOutcastPortraitUrl,
+  getSpritePreviewVersion,
   getWeaponThumbUrl,
 } from './spritePreview.js';
 
@@ -119,8 +120,10 @@ export class CombatHud {
 
   // Bottom-Center toast & prompt
   private readonly lokiToastEl: HTMLElement;
+  private readonly lokiToastImg: HTMLImageElement | null;
   private readonly lokiToastText: HTMLElement;
   private readonly promptEl: HTMLElement;
+  private lastLokiPreviewVersion = -1;
 
   // Lightweight change-detection caches (zero unnecessary DOM writes)
   private lastPortraitSig = '';
@@ -453,7 +456,7 @@ export class CombatHud {
 
     const lokiAvatar = document.createElement('div');
     lokiAvatar.className = 'kf-loki-toast-avatar';
-    const lokiUrl = getLokiPortraitUrl(30);
+    const lokiUrl = getLokiPortraitUrl(28);
     if (lokiUrl) {
       const lImg = document.createElement('img');
       lImg.src = lokiUrl;
@@ -462,8 +465,11 @@ export class CombatHud {
       lImg.className = 'kf-pixel-img';
       lImg.alt = 'Loki';
       lokiAvatar.appendChild(lImg);
+      this.lokiToastImg = lImg;
+      this.lastLokiPreviewVersion = getSpritePreviewVersion();
     } else {
       lokiAvatar.textContent = 'L';
+      this.lokiToastImg = null;
     }
 
     this.lokiToastText = document.createElement('span');
@@ -552,8 +558,14 @@ export class CombatHud {
     const outcast = getOutcastDef(p.outcastId);
     const node = getOverworldNode(state.currentNodeId);
 
-    // Top-Left Portrait (memoized)
-    const pSig = `${p.outcastId}|${p.skinId}`;
+    // Top-Left Portrait (memoized + active-pack version aware)
+    const previewVer = getSpritePreviewVersion();
+    if (this.lokiToastImg && previewVer !== this.lastLokiPreviewVersion) {
+      this.lastLokiPreviewVersion = previewVer;
+      const freshLoki = getLokiPortraitUrl(28);
+      if (freshLoki) this.lokiToastImg.src = freshLoki;
+    }
+    const pSig = `${previewVer}|${p.outcastId}|${p.skinId}`;
     if (pSig !== this.lastPortraitSig) {
       this.lastPortraitSig = pSig;
       this.portraitBox.style.borderColor = outcast.accentColor;
@@ -785,10 +797,10 @@ export class CombatHud {
     const def = getWeaponDef(inst.uniqueId);
     const tierCol = TIER_COLORS[def.weaponTier] ?? '#fff';
 
-    const thumbSig = `${inst.uniqueId}|${inst.golden ? 'g' : 'n'}`;
+    const thumbSig = `${getSpritePreviewVersion()}|${inst.uniqueId}|${inst.golden ? 'g' : 'n'}`;
     if (thumbSig !== this.lastWeaponThumbSigs[slot]) {
       this.lastWeaponThumbSigs[slot] = thumbSig;
-      const url = getWeaponThumbUrl(def.ammoType, def.class, def.uniqueId, inst.golden, 48, 26);
+      const url = getWeaponThumbUrl(def.ammoType, def.class, def.uniqueId, inst.golden, 48, 26, def.spriteKey, def.spriteId);
       if (url) {
         this.slotThumbs[slot].src = url;
         this.slotThumbs[slot].style.display = 'block';

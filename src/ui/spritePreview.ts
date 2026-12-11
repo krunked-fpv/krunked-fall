@@ -11,6 +11,7 @@ import type {
   AmmoType,
   OutcastId,
   SkinId,
+  SpriteFrameMeta,
   WeaponClass,
 } from '../contracts/index.js';
 import {
@@ -19,6 +20,7 @@ import {
   selectWeaponArchetypeKey,
 } from '../assets/index.js';
 import { getOutcastDef, getSkinDef } from '../data/index.js';
+import type { PackManager } from '../render/packManager.js';
 
 function parseHexColor(hex: string): [number, number, number] {
   const clean = hex.charCodeAt(0) === 35 ? hex.slice(1) : hex;
@@ -49,6 +51,36 @@ function clampByte(n: number): number {
 let sharedOffscreen: HTMLCanvasElement | null = null;
 const dataUrlCache = new Map<string, string>();
 const MAX_CACHE_ENTRIES = 600;
+let activePackManager: PackManager | null = null;
+let unsubscribeActivePack: (() => void) | null = null;
+let previewVersion = 0;
+
+/**
+ * Binds the runtime `PackManager` so DOM sprite previews render directly from
+ * the active pack (owned Custom Pack when mounted & active, static Built-In
+ * 1x raster PNG atlas otherwise, falling back seamlessly to procedural pages).
+ */
+export function bindSpritePreviewPackManager(packManager: PackManager | null): void {
+  if (activePackManager === packManager) return;
+  unsubscribeActivePack?.();
+  unsubscribeActivePack = null;
+  activePackManager = packManager;
+  invalidateSpritePreviewCache();
+  if (packManager) {
+    unsubscribeActivePack = packManager.onChange(() => {
+      invalidateSpritePreviewCache();
+    });
+  }
+}
+
+export function invalidateSpritePreviewCache(): void {
+  dataUrlCache.clear();
+  previewVersion++;
+}
+
+export function getSpritePreviewVersion(): number {
+  return previewVersion;
+}
 
 function canUse2dCanvas(): boolean {
   return typeof document !== 'undefined' && typeof document.createElement === 'function';
@@ -71,7 +103,26 @@ function getOffscreen(w: number, h: number): {
   return { canvas: sharedOffscreen, ctx };
 }
 
-function resolveBuiltinFrame(rawKey: string, frameIndex = 0) {
+interface ActivePreviewPage {
+  width: number;
+  height: number;
+  rgba: Uint8ClampedArray;
+}
+
+function resolveActiveFrame(
+  rawKey: string,
+  frameIndex = 0,
+  spriteId?: number,
+): { frame: SpriteFrameMeta; page: ActivePreviewPage } | null {
+  if (activePackManager) {
+    const active = activePackManager.resolvePreviewFrame(rawKey, frameIndex, spriteId);
+    if (active) {
+      return {
+        frame: active.frame,
+        page: { width: active.width, height: active.height, rgba: active.rgba },
+      };
+    }
+  }
   const manifest = getBuiltinPackManifest();
   const { pages } = buildBuiltinPackPages();
   const resolvedKey = manifest.logicalAliases[rawKey] ?? rawKey;
@@ -85,14 +136,17 @@ function resolveBuiltinFrame(rawKey: string, frameIndex = 0) {
 
 export interface SpriteDrawOptions {
   frameIndex?: number;
+  spriteId?: number;
   skinId?: SkinId;
   tintHex?: string;
   padding?: number;
   fixedScale?: number;
+  trimTransparent?: boolean;
 }
 
 /**
- * Draws any Built-In sprite crisp nearest-neighbor centered inside `canvas`,
+ * Draws any active-pack sprite crisp nearest-neighbor centered inside `canvas`,
+ * trimming blank outer frame margin for tight integer-scale framing and
  * optionally applying Outcast 3-stop skin palette remapping or enemy tint.
  */
 export function drawSpriteToCanvas(
@@ -103,19 +157,48 @@ export function drawSpriteToCanvas(
   const ctx = canvas.getContext('2d');
   if (!ctx) return false;
 
-  const resolved = resolveBuiltinFrame(spriteKey, opts.frameIndex ?? 0);
+  const resolved = resolveActiveFrame(spriteKey, opts.frameIndex ?? 0, opts.spriteId);
   if (!resolved) return false;
 
   const { frame, page } = resolved;
-  const fw = frame.srcW;
-  const fh = frame.srcH;
+  const src = page.rgba;
+  const pageW = page.width;
+  const fullW = frame.srcW;
+  const fullH = frame.srcH;
+
+  let cropX = 0;
+  let cropY = 0;
+  let fw = fullW;
+  let fh = fullH;
+  if (opts.trimTransparent !== false) {
+    let minX = fullW;
+    let minY = fullH;
+    let maxX = -1;
+    let maxY = -1;
+    for (let y = 0; y < fullH; y++) {
+      const rowOff = ((frame.srcY + y) * pageW + frame.srcX) * 4;
+      for (let x = 0; x < fullW; x++) {
+        if (src[rowOff + x * 4 + 3] > 0) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX >= minX && maxY >= minY) {
+      cropX = minX;
+      cropY = minY;
+      fw = maxX - minX + 1;
+      fh = maxY - minY + 1;
+    }
+  }
+
   const off = getOffscreen(fw, fh);
   if (!off) return false;
 
   const imgData = off.ctx.createImageData(fw, fh);
   const dst = imgData.data;
-  const src = page.rgba;
-  const pageW = page.width;
 
   const applySkinSwap = opts.skinId !== undefined && opts.skinId !== 'original';
   const skin = applySkinSwap ? getSkinDef(opts.skinId!) : null;
@@ -127,7 +210,7 @@ export function drawSpriteToCanvas(
   const tint = hasTint ? parseHexColor(opts.tintHex!) : ([255, 255, 255] as const);
 
   for (let y = 0; y < fh; y++) {
-    const srcRowOffset = ((frame.srcY + y) * pageW + frame.srcX) * 4;
+    const srcRowOffset = ((frame.srcY + cropY + y) * pageW + frame.srcX + cropX) * 4;
     const dstRowOffset = y * fw * 4;
     for (let x = 0; x < fw; x++) {
       const sIdx = srcRowOffset + x * 4;
@@ -243,7 +326,7 @@ export function getSpriteDataUrl(
   height: number,
   opts: SpriteDrawOptions = {},
 ): string {
-  const cacheKey = `${spriteKey}|${width}x${height}|${opts.frameIndex ?? 0}|${opts.skinId ?? ''}|${opts.tintHex ?? ''}|${opts.fixedScale ?? ''}`;
+  const cacheKey = `${previewVersion}|${spriteKey}|${opts.spriteId ?? ''}|${width}x${height}|${opts.frameIndex ?? 0}|${opts.skinId ?? ''}|${opts.tintHex ?? ''}|${opts.padding ?? 4}|${opts.fixedScale ?? ''}`;
   const cached = dataUrlCache.get(cacheKey);
   if (cached !== undefined) return cached;
   if (!canUse2dCanvas()) return '';
@@ -290,9 +373,17 @@ export function getWeaponThumbUrl(
   golden = false,
   width = 64,
   height = 36,
+  customSpriteKey?: string,
+  spriteId?: number,
 ): string {
-  const key = selectWeaponArchetypeKey(ammoType, weaponClass, uniqueId, golden);
-  return getSpriteDataUrl(key, width, height, { padding: 2 });
+  const useCustom = activePackManager?.getMode() === 'custom';
+  const key = useCustom
+    ? (customSpriteKey ?? `wep_${uniqueId}`)
+    : selectWeaponArchetypeKey(ammoType, weaponClass, uniqueId, golden);
+  return getSpriteDataUrl(key, width, height, {
+    padding: 2,
+    spriteId: useCustom ? spriteId : undefined,
+  });
 }
 
 export function getLokiPortraitUrl(size = 48, frameIndex = 0): string {

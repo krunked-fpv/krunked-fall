@@ -486,6 +486,54 @@ function createFbo(gl: WebGL2RenderingContext, width: number, height: number): F
   return { fbo, tex, width, height };
 }
 
+export function computeRenderCamera(
+  state: SimState,
+  alpha = 1,
+  pixelSnap = false,
+): { x: number; y: number; zoom: number } {
+  const a = pixelSnap ? 1.0 : Math.max(0, Math.min(1, alpha));
+  let camX = state.camera.prevX + (state.camera.x - state.camera.prevX) * a;
+  let camY = state.camera.prevY + (state.camera.y - state.camera.prevY) * a;
+  const zoom = Math.max(0.65, Math.min(1.6, state.camera.zoom || 1));
+  const viewH = LOGICAL_HEIGHT / zoom;
+
+  // Cinematic Boss Framing: gently bias render camera toward active boss (zero sim mutation!)
+  // while clamping vertical pull so the player never slips behind bottom/top HUD chrome.
+  if (state.screenMode === 'combat') {
+    const boss = state.enemies.find((e) => e.isBoss && e.hp > 0);
+    if (boss) {
+      const bx = boss.prevX + (boss.x - boss.prevX) * a;
+      const by = boss.prevY + (boss.y - boss.prevY) * a - 28;
+      const py = state.player.prevY + (state.player.y - state.player.prevY) * a;
+      camX += Math.max(-64, Math.min(64, (bx - camX) * 0.24));
+      camY += Math.max(-44, Math.min(32, (by - camY) * 0.28));
+      const bottomSafeMargin = 38;
+      const topSafeMargin = 48;
+      const minCamY = py - (viewH * 0.5 - bottomSafeMargin);
+      const maxCamY = py + (viewH * 0.5 - topSafeMargin);
+      if (minCamY <= maxCamY) {
+        camY = Math.max(minCamY, Math.min(maxCamY, camY));
+      }
+    }
+  }
+
+  if (pixelSnap) {
+    camX = Math.round(camX);
+    camY = Math.round(camY);
+  }
+  return { x: camX, y: camY, zoom };
+}
+
+export function computeEnemyHpFillWidth(
+  hp: number,
+  maxHp: number,
+  barWidth: number,
+): number {
+  if (hp <= 0 || maxHp <= 0 || barWidth <= 0) return 0;
+  const ratio = Math.max(0, Math.min(1, hp / maxHp));
+  return Math.min(barWidth, Math.max(3, Math.round(barWidth * ratio)));
+}
+
 // ============================================================================
 // MAIN WEBGL2 RENDERER CLASS
 // ============================================================================
@@ -544,6 +592,7 @@ export class WebGL2Renderer {
   private readonly pendingDecals: DecalStamp[] = [];
   private readonly persistentNonBloodDecals: DecalStamp[] = [];
   private bloodEnabled = true;
+  private lastPixelSnap = false;
   private hubInteractGlyph = '[E]';
   private readonly weather: WeatherMote[];
   private readonly ySortBuffer: YSortItem[] = [];
@@ -708,19 +757,19 @@ export class WebGL2Renderer {
     const normY = vp.height > 0 ? localY / vp.height : 0.5;
     const logicalX = normX * LOGICAL_WIDTH;
     const logicalY = normY * LOGICAL_HEIGHT;
-    const zoom = Math.max(0.5, state.camera.zoom || 1);
+    const cam = computeRenderCamera(state, 1, this.lastPixelSnap);
     return {
-      x: state.camera.x + (logicalX - LOGICAL_WIDTH * 0.5) / zoom,
-      y: state.camera.y + (logicalY - LOGICAL_HEIGHT * 0.5) / zoom,
+      x: cam.x + (logicalX - LOGICAL_WIDTH * 0.5) / cam.zoom,
+      y: cam.y + (logicalY - LOGICAL_HEIGHT * 0.5) / cam.zoom,
     };
   }
 
   worldToScreen(worldX: number, worldY: number, state: SimState): { x: number; y: number } {
     const rect = this.canvas.getBoundingClientRect();
     const vp = this.cssViewport;
-    const zoom = Math.max(0.5, state.camera.zoom || 1);
-    const logicalX = (worldX - state.camera.x) * zoom + LOGICAL_WIDTH * 0.5;
-    const logicalY = (worldY - state.camera.y) * zoom + LOGICAL_HEIGHT * 0.5;
+    const cam = computeRenderCamera(state, 1, this.lastPixelSnap);
+    const logicalX = (worldX - cam.x) * cam.zoom + LOGICAL_WIDTH * 0.5;
+    const logicalY = (worldY - cam.y) * cam.zoom + LOGICAL_HEIGHT * 0.5;
     const normX = logicalX / LOGICAL_WIDTH;
     const normY = logicalY / LOGICAL_HEIGHT;
     return {
@@ -1563,37 +1612,13 @@ export class WebGL2Renderer {
 
     // Smooth camera (120 FPS interpolation OR Classic 60 FPS Native Pixel-Snap)
     const alpha = settings.pixelSnap60 ? 1.0 : Math.max(0, Math.min(1, interpAlpha));
-    let camX = state.camera.prevX + (state.camera.x - state.camera.prevX) * alpha;
-    let camY = state.camera.prevY + (state.camera.y - state.camera.prevY) * alpha;
-
-    const zoom = Math.max(0.65, Math.min(1.6, state.camera.zoom || 1));
+    this.lastPixelSnap = settings.pixelSnap60;
+    const renderCam = computeRenderCamera(state, alpha, settings.pixelSnap60);
+    const camX = renderCam.x;
+    const camY = renderCam.y;
+    const zoom = renderCam.zoom;
     const viewW = LOGICAL_WIDTH / zoom;
     const viewH = LOGICAL_HEIGHT / zoom;
-
-    // Cinematic Boss Framing: gently bias render camera toward active boss (zero sim mutation!)
-    // while clamping vertical pull so the player never slips behind bottom HUD chrome.
-    if (state.screenMode === 'combat') {
-      const boss = state.enemies.find((e) => e.isBoss && e.hp > 0);
-      if (boss) {
-        const bx = boss.prevX + (boss.x - boss.prevX) * alpha;
-        const by = boss.prevY + (boss.y - boss.prevY) * alpha - 28;
-        const py = state.player.prevY + (state.player.y - state.player.prevY) * alpha;
-        camX += Math.max(-64, Math.min(64, (bx - camX) * 0.24));
-        camY += Math.max(-44, Math.min(32, (by - camY) * 0.28));
-        const bottomSafeMargin = 38;
-        const topSafeMargin = 48;
-        const minCamY = py - (viewH * 0.5 - bottomSafeMargin);
-        const maxCamY = py + (viewH * 0.5 - topSafeMargin);
-        if (minCamY <= maxCamY) {
-          camY = Math.max(minCamY, Math.min(maxCamY, camY));
-        }
-      }
-    }
-
-    if (settings.pixelSnap60) {
-      camX = Math.round(camX);
-      camY = Math.round(camY);
-    }
 
     const shakeMag =
       Math.max(0, state.camera.shakeTrauma) *
@@ -2032,7 +2057,10 @@ export class WebGL2Renderer {
 
         if (kind === TileKind.CoverCrate) {
           const crateVariant = tileHash % 5 === 0 ? 1 : 0; // 20% rusted explosive barrels, 80% iron-bound Norse crates
-          const crate = this.packManager.resolveSprite('tile_crate', crateVariant);
+          const crate =
+            crateVariant === 1 && this.packManager.getMode() !== 'custom'
+              ? this.packManager.resolveSpriteWithFallback('prop_barrel', 'tile_crate', 1)
+              : this.packManager.resolveSprite('tile_crate', crateVariant);
           batch.drawSprite(
             crate.pageTexture,
             wx + ts * 0.5,
@@ -2378,7 +2406,7 @@ export class WebGL2Renderer {
           );
         }
 
-        // Monumental 128x128 Carved Stone Bifrost Rune Amphitheater in Built-In Mode (framed cleanly in viewport!)
+        // Monumental 128x128 Carved Stone Bifrost Rune Amphitheater in Built-In Mode at clean integer scale 1.0
         if (item.id === 'bifrost' && !isCustomMode) {
           const ringSp = this.packManager.resolveBuiltinSprite('hub_bifrost_ring', animFrame4);
           batch.drawSprite(
@@ -2389,8 +2417,8 @@ export class WebGL2Renderer {
             ringSp.height,
             ringSp.originX,
             ringSp.originY,
-            0.74,
-            0.74,
+            1,
+            1,
             0,
             ringSp.u0,
             ringSp.v0,
@@ -3038,7 +3066,7 @@ export class WebGL2Renderer {
         const text = near ? `${this.hubInteractGlyph} ${baseName}` : baseName;
         // Strict integer scale = 1 so every 5x7 bitmap pixel column renders 100% crisp with zero dropped strokes!
         const scale = 1;
-        const heightOffset =
+        let heightOffset =
           item.id === 'skill_tree'
             ? 74
             : item.id === 'jotunn_matic'
@@ -3048,6 +3076,20 @@ export class WebGL2Renderer {
                 : item.id === 'training_dummy'
                   ? 44
                   : 50;
+        if (
+          this.packManager.getMode() !== 'custom' &&
+          this.packManager.isBuiltinRasterLoaded() &&
+          (item.id === 'loki' || item.id === 'jotunn_matic' || item.id === 'skill_tree')
+        ) {
+          const spKey =
+            item.id === 'loki'
+              ? 'hub_loki'
+              : item.id === 'jotunn_matic'
+                ? 'hub_jotunn'
+                : 'hub_yggdrasil';
+          const sp = this.packManager.resolveBuiltinSprite(spKey, 0);
+          heightOffset = Math.max(40, Math.round(sp.originY + 12));
+        }
         const labelY = Math.round(item.y - heightOffset);
         const measured = measurePixelText(text, scale);
         if (near) {
@@ -3483,14 +3525,14 @@ export class WebGL2Renderer {
         : true);
     if (!e.isBoss && isCombatTarget && e.hp > 0 && e.hp < e.maxHp && e.maxHp > 0) {
       const white = this.packManager.getWhitePixel();
-      const ratio = Math.max(0, Math.min(1, e.hp / e.maxHp));
-      const bw = Math.max(14, Math.min(26, e.radius * 2));
-      const fillW = Math.round(bw * ratio);
+      const bw = Math.max(14, Math.min(26, Math.round(e.radius * 2)));
+      const fillW = computeEnemyHpFillWidth(e.hp, e.maxHp, bw);
       if (fillW > 0) {
         const bx = Math.round(ex - bw * 0.5);
         const by = Math.round(ey - sp.height - 2);
-        batch.drawQuad(white.pageTexture, bx - 1, by - 1, bw + 2, 4, white.u0, white.v0, white.u1, white.v1, 0.06, 0.05, 0.09, 0.85);
-        batch.drawQuad(white.pageTexture, bx, by, fillW, 2, white.u0, white.v0, white.u1, white.v1, 0.96, 0.22, 0.28, 1.0);
+        batch.drawQuad(white.pageTexture, bx - 1, by - 1, bw + 2, 4, white.u0, white.v0, white.u1, white.v1, 0.03, 0.02, 0.06, 0.96);
+        batch.drawQuad(white.pageTexture, bx, by, bw, 2, white.u0, white.v0, white.u1, white.v1, 0.16, 0.07, 0.11, 0.92);
+        batch.drawQuad(white.pageTexture, bx, by, fillW, 2, white.u0, white.v0, white.u1, white.v1, 1.0, 0.18, 0.28, 1.0);
       }
     }
   }

@@ -2959,8 +2959,8 @@ body {
 }
 
 .kf-wb-weapon-stage {
-  width: 102px;
-  height: 62px;
+  width: 130px;
+  height: 70px;
   border-radius: 5px;
   background: radial-gradient(circle at 50% 50%, rgba(56, 224, 255, 0.2) 0%, rgba(6, 9, 16, 0.95) 100%);
   border: 1px solid rgba(114, 156, 204, 0.42);
@@ -2968,6 +2968,7 @@ body {
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
+  overflow: hidden;
 }
 
 .kf-wb-showcase.golden .kf-wb-weapon-stage {
@@ -3218,6 +3219,10 @@ body {
   border-radius: 3px;
   background: rgba(18, 26, 40, 0.88);
   border: 1px solid rgba(94, 126, 166, 0.26);
+}
+
+.kf-metric-kv-wide {
+  grid-column: 1 / -1;
 }
 
 .kf-drawer-row {

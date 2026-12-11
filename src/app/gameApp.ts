@@ -75,6 +75,7 @@ import {
 import { AudioEngine } from '../audio/index.js';
 import { InputManager, type KeybindAction } from '../input/index.js';
 import { UiManager } from '../ui/index.js';
+import { bindSpritePreviewPackManager } from '../ui/spritePreview.js';
 import { SaveManager } from './saveManager.js';
 
 const MAX_FRAME_DELTA_SEC = 0.1;
@@ -135,6 +136,7 @@ export class GameApp {
 
     // Initialize Dual-Mode Asset Pack Manager & WebGL2 6-Pass Renderer
     this.packManager = new PackManager();
+    bindSpritePreviewPackManager(this.packManager);
     this.renderer = new WebGL2Renderer(this.canvas, this.packManager);
     this.renderer.setBloodEnabled(save.renderSettings.bloodEnabled);
     this.renderer.setDataResolvers({
@@ -289,8 +291,11 @@ export class GameApp {
   public async init(): Promise<void> {
     await this.renderer.init();
 
-    // Auto-detect local dev Custom Pack or cached IndexedDB pack
-    const detected = await this.packManager.detectCustomPack();
+    // Preload static 1x Built-In raster PNG pack and auto-detect local/IndexedDB Custom Pack
+    const [, detected] = await Promise.all([
+      this.packManager.preloadBuiltinRasterPack(),
+      this.packManager.detectCustomPack(),
+    ]);
     const savedPackMode = this.saveManager.getData().renderSettings.packMode;
     if (savedPackMode === 'custom' && detected) {
       await this.packManager.setMode('custom');
@@ -339,6 +344,7 @@ export class GameApp {
     this.unsubscribeController = null;
     this.input.detach();
     this.ui.dispose();
+    bindSpritePreviewPackManager(null);
     this.audio.dispose();
     this.renderer.dispose();
     this.packManager.dispose();

@@ -9,7 +9,7 @@
 //   4. Instant zero-restart live switching between `'builtin'` and `'custom'`
 //      with exact GMS2 TPAG trimmed-rect pivot compensation & Built-In fallback.
 
-import type { AssetPackMode, PackManifest, SpriteMeta } from '../contracts/index';
+import type { AssetPackMode, PackManifest, SpriteFrameMeta, SpriteMeta } from '../contracts/index';
 import {
   buildBuiltinPackPages,
   getBuiltinFontAtlas,
@@ -34,6 +34,59 @@ export interface ResolvedSprite {
   originY: number;
   frameCount: number;
   sourcePack: AssetPackMode;
+}
+
+export interface PreviewFrameSource {
+  frame: SpriteFrameMeta;
+  width: number;
+  height: number;
+  rgba: Uint8ClampedArray;
+  sourcePack: AssetPackMode;
+}
+
+interface DecodedPagePixels {
+  width: number;
+  height: number;
+  rgba: Uint8ClampedArray;
+}
+
+function resolveBuiltinRasterBaseUrl(): string {
+  const rawBase = import.meta.env?.BASE_URL ?? './';
+  const normalized = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+  return `${normalized}art/`;
+}
+
+function closeImageSource(source: ImageBitmap | HTMLImageElement): void {
+  if ('close' in source && typeof source.close === 'function') {
+    source.close();
+  }
+}
+
+function extractRgbaFromImageSource(
+  source: ImageBitmap | HTMLImageElement,
+): DecodedPagePixels | null {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+    return null;
+  }
+  const width =
+    'naturalWidth' in source && source.naturalWidth > 0 ? source.naturalWidth : source.width;
+  const height =
+    'naturalHeight' in source && source.naturalHeight > 0 ? source.naturalHeight : source.height;
+  if (width <= 0 || height <= 0) return null;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, width, height);
+    ctx.drawImage(source, 0, 0);
+    const imgData = ctx.getImageData(0, 0, width, height);
+    return { width, height, rgba: imgData.data };
+  } catch {
+    return null;
+  }
 }
 
 export interface CustomPackImportResult {
@@ -202,10 +255,16 @@ export class PackManager {
   private mode: AssetPackMode = 'builtin';
   private customPackAvailable = false;
 
-  // Built-in pack (always resident)
+  // Built-in pack (always resident; procedural fallback + static public/art/ 1x raster PNG overlay)
   private readonly builtinData: BuiltinPackData;
   private builtinTextures: WebGLTexture[] = [];
   private fontTexture: WebGLTexture | null = null;
+  private builtinRasterManifest: PackManifest | null = null;
+  private builtinRasterTextures = new Map<number, WebGLTexture>();
+  private builtinRasterBitmaps = new Map<number, ImageBitmap | HTMLImageElement>();
+  private builtinRasterPixels = new Map<number, DecodedPagePixels>();
+  private builtinRasterLoadPromise: Promise<boolean> | null = null;
+  private builtinRasterLoaded = false;
 
   // Custom pack (from dev server OR IndexedDB / Folder Picker)
   private customManifest: PackManifest | null = null;
@@ -213,6 +272,7 @@ export class PackManager {
   private customPageBlobs = new Map<string, Blob>();
   private customAudioUrls = new Map<string, string>();
   private customPageTextures = new Map<number, WebGLTexture>();
+  private customPagePixels = new Map<number, DecodedPagePixels>();
   private customPagesLoading = new Set<number>();
   private customPagesFailed = new Set<number>();
 
@@ -243,10 +303,97 @@ export class PackManager {
     const fontAtlas = getBuiltinFontAtlas();
     this.fontTexture = uploadRgbaTexture(gl, fontAtlas.width, fontAtlas.height, fontAtlas.rgba);
 
+    // Upload any preloaded static Built-In raster PNG pages (NEAREST / CLAMP_TO_EDGE, FLIP_Y = 0)
+    if (this.builtinRasterBitmaps.size > 0) {
+      for (const [pageIndex, imgSrc] of this.builtinRasterBitmaps.entries()) {
+        if (!this.builtinRasterTextures.has(pageIndex)) {
+          this.builtinRasterTextures.set(pageIndex, uploadImageSourceTexture(gl, imgSrc));
+        }
+        closeImageSource(imgSrc);
+      }
+      this.builtinRasterBitmaps.clear();
+    }
+    for (const [pageIndex, pixels] of this.builtinRasterPixels.entries()) {
+      if (!this.builtinRasterTextures.has(pageIndex)) {
+        this.builtinRasterTextures.set(
+          pageIndex,
+          uploadRgbaTexture(gl, pixels.width, pixels.height, pixels.rgba),
+        );
+      }
+    }
+    if (!this.builtinRasterLoaded) {
+      void this.preloadBuiltinRasterPack();
+    }
+
     // If custom manifest is already mounted and active, warm priority pages
     if (this.customManifest && this.mode === 'custom') {
       this.warmPriorityCustomPages();
     }
+  }
+
+  isBuiltinRasterLoaded(): boolean {
+    return this.builtinRasterLoaded;
+  }
+
+  /**
+   * Preloads the static 1x unified pixel-grid raster PNG atlas overlay from
+   * `public/art/builtin-raster-manifest.json` in browser runtimes. Keeps
+   * `getBuiltinPackManifest()` synchronous and Node-safe, and falls back
+   * cleanly to procedural Built-In sprites when absent or offline.
+   */
+  async preloadBuiltinRasterPack(): Promise<boolean> {
+    if (this.builtinRasterLoaded) return true;
+    if (typeof window === 'undefined' || typeof fetch !== 'function') return false;
+    if (this.builtinRasterLoadPromise) return this.builtinRasterLoadPromise;
+
+    const baseUrl = resolveBuiltinRasterBaseUrl();
+    const run = async (): Promise<boolean> => {
+      try {
+        const res = await fetch(`${baseUrl}builtin-raster-manifest.json`);
+        if (!res.ok) return false;
+        const payload = (await res.json()) as Partial<PackManifest>;
+        if (!payload || !payload.sprites || !Array.isArray(payload.pages) || payload.pages.length === 0) {
+          return false;
+        }
+        const manifest = payload as PackManifest;
+        const loaded = await Promise.all(
+          manifest.pages.map(async (page) => {
+            const pageUrl = `${baseUrl}${normalizeRelPath(page.file)}`;
+            const pageRes = await fetch(pageUrl);
+            if (!pageRes.ok) return false;
+            const blob = await pageRes.blob();
+            const imgSrc = await loadBlobToImageSource(blob);
+            const pixels = extractRgbaFromImageSource(imgSrc);
+            if (pixels) {
+              this.builtinRasterPixels.set(page.index, pixels);
+            }
+            if (this.gl) {
+              const prev = this.builtinRasterTextures.get(page.index);
+              if (prev) this.gl.deleteTexture(prev);
+              this.builtinRasterTextures.set(page.index, uploadImageSourceTexture(this.gl, imgSrc));
+              closeImageSource(imgSrc);
+            } else {
+              const prev = this.builtinRasterBitmaps.get(page.index);
+              if (prev) closeImageSource(prev);
+              this.builtinRasterBitmaps.set(page.index, imgSrc);
+            }
+            return true;
+          }),
+        );
+        if (!loaded.some(Boolean)) return false;
+        this.builtinRasterManifest = manifest;
+        this.builtinRasterLoaded = true;
+        this.emitChange();
+        return true;
+      } catch {
+        return false;
+      } finally {
+        this.builtinRasterLoadPromise = null;
+      }
+    };
+
+    this.builtinRasterLoadPromise = run();
+    return this.builtinRasterLoadPromise;
   }
 
   getMode(): AssetPackMode {
@@ -554,9 +701,12 @@ export class PackManager {
   }
 
   private ensureCustomPageLoaded(pageIndex: number): void {
-    if (!this.gl || !this.customManifest) return;
+    if (!this.customManifest) return;
+    const hasGpu = !this.gl || this.customPageTextures.has(pageIndex);
+    const hasCpu =
+      typeof document === 'undefined' || this.customPagePixels.has(pageIndex);
     if (
-      this.customPageTextures.has(pageIndex) ||
+      (hasGpu && hasCpu) ||
       this.customPagesLoading.has(pageIndex) ||
       this.customPagesFailed.has(pageIndex)
     ) {
@@ -584,18 +734,23 @@ export class PackManager {
             blob = await res.blob();
           }
         }
-        if (!blob || !this.gl) {
+        if (!blob) {
           this.customPagesFailed.add(pageIndex);
           return;
         }
         const imgSrc = await loadBlobToImageSource(blob);
-        if (!this.gl) {
-          if ('close' in imgSrc && typeof imgSrc.close === 'function') imgSrc.close();
-          return;
+        const pixels = extractRgbaFromImageSource(imgSrc);
+        if (pixels) {
+          this.customPagePixels.set(pageIndex, pixels);
         }
-        const tex = uploadImageSourceTexture(this.gl, imgSrc);
-        if ('close' in imgSrc && typeof imgSrc.close === 'function') imgSrc.close();
-        this.customPageTextures.set(pageIndex, tex);
+        if (this.gl && !this.customPageTextures.has(pageIndex)) {
+          const tex = uploadImageSourceTexture(this.gl, imgSrc);
+          this.customPageTextures.set(pageIndex, tex);
+        }
+        closeImageSource(imgSrc);
+        if (pixels || this.customPageTextures.has(pageIndex)) {
+          this.emitChange();
+        }
       } catch {
         this.customPagesFailed.add(pageIndex);
       } finally {
@@ -634,12 +789,127 @@ export class PackManager {
       if (fallback) return fallback;
     }
 
+    if (this.tryResolveFromBuiltinRaster(primaryKey, frameIndex)) {
+      return this.resolveFromBuiltin(primaryKey, frameIndex);
+    }
+
     const m = this.builtinData.manifest;
     const primaryAlias = m.logicalAliases[primaryKey];
     if ((primaryAlias && m.sprites[primaryAlias]) || m.sprites[primaryKey]) {
       return this.resolveFromBuiltin(primaryKey, frameIndex);
     }
     return this.resolveFromBuiltin(fallbackKey, frameIndex);
+  }
+
+  /**
+   * Resolves CPU-readable RGBA page pixels for active-pack DOM sprite previews
+   * (Custom Pack when active -> static Built-In raster overlay -> null so callers
+   * fall back synchronously to procedural Built-In pages).
+   */
+  resolvePreviewFrame(
+    logicalKey: string,
+    frameIndex = 0,
+    spriteId?: number,
+  ): PreviewFrameSource | null {
+    if (this.mode === 'custom' && this.customManifest) {
+      const m = this.customManifest;
+      let meta: SpriteMeta | undefined;
+      if (spriteId !== undefined && spriteId >= 0) {
+        const byId = m.spriteIdToName?.[String(spriteId)];
+        if (byId) meta = m.sprites[byId];
+      }
+      if (!meta) {
+        const alias = m.logicalAliases?.[logicalKey];
+        if (alias) meta = m.sprites[alias];
+      }
+      if (!meta) {
+        meta = m.sprites[logicalKey];
+      }
+      if (meta && meta.frames.length > 0) {
+        const fi = ((Math.floor(frameIndex) % meta.frames.length) + meta.frames.length) % meta.frames.length;
+        const frame = meta.frames[fi];
+        const pixels = this.customPagePixels.get(frame.page);
+        if (pixels) {
+          return {
+            frame,
+            width: pixels.width,
+            height: pixels.height,
+            rgba: pixels.rgba,
+            sourcePack: 'custom',
+          };
+        }
+        this.ensureCustomPageLoaded(frame.page);
+      }
+    }
+
+    const rasterMeta = this.lookupBuiltinRasterMeta(logicalKey);
+    if (rasterMeta && rasterMeta.frames.length > 0) {
+      const fi =
+        ((Math.floor(frameIndex) % rasterMeta.frames.length) + rasterMeta.frames.length) %
+        rasterMeta.frames.length;
+      const frame = rasterMeta.frames[fi];
+      const pixels = this.builtinRasterPixels.get(frame.page);
+      if (pixels) {
+        return {
+          frame,
+          width: pixels.width,
+          height: pixels.height,
+          rgba: pixels.rgba,
+          sourcePack: 'builtin',
+        };
+      }
+    }
+
+    return null;
+  }
+
+  private lookupBuiltinRasterMeta(logicalKey: string): SpriteMeta | undefined {
+    const rm = this.builtinRasterManifest;
+    if (!rm) return undefined;
+    const directAlias = rm.logicalAliases?.[logicalKey];
+    const direct = (directAlias ? rm.sprites[directAlias] : undefined) ?? rm.sprites[logicalKey];
+    if (direct) return direct;
+    const procAlias = this.builtinData.manifest.logicalAliases[logicalKey];
+    if (procAlias && procAlias !== logicalKey) {
+      const mapped = rm.logicalAliases?.[procAlias];
+      return (mapped ? rm.sprites[mapped] : undefined) ?? rm.sprites[procAlias];
+    }
+    return undefined;
+  }
+
+  private tryResolveFromBuiltinRaster(
+    logicalKey: string,
+    frameIndex: number,
+  ): ResolvedSprite | null {
+    const rm = this.builtinRasterManifest;
+    if (!rm) return null;
+    const meta = this.lookupBuiltinRasterMeta(logicalKey);
+    if (!meta || meta.frames.length === 0) return null;
+
+    const fi = ((Math.floor(frameIndex) % meta.frames.length) + meta.frames.length) % meta.frames.length;
+    const f = meta.frames[fi];
+    const tex = this.builtinRasterTextures.get(f.page);
+    if (!tex) return null;
+
+    const pageInfo = rm.pages.find((p) => p.index === f.page) ?? rm.pages[f.page];
+    const pageW = Math.max(1, pageInfo?.width ?? f.srcW);
+    const pageH = Math.max(1, pageInfo?.height ?? f.srcH);
+    const quadW = f.tgtW > 0 ? f.tgtW : f.srcW;
+    const quadH = f.tgtH > 0 ? f.tgtH : f.srcH;
+
+    return {
+      pageTexture: tex,
+      u0: f.srcX / pageW,
+      v0: f.srcY / pageH,
+      u1: (f.srcX + f.srcW) / pageW,
+      v1: (f.srcY + f.srcH) / pageH,
+      width: quadW,
+      height: quadH,
+      originX: meta.originX - f.tgtX,
+      originY: meta.originY - f.tgtY,
+      frameCount: meta.frames.length,
+      sourcePack: 'builtin',
+    };
   }
 
   getWhitePixel(): ResolvedSprite {
@@ -707,6 +977,9 @@ export class PackManager {
   }
 
   private resolveFromBuiltin(logicalKey: string, frameIndex: number): ResolvedSprite {
+    const raster = this.tryResolveFromBuiltinRaster(logicalKey, frameIndex);
+    if (raster) return raster;
+
     const m = this.builtinData.manifest;
     const alias = m.logicalAliases[logicalKey];
     let meta = (alias ? m.sprites[alias] : undefined) ?? m.sprites[logicalKey];
@@ -757,6 +1030,7 @@ export class PackManager {
       }
     }
     this.customPageTextures.clear();
+    this.customPagePixels.clear();
     this.customPagesLoading.clear();
     this.customPagesFailed.clear();
   }
@@ -775,11 +1049,23 @@ export class PackManager {
       for (const tex of this.builtinTextures) {
         this.gl.deleteTexture(tex);
       }
+      for (const tex of this.builtinRasterTextures.values()) {
+        this.gl.deleteTexture(tex);
+      }
       if (this.fontTexture) {
         this.gl.deleteTexture(this.fontTexture);
       }
     }
+    for (const imgSrc of this.builtinRasterBitmaps.values()) {
+      closeImageSource(imgSrc);
+    }
     this.builtinTextures = [];
+    this.builtinRasterTextures.clear();
+    this.builtinRasterBitmaps.clear();
+    this.builtinRasterPixels.clear();
+    this.builtinRasterManifest = null;
+    this.builtinRasterLoaded = false;
+    this.builtinRasterLoadPromise = null;
     this.fontTexture = null;
     this.clearCustomTextures();
     this.revokeCustomAudioUrls();

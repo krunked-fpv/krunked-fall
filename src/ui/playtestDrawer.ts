@@ -48,7 +48,8 @@ export class PlaytestDrawer {
   private metricFps: HTMLElement | null = null;
   private metricPack: HTMLElement | null = null;
   private metricZone: HTMLElement | null = null;
-  private metricVitals: HTMLElement | null = null;
+  private metricHp: HTMLElement | null = null;
+  private metricGold: HTMLElement | null = null;
   private metricSeed: HTMLElement | null = null;
   private metricHash: HTMLElement | null = null;
   private godBtn: HTMLButtonElement | null = null;
@@ -133,7 +134,8 @@ export class PlaytestDrawer {
     this.metricFps = null;
     this.metricPack = null;
     this.metricZone = null;
-    this.metricVitals = null;
+    this.metricHp = null;
+    this.metricGold = null;
     this.metricSeed = null;
     this.metricHash = null;
     this.godBtn = null;
@@ -169,9 +171,13 @@ export class PlaytestDrawer {
       this.metricZone.textContent = `A${state.act} · ${state.map.biomeId}`;
       this.metricZone.title = zoneText;
     }
-    if (this.metricVitals) {
-      this.metricVitals.textContent = `${Math.ceil(p.hp)}/${p.maxHp} · ${p.gold}G`;
-      this.metricVitals.title = `${vitalsText} · t${metrics.tick}`;
+    if (this.metricHp) {
+      this.metricHp.textContent = `${Math.ceil(p.hp)}/${p.maxHp}`;
+      this.metricHp.title = `HP ${Math.ceil(p.hp)}/${p.maxHp} · t${metrics.tick}`;
+    }
+    if (this.metricGold) {
+      this.metricGold.textContent = `${p.gold}G`;
+      this.metricGold.title = `GOLD ${p.gold}G`;
     }
     if (this.metricSeed) this.metricSeed.textContent = seedText;
     if (this.metricHash) this.metricHash.textContent = metrics.stateHash;
@@ -256,8 +262,11 @@ export class PlaytestDrawer {
     grid.className = 'kf-metrics-grid';
     this.metricFps = this.addMetricKv(grid, 'FPS/SIM');
     this.metricPack = this.addMetricKv(grid, 'PACK');
-    this.metricZone = this.addMetricKv(grid, 'ZONE');
-    this.metricVitals = this.addMetricKv(grid, 'HP/GOLD');
+    this.metricZone = this.addMetricKv(grid, 'ZONE', true);
+    this.metricHp = this.addMetricKv(grid, 'HP');
+    this.metricHp.dataset.testid = 'drawer-metric-hp';
+    this.metricGold = this.addMetricKv(grid, 'GOLD');
+    this.metricGold.dataset.testid = 'drawer-metric-gold';
     this.metricSeed = this.addMetricKv(grid, 'SEED');
     this.metricHash = this.addMetricKv(grid, 'FNV-1A');
     this.metricHash.style.color = 'var(--kf-cyan)';
@@ -601,9 +610,9 @@ export class PlaytestDrawer {
     return sec;
   }
 
-  private addMetricKv(parent: HTMLElement, label: string): HTMLElement {
+  private addMetricKv(parent: HTMLElement, label: string, fullWidth = false): HTMLElement {
     const kv = document.createElement('div');
-    kv.className = 'kf-metric-kv';
+    kv.className = fullWidth ? 'kf-metric-kv kf-metric-kv-wide' : 'kf-metric-kv';
     kv.style.gap = '6px';
     kv.style.minWidth = '0';
     const keySpan = document.createElement('span');

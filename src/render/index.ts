@@ -21,12 +21,15 @@ export { SpriteBatch, makeOrthoMatrix, type BlendMode } from './spriteBatch';
 export {
   PackManager,
   getBuiltinPackManifest,
+  type PreviewFrameSource,
   type ResolvedSprite,
   type CustomPackImportResult,
 } from './packManager';
 
 export {
   WebGL2Renderer,
+  computeEnemyHpFillWidth,
+  computeRenderCamera,
   type ViewportRect,
   type RendererDataResolvers,
 } from './webglRenderer';

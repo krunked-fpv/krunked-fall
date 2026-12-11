@@ -11,7 +11,7 @@ import { UI_LABELS, getOutcastDef, getSkinDef } from '../data/index.js';
 import type { GamepadGlyphSet } from '../input/index.js';
 import type { CustomPackImportResult } from '../render/index.js';
 import { renderKrunkedfallEmblemSvg, svgIcon } from './icons.js';
-import { getOutcastPortraitUrl } from './spritePreview.js';
+import { getOutcastPortraitUrl, getSpritePreviewVersion } from './spritePreview.js';
 
 function formatControllerBadge(status: ControllerStatus | undefined): {
   text: string;
@@ -187,6 +187,7 @@ export class TitleScreen {
       controllerStatus?.touchControlsVisible ? 'tv1' : 'tv0',
       controllerStatus?.isTeslaBrowser ? 'ts1' : 'ts0',
       prompts?.confirm ?? '',
+      `pv:${getSpritePreviewVersion()}`,
     ].join('|');
 
     if (sig === this.lastSignature) return;

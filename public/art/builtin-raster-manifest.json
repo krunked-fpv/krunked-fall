@@ -1,0 +1,4614 @@
+{
+  "version": 1,
+  "packType": "builtin",
+  "logicalWidth": 640,
+  "logicalHeight": 360,
+  "padding": 2,
+  "pageCount": 2,
+  "pages": [
+    {
+      "index": 0,
+      "file": "builtin-raster-0.png",
+      "width": 1024,
+      "height": 433
+    },
+    {
+      "index": 1,
+      "file": "builtin-raster-vista.png",
+      "width": 640,
+      "height": 360
+    }
+  ],
+  "sprites": {
+    "outcast_britta": {
+      "id": 1,
+      "name": "outcast_britta",
+      "width": 36,
+      "height": 36,
+      "originX": 18,
+      "originY": 34,
+      "bbox": [
+        0,
+        36,
+        36,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 502,
+          "srcY": 206,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        },
+        {
+          "page": 0,
+          "srcX": 540,
+          "srcY": 206,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        },
+        {
+          "page": 0,
+          "srcX": 578,
+          "srcY": 206,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        },
+        {
+          "page": 0,
+          "srcX": 616,
+          "srcY": 206,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        }
+      ]
+    },
+    "outcast_leifi": {
+      "id": 2,
+      "name": "outcast_leifi",
+      "width": 36,
+      "height": 36,
+      "originX": 18,
+      "originY": 34,
+      "bbox": [
+        0,
+        36,
+        36,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 654,
+          "srcY": 206,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        },
+        {
+          "page": 0,
+          "srcX": 692,
+          "srcY": 206,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        },
+        {
+          "page": 0,
+          "srcX": 730,
+          "srcY": 206,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        },
+        {
+          "page": 0,
+          "srcX": 768,
+          "srcY": 206,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        }
+      ]
+    },
+    "outcast_gustaf": {
+      "id": 3,
+      "name": "outcast_gustaf",
+      "width": 36,
+      "height": 36,
+      "originX": 18,
+      "originY": 34,
+      "bbox": [
+        0,
+        36,
+        36,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 806,
+          "srcY": 206,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        },
+        {
+          "page": 0,
+          "srcX": 844,
+          "srcY": 206,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        },
+        {
+          "page": 0,
+          "srcX": 882,
+          "srcY": 206,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        },
+        {
+          "page": 0,
+          "srcX": 920,
+          "srcY": 206,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        }
+      ]
+    },
+    "outcast_einar": {
+      "id": 4,
+      "name": "outcast_einar",
+      "width": 36,
+      "height": 36,
+      "originX": 18,
+      "originY": 34,
+      "bbox": [
+        0,
+        36,
+        36,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 958,
+          "srcY": 206,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        },
+        {
+          "page": 0,
+          "srcX": 2,
+          "srcY": 268,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        },
+        {
+          "page": 0,
+          "srcX": 40,
+          "srcY": 268,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        },
+        {
+          "page": 0,
+          "srcX": 78,
+          "srcY": 268,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        }
+      ]
+    },
+    "outcast_gunilla": {
+      "id": 5,
+      "name": "outcast_gunilla",
+      "width": 36,
+      "height": 36,
+      "originX": 18,
+      "originY": 34,
+      "bbox": [
+        0,
+        36,
+        36,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 116,
+          "srcY": 268,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        },
+        {
+          "page": 0,
+          "srcX": 154,
+          "srcY": 268,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        },
+        {
+          "page": 0,
+          "srcX": 192,
+          "srcY": 268,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        },
+        {
+          "page": 0,
+          "srcX": 230,
+          "srcY": 268,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        }
+      ]
+    },
+    "outcast_trulls": {
+      "id": 6,
+      "name": "outcast_trulls",
+      "width": 36,
+      "height": 36,
+      "originX": 18,
+      "originY": 34,
+      "bbox": [
+        0,
+        36,
+        36,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 268,
+          "srcY": 268,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        },
+        {
+          "page": 0,
+          "srcX": 306,
+          "srcY": 268,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        },
+        {
+          "page": 0,
+          "srcX": 344,
+          "srcY": 268,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        },
+        {
+          "page": 0,
+          "srcX": 382,
+          "srcY": 268,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        }
+      ]
+    },
+    "outcast_stellan": {
+      "id": 7,
+      "name": "outcast_stellan",
+      "width": 36,
+      "height": 36,
+      "originX": 18,
+      "originY": 34,
+      "bbox": [
+        0,
+        36,
+        36,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 420,
+          "srcY": 268,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        },
+        {
+          "page": 0,
+          "srcX": 458,
+          "srcY": 268,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        },
+        {
+          "page": 0,
+          "srcX": 496,
+          "srcY": 268,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        },
+        {
+          "page": 0,
+          "srcX": 534,
+          "srcY": 268,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        }
+      ]
+    },
+    "outcast_hilda": {
+      "id": 8,
+      "name": "outcast_hilda",
+      "width": 36,
+      "height": 36,
+      "originX": 18,
+      "originY": 34,
+      "bbox": [
+        0,
+        36,
+        36,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 572,
+          "srcY": 268,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        },
+        {
+          "page": 0,
+          "srcX": 610,
+          "srcY": 268,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        },
+        {
+          "page": 0,
+          "srcX": 648,
+          "srcY": 268,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        },
+        {
+          "page": 0,
+          "srcX": 686,
+          "srcY": 268,
+          "srcW": 36,
+          "srcH": 36,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 36,
+          "tgtH": 36,
+          "boundW": 36,
+          "boundH": 36
+        }
+      ]
+    },
+    "boss_fenrir_p1": {
+      "id": 9,
+      "name": "boss_fenrir_p1",
+      "width": 90,
+      "height": 60,
+      "originX": 45,
+      "originY": 58,
+      "bbox": [
+        0,
+        90,
+        60,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 458,
+          "srcY": 142,
+          "srcW": 90,
+          "srcH": 60,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 90,
+          "tgtH": 60,
+          "boundW": 90,
+          "boundH": 60
+        },
+        {
+          "page": 0,
+          "srcX": 550,
+          "srcY": 142,
+          "srcW": 90,
+          "srcH": 60,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 90,
+          "tgtH": 60,
+          "boundW": 90,
+          "boundH": 60
+        },
+        {
+          "page": 0,
+          "srcX": 642,
+          "srcY": 142,
+          "srcW": 90,
+          "srcH": 60,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 90,
+          "tgtH": 60,
+          "boundW": 90,
+          "boundH": 60
+        },
+        {
+          "page": 0,
+          "srcX": 734,
+          "srcY": 142,
+          "srcW": 90,
+          "srcH": 60,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 90,
+          "tgtH": 60,
+          "boundW": 90,
+          "boundH": 60
+        }
+      ]
+    },
+    "boss_fenrir_p2": {
+      "id": 10,
+      "name": "boss_fenrir_p2",
+      "width": 92,
+      "height": 66,
+      "originX": 46,
+      "originY": 64,
+      "bbox": [
+        0,
+        92,
+        66,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 674,
+          "srcY": 2,
+          "srcW": 92,
+          "srcH": 66,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 92,
+          "tgtH": 66,
+          "boundW": 92,
+          "boundH": 66
+        },
+        {
+          "page": 0,
+          "srcX": 768,
+          "srcY": 2,
+          "srcW": 92,
+          "srcH": 66,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 92,
+          "tgtH": 66,
+          "boundW": 92,
+          "boundH": 66
+        },
+        {
+          "page": 0,
+          "srcX": 862,
+          "srcY": 2,
+          "srcW": 92,
+          "srcH": 66,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 92,
+          "tgtH": 66,
+          "boundW": 92,
+          "boundH": 66
+        },
+        {
+          "page": 0,
+          "srcX": 2,
+          "srcY": 74,
+          "srcW": 92,
+          "srcH": 66,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 92,
+          "tgtH": 66,
+          "boundW": 92,
+          "boundH": 66
+        }
+      ]
+    },
+    "boss_krunked_p1": {
+      "id": 11,
+      "name": "boss_krunked_p1",
+      "width": 80,
+      "height": 70,
+      "originX": 40,
+      "originY": 68,
+      "bbox": [
+        0,
+        80,
+        70,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 346,
+          "srcY": 2,
+          "srcW": 80,
+          "srcH": 70,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 80,
+          "tgtH": 70,
+          "boundW": 80,
+          "boundH": 70
+        },
+        {
+          "page": 0,
+          "srcX": 428,
+          "srcY": 2,
+          "srcW": 80,
+          "srcH": 70,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 80,
+          "tgtH": 70,
+          "boundW": 80,
+          "boundH": 70
+        },
+        {
+          "page": 0,
+          "srcX": 510,
+          "srcY": 2,
+          "srcW": 80,
+          "srcH": 70,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 80,
+          "tgtH": 70,
+          "boundW": 80,
+          "boundH": 70
+        },
+        {
+          "page": 0,
+          "srcX": 592,
+          "srcY": 2,
+          "srcW": 80,
+          "srcH": 70,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 80,
+          "tgtH": 70,
+          "boundW": 80,
+          "boundH": 70
+        }
+      ]
+    },
+    "boss_krunked_p2": {
+      "id": 12,
+      "name": "boss_krunked_p2",
+      "width": 84,
+      "height": 70,
+      "originX": 42,
+      "originY": 68,
+      "bbox": [
+        0,
+        84,
+        70,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 2,
+          "srcY": 2,
+          "srcW": 84,
+          "srcH": 70,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 84,
+          "tgtH": 70,
+          "boundW": 84,
+          "boundH": 70
+        },
+        {
+          "page": 0,
+          "srcX": 88,
+          "srcY": 2,
+          "srcW": 84,
+          "srcH": 70,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 84,
+          "tgtH": 70,
+          "boundW": 84,
+          "boundH": 70
+        },
+        {
+          "page": 0,
+          "srcX": 174,
+          "srcY": 2,
+          "srcW": 84,
+          "srcH": 70,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 84,
+          "tgtH": 70,
+          "boundW": 84,
+          "boundH": 70
+        },
+        {
+          "page": 0,
+          "srcX": 260,
+          "srcY": 2,
+          "srcW": 84,
+          "srcH": 70,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 84,
+          "tgtH": 70,
+          "boundW": 84,
+          "boundH": 70
+        }
+      ]
+    },
+    "boss_skadi_p1": {
+      "id": 13,
+      "name": "boss_skadi_p1",
+      "width": 54,
+      "height": 62,
+      "originX": 27,
+      "originY": 60,
+      "bbox": [
+        0,
+        54,
+        62,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 234,
+          "srcY": 142,
+          "srcW": 54,
+          "srcH": 62,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 54,
+          "tgtH": 62,
+          "boundW": 54,
+          "boundH": 62
+        },
+        {
+          "page": 0,
+          "srcX": 290,
+          "srcY": 142,
+          "srcW": 54,
+          "srcH": 62,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 54,
+          "tgtH": 62,
+          "boundW": 54,
+          "boundH": 62
+        },
+        {
+          "page": 0,
+          "srcX": 346,
+          "srcY": 142,
+          "srcW": 54,
+          "srcH": 62,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 54,
+          "tgtH": 62,
+          "boundW": 54,
+          "boundH": 62
+        },
+        {
+          "page": 0,
+          "srcX": 402,
+          "srcY": 142,
+          "srcW": 54,
+          "srcH": 62,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 54,
+          "tgtH": 62,
+          "boundW": 54,
+          "boundH": 62
+        }
+      ]
+    },
+    "boss_loki_body_p1": {
+      "id": 14,
+      "name": "boss_loki_body_p1",
+      "width": 54,
+      "height": 56,
+      "originX": 27,
+      "originY": 54,
+      "bbox": [
+        0,
+        54,
+        56,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 62,
+          "srcY": 206,
+          "srcW": 54,
+          "srcH": 56,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 54,
+          "tgtH": 56,
+          "boundW": 54,
+          "boundH": 56
+        },
+        {
+          "page": 0,
+          "srcX": 118,
+          "srcY": 206,
+          "srcW": 54,
+          "srcH": 56,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 54,
+          "tgtH": 56,
+          "boundW": 54,
+          "boundH": 56
+        },
+        {
+          "page": 0,
+          "srcX": 174,
+          "srcY": 206,
+          "srcW": 54,
+          "srcH": 56,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 54,
+          "tgtH": 56,
+          "boundW": 54,
+          "boundH": 56
+        },
+        {
+          "page": 0,
+          "srcX": 230,
+          "srcY": 206,
+          "srcW": 54,
+          "srcH": 56,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 54,
+          "tgtH": 56,
+          "boundW": 54,
+          "boundH": 56
+        }
+      ]
+    },
+    "boss_hel_p1": {
+      "id": 15,
+      "name": "boss_hel_p1",
+      "width": 58,
+      "height": 60,
+      "originX": 29,
+      "originY": 58,
+      "bbox": [
+        0,
+        58,
+        60,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 826,
+          "srcY": 142,
+          "srcW": 58,
+          "srcH": 60,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 58,
+          "tgtH": 60,
+          "boundW": 58,
+          "boundH": 60
+        },
+        {
+          "page": 0,
+          "srcX": 886,
+          "srcY": 142,
+          "srcW": 58,
+          "srcH": 60,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 58,
+          "tgtH": 60,
+          "boundW": 58,
+          "boundH": 60
+        },
+        {
+          "page": 0,
+          "srcX": 946,
+          "srcY": 142,
+          "srcW": 58,
+          "srcH": 60,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 58,
+          "tgtH": 60,
+          "boundW": 58,
+          "boundH": 60
+        },
+        {
+          "page": 0,
+          "srcX": 2,
+          "srcY": 206,
+          "srcW": 58,
+          "srcH": 60,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 58,
+          "tgtH": 60,
+          "boundW": 58,
+          "boundH": 60
+        }
+      ]
+    },
+    "boss_surtur_p1": {
+      "id": 16,
+      "name": "boss_surtur_p1",
+      "width": 52,
+      "height": 64,
+      "originX": 26,
+      "originY": 62,
+      "bbox": [
+        0,
+        52,
+        64,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 544,
+          "srcY": 74,
+          "srcW": 52,
+          "srcH": 64,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 52,
+          "tgtH": 64,
+          "boundW": 52,
+          "boundH": 64
+        },
+        {
+          "page": 0,
+          "srcX": 598,
+          "srcY": 74,
+          "srcW": 52,
+          "srcH": 64,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 52,
+          "tgtH": 64,
+          "boundW": 52,
+          "boundH": 64
+        },
+        {
+          "page": 0,
+          "srcX": 652,
+          "srcY": 74,
+          "srcW": 52,
+          "srcH": 64,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 52,
+          "tgtH": 64,
+          "boundW": 52,
+          "boundH": 64
+        },
+        {
+          "page": 0,
+          "srcX": 706,
+          "srcY": 74,
+          "srcW": 52,
+          "srcH": 64,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 52,
+          "tgtH": 64,
+          "boundW": 52,
+          "boundH": 64
+        }
+      ]
+    },
+    "boss_skadi_p2": {
+      "id": 17,
+      "name": "boss_skadi_p2",
+      "width": 56,
+      "height": 66,
+      "originX": 28,
+      "originY": 64,
+      "bbox": [
+        0,
+        56,
+        66,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 96,
+          "srcY": 74,
+          "srcW": 56,
+          "srcH": 66,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 56,
+          "tgtH": 66,
+          "boundW": 56,
+          "boundH": 66
+        },
+        {
+          "page": 0,
+          "srcX": 154,
+          "srcY": 74,
+          "srcW": 56,
+          "srcH": 66,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 56,
+          "tgtH": 66,
+          "boundW": 56,
+          "boundH": 66
+        },
+        {
+          "page": 0,
+          "srcX": 212,
+          "srcY": 74,
+          "srcW": 56,
+          "srcH": 66,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 56,
+          "tgtH": 66,
+          "boundW": 56,
+          "boundH": 66
+        },
+        {
+          "page": 0,
+          "srcX": 270,
+          "srcY": 74,
+          "srcW": 56,
+          "srcH": 66,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 56,
+          "tgtH": 66,
+          "boundW": 56,
+          "boundH": 66
+        }
+      ]
+    },
+    "boss_loki_body_p2": {
+      "id": 18,
+      "name": "boss_loki_body_p2",
+      "width": 56,
+      "height": 62,
+      "originX": 28,
+      "originY": 60,
+      "bbox": [
+        0,
+        56,
+        62,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 2,
+          "srcY": 142,
+          "srcW": 56,
+          "srcH": 62,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 56,
+          "tgtH": 62,
+          "boundW": 56,
+          "boundH": 62
+        },
+        {
+          "page": 0,
+          "srcX": 60,
+          "srcY": 142,
+          "srcW": 56,
+          "srcH": 62,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 56,
+          "tgtH": 62,
+          "boundW": 56,
+          "boundH": 62
+        },
+        {
+          "page": 0,
+          "srcX": 118,
+          "srcY": 142,
+          "srcW": 56,
+          "srcH": 62,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 56,
+          "tgtH": 62,
+          "boundW": 56,
+          "boundH": 62
+        },
+        {
+          "page": 0,
+          "srcX": 176,
+          "srcY": 142,
+          "srcW": 56,
+          "srcH": 62,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 56,
+          "tgtH": 62,
+          "boundW": 56,
+          "boundH": 62
+        }
+      ]
+    },
+    "boss_hel_p2": {
+      "id": 19,
+      "name": "boss_hel_p2",
+      "width": 58,
+      "height": 62,
+      "originX": 29,
+      "originY": 60,
+      "bbox": [
+        0,
+        58,
+        62,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 760,
+          "srcY": 74,
+          "srcW": 58,
+          "srcH": 62,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 58,
+          "tgtH": 62,
+          "boundW": 58,
+          "boundH": 62
+        },
+        {
+          "page": 0,
+          "srcX": 820,
+          "srcY": 74,
+          "srcW": 58,
+          "srcH": 62,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 58,
+          "tgtH": 62,
+          "boundW": 58,
+          "boundH": 62
+        },
+        {
+          "page": 0,
+          "srcX": 880,
+          "srcY": 74,
+          "srcW": 58,
+          "srcH": 62,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 58,
+          "tgtH": 62,
+          "boundW": 58,
+          "boundH": 62
+        },
+        {
+          "page": 0,
+          "srcX": 940,
+          "srcY": 74,
+          "srcW": 58,
+          "srcH": 62,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 58,
+          "tgtH": 62,
+          "boundW": 58,
+          "boundH": 62
+        }
+      ]
+    },
+    "boss_surtur_p2": {
+      "id": 20,
+      "name": "boss_surtur_p2",
+      "width": 52,
+      "height": 66,
+      "originX": 26,
+      "originY": 64,
+      "bbox": [
+        0,
+        52,
+        66,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 328,
+          "srcY": 74,
+          "srcW": 52,
+          "srcH": 66,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 52,
+          "tgtH": 66,
+          "boundW": 52,
+          "boundH": 66
+        },
+        {
+          "page": 0,
+          "srcX": 382,
+          "srcY": 74,
+          "srcW": 52,
+          "srcH": 66,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 52,
+          "tgtH": 66,
+          "boundW": 52,
+          "boundH": 66
+        },
+        {
+          "page": 0,
+          "srcX": 436,
+          "srcY": 74,
+          "srcW": 52,
+          "srcH": 66,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 52,
+          "tgtH": 66,
+          "boundW": 52,
+          "boundH": 66
+        },
+        {
+          "page": 0,
+          "srcX": 490,
+          "srcY": 74,
+          "srcW": 52,
+          "srcH": 66,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 52,
+          "tgtH": 66,
+          "boundW": 52,
+          "boundH": 66
+        }
+      ]
+    },
+    "enemy_bandit": {
+      "id": 21,
+      "name": "enemy_bandit",
+      "width": 27,
+      "height": 31,
+      "originX": 13,
+      "originY": 30,
+      "bbox": [
+        0,
+        27,
+        31,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 806,
+          "srcY": 306,
+          "srcW": 27,
+          "srcH": 31,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 31,
+          "boundW": 27,
+          "boundH": 31
+        },
+        {
+          "page": 0,
+          "srcX": 835,
+          "srcY": 306,
+          "srcW": 27,
+          "srcH": 31,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 31,
+          "boundW": 27,
+          "boundH": 31
+        },
+        {
+          "page": 0,
+          "srcX": 864,
+          "srcY": 306,
+          "srcW": 27,
+          "srcH": 31,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 31,
+          "boundW": 27,
+          "boundH": 31
+        },
+        {
+          "page": 0,
+          "srcX": 893,
+          "srcY": 306,
+          "srcW": 27,
+          "srcH": 31,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 31,
+          "boundW": 27,
+          "boundH": 31
+        }
+      ]
+    },
+    "enemy_default": {
+      "id": 22,
+      "name": "enemy_default",
+      "width": 27,
+      "height": 31,
+      "originX": 13,
+      "originY": 30,
+      "bbox": [
+        0,
+        27,
+        31,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 922,
+          "srcY": 306,
+          "srcW": 27,
+          "srcH": 31,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 31,
+          "boundW": 27,
+          "boundH": 31
+        },
+        {
+          "page": 0,
+          "srcX": 951,
+          "srcY": 306,
+          "srcW": 27,
+          "srcH": 31,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 31,
+          "boundW": 27,
+          "boundH": 31
+        },
+        {
+          "page": 0,
+          "srcX": 980,
+          "srcY": 306,
+          "srcW": 27,
+          "srcH": 31,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 31,
+          "boundW": 27,
+          "boundH": 31
+        },
+        {
+          "page": 0,
+          "srcX": 2,
+          "srcY": 342,
+          "srcW": 27,
+          "srcH": 31,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 31,
+          "boundW": 27,
+          "boundH": 31
+        }
+      ]
+    },
+    "enemy_sniper": {
+      "id": 23,
+      "name": "enemy_sniper",
+      "width": 27,
+      "height": 31,
+      "originX": 13,
+      "originY": 30,
+      "bbox": [
+        0,
+        27,
+        31,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 31,
+          "srcY": 342,
+          "srcW": 27,
+          "srcH": 31,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 31,
+          "boundW": 27,
+          "boundH": 31
+        },
+        {
+          "page": 0,
+          "srcX": 60,
+          "srcY": 342,
+          "srcW": 27,
+          "srcH": 31,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 31,
+          "boundW": 27,
+          "boundH": 31
+        },
+        {
+          "page": 0,
+          "srcX": 89,
+          "srcY": 342,
+          "srcW": 27,
+          "srcH": 31,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 31,
+          "boundW": 27,
+          "boundH": 31
+        },
+        {
+          "page": 0,
+          "srcX": 118,
+          "srcY": 342,
+          "srcW": 27,
+          "srcH": 31,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 31,
+          "boundW": 27,
+          "boundH": 31
+        }
+      ]
+    },
+    "enemy_turret": {
+      "id": 24,
+      "name": "enemy_turret",
+      "width": 27,
+      "height": 27,
+      "originX": 13,
+      "originY": 26,
+      "bbox": [
+        0,
+        27,
+        27,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 201,
+          "srcY": 342,
+          "srcW": 27,
+          "srcH": 27,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 27,
+          "boundW": 27,
+          "boundH": 27
+        },
+        {
+          "page": 0,
+          "srcX": 230,
+          "srcY": 342,
+          "srcW": 27,
+          "srcH": 27,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 27,
+          "boundW": 27,
+          "boundH": 27
+        },
+        {
+          "page": 0,
+          "srcX": 259,
+          "srcY": 342,
+          "srcW": 27,
+          "srcH": 27,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 27,
+          "boundW": 27,
+          "boundH": 27
+        },
+        {
+          "page": 0,
+          "srcX": 288,
+          "srcY": 342,
+          "srcW": 27,
+          "srcH": 27,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 27,
+          "boundW": 27,
+          "boundH": 27
+        }
+      ]
+    },
+    "enemy_walker": {
+      "id": 25,
+      "name": "enemy_walker",
+      "width": 27,
+      "height": 27,
+      "originX": 13,
+      "originY": 26,
+      "bbox": [
+        0,
+        27,
+        27,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 317,
+          "srcY": 342,
+          "srcW": 27,
+          "srcH": 27,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 27,
+          "boundW": 27,
+          "boundH": 27
+        },
+        {
+          "page": 0,
+          "srcX": 346,
+          "srcY": 342,
+          "srcW": 27,
+          "srcH": 27,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 27,
+          "boundW": 27,
+          "boundH": 27
+        },
+        {
+          "page": 0,
+          "srcX": 375,
+          "srcY": 342,
+          "srcW": 27,
+          "srcH": 27,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 27,
+          "boundW": 27,
+          "boundH": 27
+        },
+        {
+          "page": 0,
+          "srcX": 404,
+          "srcY": 342,
+          "srcW": 27,
+          "srcH": 27,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 27,
+          "boundW": 27,
+          "boundH": 27
+        }
+      ]
+    },
+    "enemy_spider": {
+      "id": 26,
+      "name": "enemy_spider",
+      "width": 27,
+      "height": 27,
+      "originX": 13,
+      "originY": 26,
+      "bbox": [
+        0,
+        27,
+        27,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 433,
+          "srcY": 342,
+          "srcW": 27,
+          "srcH": 27,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 27,
+          "boundW": 27,
+          "boundH": 27
+        },
+        {
+          "page": 0,
+          "srcX": 462,
+          "srcY": 342,
+          "srcW": 27,
+          "srcH": 27,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 27,
+          "boundW": 27,
+          "boundH": 27
+        },
+        {
+          "page": 0,
+          "srcX": 491,
+          "srcY": 342,
+          "srcW": 27,
+          "srcH": 27,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 27,
+          "boundW": 27,
+          "boundH": 27
+        },
+        {
+          "page": 0,
+          "srcX": 520,
+          "srcY": 342,
+          "srcW": 27,
+          "srcH": 27,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 27,
+          "boundW": 27,
+          "boundH": 27
+        }
+      ]
+    },
+    "enemy_viking": {
+      "id": 27,
+      "name": "enemy_viking",
+      "width": 31,
+      "height": 32,
+      "originX": 15,
+      "originY": 31,
+      "bbox": [
+        0,
+        31,
+        32,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 458,
+          "srcY": 306,
+          "srcW": 31,
+          "srcH": 32,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 31,
+          "tgtH": 32,
+          "boundW": 31,
+          "boundH": 32
+        },
+        {
+          "page": 0,
+          "srcX": 491,
+          "srcY": 306,
+          "srcW": 31,
+          "srcH": 32,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 31,
+          "tgtH": 32,
+          "boundW": 31,
+          "boundH": 32
+        },
+        {
+          "page": 0,
+          "srcX": 524,
+          "srcY": 306,
+          "srcW": 31,
+          "srcH": 32,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 31,
+          "tgtH": 32,
+          "boundW": 31,
+          "boundH": 32
+        },
+        {
+          "page": 0,
+          "srcX": 557,
+          "srcY": 306,
+          "srcW": 31,
+          "srcH": 32,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 31,
+          "tgtH": 32,
+          "boundW": 31,
+          "boundH": 32
+        }
+      ]
+    },
+    "enemy_bear": {
+      "id": 28,
+      "name": "enemy_bear",
+      "width": 31,
+      "height": 32,
+      "originX": 15,
+      "originY": 31,
+      "bbox": [
+        0,
+        31,
+        32,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 590,
+          "srcY": 306,
+          "srcW": 31,
+          "srcH": 32,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 31,
+          "tgtH": 32,
+          "boundW": 31,
+          "boundH": 32
+        },
+        {
+          "page": 0,
+          "srcX": 623,
+          "srcY": 306,
+          "srcW": 31,
+          "srcH": 32,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 31,
+          "tgtH": 32,
+          "boundW": 31,
+          "boundH": 32
+        },
+        {
+          "page": 0,
+          "srcX": 656,
+          "srcY": 306,
+          "srcW": 31,
+          "srcH": 32,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 31,
+          "tgtH": 32,
+          "boundW": 31,
+          "boundH": 32
+        },
+        {
+          "page": 0,
+          "srcX": 689,
+          "srcY": 306,
+          "srcW": 31,
+          "srcH": 32,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 31,
+          "tgtH": 32,
+          "boundW": 31,
+          "boundH": 32
+        }
+      ]
+    },
+    "enemy_roach": {
+      "id": 29,
+      "name": "enemy_roach",
+      "width": 26,
+      "height": 21,
+      "originX": 13,
+      "originY": 20,
+      "bbox": [
+        0,
+        26,
+        21,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 2,
+          "srcY": 375,
+          "srcW": 26,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 26,
+          "tgtH": 21,
+          "boundW": 26,
+          "boundH": 21
+        },
+        {
+          "page": 0,
+          "srcX": 30,
+          "srcY": 375,
+          "srcW": 26,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 26,
+          "tgtH": 21,
+          "boundW": 26,
+          "boundH": 21
+        },
+        {
+          "page": 0,
+          "srcX": 58,
+          "srcY": 375,
+          "srcW": 26,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 26,
+          "tgtH": 21,
+          "boundW": 26,
+          "boundH": 21
+        },
+        {
+          "page": 0,
+          "srcX": 86,
+          "srcY": 375,
+          "srcW": 26,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 26,
+          "tgtH": 21,
+          "boundW": 26,
+          "boundH": 21
+        }
+      ]
+    },
+    "enemy_wolf": {
+      "id": 30,
+      "name": "enemy_wolf",
+      "width": 26,
+      "height": 21,
+      "originX": 13,
+      "originY": 20,
+      "bbox": [
+        0,
+        26,
+        21,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 114,
+          "srcY": 375,
+          "srcW": 26,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 26,
+          "tgtH": 21,
+          "boundW": 26,
+          "boundH": 21
+        },
+        {
+          "page": 0,
+          "srcX": 142,
+          "srcY": 375,
+          "srcW": 26,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 26,
+          "tgtH": 21,
+          "boundW": 26,
+          "boundH": 21
+        },
+        {
+          "page": 0,
+          "srcX": 170,
+          "srcY": 375,
+          "srcW": 26,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 26,
+          "tgtH": 21,
+          "boundW": 26,
+          "boundH": 21
+        },
+        {
+          "page": 0,
+          "srcX": 198,
+          "srcY": 375,
+          "srcW": 26,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 26,
+          "tgtH": 21,
+          "boundW": 26,
+          "boundH": 21
+        }
+      ]
+    },
+    "enemy_rat": {
+      "id": 31,
+      "name": "enemy_rat",
+      "width": 26,
+      "height": 21,
+      "originX": 13,
+      "originY": 20,
+      "bbox": [
+        0,
+        26,
+        21,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 226,
+          "srcY": 375,
+          "srcW": 26,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 26,
+          "tgtH": 21,
+          "boundW": 26,
+          "boundH": 21
+        },
+        {
+          "page": 0,
+          "srcX": 254,
+          "srcY": 375,
+          "srcW": 26,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 26,
+          "tgtH": 21,
+          "boundW": 26,
+          "boundH": 21
+        },
+        {
+          "page": 0,
+          "srcX": 282,
+          "srcY": 375,
+          "srcW": 26,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 26,
+          "tgtH": 21,
+          "boundW": 26,
+          "boundH": 21
+        },
+        {
+          "page": 0,
+          "srcX": 310,
+          "srcY": 375,
+          "srcW": 26,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 26,
+          "tgtH": 21,
+          "boundW": 26,
+          "boundH": 21
+        }
+      ]
+    },
+    "enemy_slime": {
+      "id": 32,
+      "name": "enemy_slime",
+      "width": 26,
+      "height": 21,
+      "originX": 13,
+      "originY": 20,
+      "bbox": [
+        0,
+        26,
+        21,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 338,
+          "srcY": 375,
+          "srcW": 26,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 26,
+          "tgtH": 21,
+          "boundW": 26,
+          "boundH": 21
+        },
+        {
+          "page": 0,
+          "srcX": 366,
+          "srcY": 375,
+          "srcW": 26,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 26,
+          "tgtH": 21,
+          "boundW": 26,
+          "boundH": 21
+        },
+        {
+          "page": 0,
+          "srcX": 394,
+          "srcY": 375,
+          "srcW": 26,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 26,
+          "tgtH": 21,
+          "boundW": 26,
+          "boundH": 21
+        },
+        {
+          "page": 0,
+          "srcX": 422,
+          "srcY": 375,
+          "srcW": 26,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 26,
+          "tgtH": 21,
+          "boundW": 26,
+          "boundH": 21
+        }
+      ]
+    },
+    "enemy_mushroom": {
+      "id": 33,
+      "name": "enemy_mushroom",
+      "width": 26,
+      "height": 21,
+      "originX": 13,
+      "originY": 20,
+      "bbox": [
+        0,
+        26,
+        21,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 450,
+          "srcY": 375,
+          "srcW": 26,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 26,
+          "tgtH": 21,
+          "boundW": 26,
+          "boundH": 21
+        },
+        {
+          "page": 0,
+          "srcX": 478,
+          "srcY": 375,
+          "srcW": 26,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 26,
+          "tgtH": 21,
+          "boundW": 26,
+          "boundH": 21
+        },
+        {
+          "page": 0,
+          "srcX": 506,
+          "srcY": 375,
+          "srcW": 26,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 26,
+          "tgtH": 21,
+          "boundW": 26,
+          "boundH": 21
+        },
+        {
+          "page": 0,
+          "srcX": 534,
+          "srcY": 375,
+          "srcW": 26,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 26,
+          "tgtH": 21,
+          "boundW": 26,
+          "boundH": 21
+        }
+      ]
+    },
+    "enemy_mimic": {
+      "id": 34,
+      "name": "enemy_mimic",
+      "width": 26,
+      "height": 21,
+      "originX": 13,
+      "originY": 20,
+      "bbox": [
+        0,
+        26,
+        21,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 562,
+          "srcY": 375,
+          "srcW": 26,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 26,
+          "tgtH": 21,
+          "boundW": 26,
+          "boundH": 21
+        },
+        {
+          "page": 0,
+          "srcX": 590,
+          "srcY": 375,
+          "srcW": 26,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 26,
+          "tgtH": 21,
+          "boundW": 26,
+          "boundH": 21
+        },
+        {
+          "page": 0,
+          "srcX": 618,
+          "srcY": 375,
+          "srcW": 26,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 26,
+          "tgtH": 21,
+          "boundW": 26,
+          "boundH": 21
+        },
+        {
+          "page": 0,
+          "srcX": 646,
+          "srcY": 375,
+          "srcW": 26,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 26,
+          "tgtH": 21,
+          "boundW": 26,
+          "boundH": 21
+        }
+      ]
+    },
+    "enemy_robot": {
+      "id": 35,
+      "name": "enemy_robot",
+      "width": 28,
+      "height": 33,
+      "originX": 14,
+      "originY": 32,
+      "bbox": [
+        0,
+        28,
+        33,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 98,
+          "srcY": 306,
+          "srcW": 28,
+          "srcH": 33,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 28,
+          "tgtH": 33,
+          "boundW": 28,
+          "boundH": 33
+        },
+        {
+          "page": 0,
+          "srcX": 128,
+          "srcY": 306,
+          "srcW": 28,
+          "srcH": 33,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 28,
+          "tgtH": 33,
+          "boundW": 28,
+          "boundH": 33
+        },
+        {
+          "page": 0,
+          "srcX": 158,
+          "srcY": 306,
+          "srcW": 28,
+          "srcH": 33,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 28,
+          "tgtH": 33,
+          "boundW": 28,
+          "boundH": 33
+        },
+        {
+          "page": 0,
+          "srcX": 188,
+          "srcY": 306,
+          "srcW": 28,
+          "srcH": 33,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 28,
+          "tgtH": 33,
+          "boundW": 28,
+          "boundH": 33
+        }
+      ]
+    },
+    "enemy_trooper": {
+      "id": 36,
+      "name": "enemy_trooper",
+      "width": 28,
+      "height": 33,
+      "originX": 14,
+      "originY": 32,
+      "bbox": [
+        0,
+        28,
+        33,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 218,
+          "srcY": 306,
+          "srcW": 28,
+          "srcH": 33,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 28,
+          "tgtH": 33,
+          "boundW": 28,
+          "boundH": 33
+        },
+        {
+          "page": 0,
+          "srcX": 248,
+          "srcY": 306,
+          "srcW": 28,
+          "srcH": 33,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 28,
+          "tgtH": 33,
+          "boundW": 28,
+          "boundH": 33
+        },
+        {
+          "page": 0,
+          "srcX": 278,
+          "srcY": 306,
+          "srcW": 28,
+          "srcH": 33,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 28,
+          "tgtH": 33,
+          "boundW": 28,
+          "boundH": 33
+        },
+        {
+          "page": 0,
+          "srcX": 308,
+          "srcY": 306,
+          "srcW": 28,
+          "srcH": 33,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 28,
+          "tgtH": 33,
+          "boundW": 28,
+          "boundH": 33
+        }
+      ]
+    },
+    "enemy_bomber": {
+      "id": 37,
+      "name": "enemy_bomber",
+      "width": 28,
+      "height": 33,
+      "originX": 14,
+      "originY": 32,
+      "bbox": [
+        0,
+        28,
+        33,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 338,
+          "srcY": 306,
+          "srcW": 28,
+          "srcH": 33,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 28,
+          "tgtH": 33,
+          "boundW": 28,
+          "boundH": 33
+        },
+        {
+          "page": 0,
+          "srcX": 368,
+          "srcY": 306,
+          "srcW": 28,
+          "srcH": 33,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 28,
+          "tgtH": 33,
+          "boundW": 28,
+          "boundH": 33
+        },
+        {
+          "page": 0,
+          "srcX": 398,
+          "srcY": 306,
+          "srcW": 28,
+          "srcH": 33,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 28,
+          "tgtH": 33,
+          "boundW": 28,
+          "boundH": 33
+        },
+        {
+          "page": 0,
+          "srcX": 428,
+          "srcY": 306,
+          "srcW": 28,
+          "srcH": 33,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 28,
+          "tgtH": 33,
+          "boundW": 28,
+          "boundH": 33
+        }
+      ]
+    },
+    "enemy_skeleton": {
+      "id": 38,
+      "name": "enemy_skeleton",
+      "width": 19,
+      "height": 32,
+      "originX": 9,
+      "originY": 31,
+      "bbox": [
+        0,
+        19,
+        32,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 722,
+          "srcY": 306,
+          "srcW": 19,
+          "srcH": 32,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 19,
+          "tgtH": 32,
+          "boundW": 19,
+          "boundH": 32
+        },
+        {
+          "page": 0,
+          "srcX": 743,
+          "srcY": 306,
+          "srcW": 19,
+          "srcH": 32,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 19,
+          "tgtH": 32,
+          "boundW": 19,
+          "boundH": 32
+        },
+        {
+          "page": 0,
+          "srcX": 764,
+          "srcY": 306,
+          "srcW": 19,
+          "srcH": 32,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 19,
+          "tgtH": 32,
+          "boundW": 19,
+          "boundH": 32
+        },
+        {
+          "page": 0,
+          "srcX": 785,
+          "srcY": 306,
+          "srcW": 19,
+          "srcH": 32,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 19,
+          "tgtH": 32,
+          "boundW": 19,
+          "boundH": 32
+        }
+      ]
+    },
+    "enemy_snowman": {
+      "id": 39,
+      "name": "enemy_snowman",
+      "width": 30,
+      "height": 34,
+      "originX": 15,
+      "originY": 33,
+      "bbox": [
+        0,
+        30,
+        34,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 724,
+          "srcY": 268,
+          "srcW": 30,
+          "srcH": 34,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 30,
+          "tgtH": 34,
+          "boundW": 30,
+          "boundH": 34
+        },
+        {
+          "page": 0,
+          "srcX": 756,
+          "srcY": 268,
+          "srcW": 30,
+          "srcH": 34,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 30,
+          "tgtH": 34,
+          "boundW": 30,
+          "boundH": 34
+        },
+        {
+          "page": 0,
+          "srcX": 788,
+          "srcY": 268,
+          "srcW": 30,
+          "srcH": 34,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 30,
+          "tgtH": 34,
+          "boundW": 30,
+          "boundH": 34
+        },
+        {
+          "page": 0,
+          "srcX": 820,
+          "srcY": 268,
+          "srcW": 30,
+          "srcH": 34,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 30,
+          "tgtH": 34,
+          "boundW": 30,
+          "boundH": 34
+        }
+      ]
+    },
+    "enemy_giant": {
+      "id": 40,
+      "name": "enemy_giant",
+      "width": 30,
+      "height": 34,
+      "originX": 15,
+      "originY": 33,
+      "bbox": [
+        0,
+        30,
+        34,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 852,
+          "srcY": 268,
+          "srcW": 30,
+          "srcH": 34,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 30,
+          "tgtH": 34,
+          "boundW": 30,
+          "boundH": 34
+        },
+        {
+          "page": 0,
+          "srcX": 884,
+          "srcY": 268,
+          "srcW": 30,
+          "srcH": 34,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 30,
+          "tgtH": 34,
+          "boundW": 30,
+          "boundH": 34
+        },
+        {
+          "page": 0,
+          "srcX": 916,
+          "srcY": 268,
+          "srcW": 30,
+          "srcH": 34,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 30,
+          "tgtH": 34,
+          "boundW": 30,
+          "boundH": 34
+        },
+        {
+          "page": 0,
+          "srcX": 948,
+          "srcY": 268,
+          "srcW": 30,
+          "srcH": 34,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 30,
+          "tgtH": 34,
+          "boundW": 30,
+          "boundH": 34
+        }
+      ]
+    },
+    "enemy_cactus": {
+      "id": 41,
+      "name": "enemy_cactus",
+      "width": 30,
+      "height": 34,
+      "originX": 15,
+      "originY": 33,
+      "bbox": [
+        0,
+        30,
+        34,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 980,
+          "srcY": 268,
+          "srcW": 30,
+          "srcH": 34,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 30,
+          "tgtH": 34,
+          "boundW": 30,
+          "boundH": 34
+        },
+        {
+          "page": 0,
+          "srcX": 2,
+          "srcY": 306,
+          "srcW": 30,
+          "srcH": 34,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 30,
+          "tgtH": 34,
+          "boundW": 30,
+          "boundH": 34
+        },
+        {
+          "page": 0,
+          "srcX": 34,
+          "srcY": 306,
+          "srcW": 30,
+          "srcH": 34,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 30,
+          "tgtH": 34,
+          "boundW": 30,
+          "boundH": 34
+        },
+        {
+          "page": 0,
+          "srcX": 66,
+          "srcY": 306,
+          "srcW": 30,
+          "srcH": 34,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 30,
+          "tgtH": 34,
+          "boundW": 30,
+          "boundH": 34
+        }
+      ]
+    },
+    "enemy_flier": {
+      "id": 42,
+      "name": "enemy_flier",
+      "width": 20,
+      "height": 26,
+      "originX": 10,
+      "originY": 25,
+      "bbox": [
+        0,
+        20,
+        26,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 549,
+          "srcY": 342,
+          "srcW": 20,
+          "srcH": 26,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 20,
+          "tgtH": 26,
+          "boundW": 20,
+          "boundH": 26
+        },
+        {
+          "page": 0,
+          "srcX": 571,
+          "srcY": 342,
+          "srcW": 20,
+          "srcH": 26,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 20,
+          "tgtH": 26,
+          "boundW": 20,
+          "boundH": 26
+        },
+        {
+          "page": 0,
+          "srcX": 593,
+          "srcY": 342,
+          "srcW": 20,
+          "srcH": 26,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 20,
+          "tgtH": 26,
+          "boundW": 20,
+          "boundH": 26
+        },
+        {
+          "page": 0,
+          "srcX": 615,
+          "srcY": 342,
+          "srcW": 20,
+          "srcH": 26,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 20,
+          "tgtH": 26,
+          "boundW": 20,
+          "boundH": 26
+        }
+      ]
+    },
+    "wep_pistol": {
+      "id": 43,
+      "name": "wep_pistol",
+      "width": 27,
+      "height": 19,
+      "originX": 6,
+      "originY": 11,
+      "bbox": [
+        0,
+        27,
+        19,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 882,
+          "srcY": 375,
+          "srcW": 27,
+          "srcH": 19,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 19,
+          "boundW": 27,
+          "boundH": 19
+        }
+      ]
+    },
+    "wep_pistol_gold": {
+      "id": 44,
+      "name": "wep_pistol_gold",
+      "width": 27,
+      "height": 19,
+      "originX": 6,
+      "originY": 11,
+      "bbox": [
+        0,
+        27,
+        19,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 911,
+          "srcY": 375,
+          "srcW": 27,
+          "srcH": 19,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 19,
+          "boundW": 27,
+          "boundH": 19
+        }
+      ]
+    },
+    "wep_revolver": {
+      "id": 45,
+      "name": "wep_revolver",
+      "width": 27,
+      "height": 19,
+      "originX": 6,
+      "originY": 11,
+      "bbox": [
+        0,
+        27,
+        19,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 940,
+          "srcY": 375,
+          "srcW": 27,
+          "srcH": 19,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 19,
+          "boundW": 27,
+          "boundH": 19
+        }
+      ]
+    },
+    "wep_revolver_gold": {
+      "id": 46,
+      "name": "wep_revolver_gold",
+      "width": 27,
+      "height": 19,
+      "originX": 6,
+      "originY": 11,
+      "bbox": [
+        0,
+        27,
+        19,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 969,
+          "srcY": 375,
+          "srcW": 27,
+          "srcH": 19,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 27,
+          "tgtH": 19,
+          "boundW": 27,
+          "boundH": 19
+        }
+      ]
+    },
+    "wep_smg": {
+      "id": 47,
+      "name": "wep_smg",
+      "width": 38,
+      "height": 18,
+      "originX": 11,
+      "originY": 10,
+      "bbox": [
+        0,
+        38,
+        18,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 2,
+          "srcY": 398,
+          "srcW": 38,
+          "srcH": 18,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 38,
+          "tgtH": 18,
+          "boundW": 38,
+          "boundH": 18
+        }
+      ]
+    },
+    "wep_smg_gold": {
+      "id": 48,
+      "name": "wep_smg_gold",
+      "width": 38,
+      "height": 18,
+      "originX": 11,
+      "originY": 10,
+      "bbox": [
+        0,
+        38,
+        18,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 42,
+          "srcY": 398,
+          "srcW": 38,
+          "srcH": 18,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 38,
+          "tgtH": 18,
+          "boundW": 38,
+          "boundH": 18
+        }
+      ]
+    },
+    "wep_rifle": {
+      "id": 49,
+      "name": "wep_rifle",
+      "width": 38,
+      "height": 18,
+      "originX": 11,
+      "originY": 10,
+      "bbox": [
+        0,
+        38,
+        18,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 82,
+          "srcY": 398,
+          "srcW": 38,
+          "srcH": 18,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 38,
+          "tgtH": 18,
+          "boundW": 38,
+          "boundH": 18
+        }
+      ]
+    },
+    "wep_rifle_gold": {
+      "id": 50,
+      "name": "wep_rifle_gold",
+      "width": 38,
+      "height": 18,
+      "originX": 11,
+      "originY": 10,
+      "bbox": [
+        0,
+        38,
+        18,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 122,
+          "srcY": 398,
+          "srcW": 38,
+          "srcH": 18,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 38,
+          "tgtH": 18,
+          "boundW": 38,
+          "boundH": 18
+        }
+      ]
+    },
+    "wep_assault": {
+      "id": 51,
+      "name": "wep_assault",
+      "width": 38,
+      "height": 18,
+      "originX": 11,
+      "originY": 10,
+      "bbox": [
+        0,
+        38,
+        18,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 162,
+          "srcY": 398,
+          "srcW": 38,
+          "srcH": 18,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 38,
+          "tgtH": 18,
+          "boundW": 38,
+          "boundH": 18
+        }
+      ]
+    },
+    "wep_assault_gold": {
+      "id": 52,
+      "name": "wep_assault_gold",
+      "width": 38,
+      "height": 18,
+      "originX": 11,
+      "originY": 10,
+      "bbox": [
+        0,
+        38,
+        18,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 202,
+          "srcY": 398,
+          "srcW": 38,
+          "srcH": 18,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 38,
+          "tgtH": 18,
+          "boundW": 38,
+          "boundH": 18
+        }
+      ]
+    },
+    "wep_sniper": {
+      "id": 53,
+      "name": "wep_sniper",
+      "width": 38,
+      "height": 18,
+      "originX": 11,
+      "originY": 10,
+      "bbox": [
+        0,
+        38,
+        18,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 242,
+          "srcY": 398,
+          "srcW": 38,
+          "srcH": 18,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 38,
+          "tgtH": 18,
+          "boundW": 38,
+          "boundH": 18
+        }
+      ]
+    },
+    "wep_sniper_gold": {
+      "id": 54,
+      "name": "wep_sniper_gold",
+      "width": 38,
+      "height": 18,
+      "originX": 11,
+      "originY": 10,
+      "bbox": [
+        0,
+        38,
+        18,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 282,
+          "srcY": 398,
+          "srcW": 38,
+          "srcH": 18,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 38,
+          "tgtH": 18,
+          "boundW": 38,
+          "boundH": 18
+        }
+      ]
+    },
+    "wep_minigun": {
+      "id": 55,
+      "name": "wep_minigun",
+      "width": 38,
+      "height": 18,
+      "originX": 11,
+      "originY": 10,
+      "bbox": [
+        0,
+        38,
+        18,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 322,
+          "srcY": 398,
+          "srcW": 38,
+          "srcH": 18,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 38,
+          "tgtH": 18,
+          "boundW": 38,
+          "boundH": 18
+        }
+      ]
+    },
+    "wep_minigun_gold": {
+      "id": 56,
+      "name": "wep_minigun_gold",
+      "width": 38,
+      "height": 18,
+      "originX": 11,
+      "originY": 10,
+      "bbox": [
+        0,
+        38,
+        18,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 362,
+          "srcY": 398,
+          "srcW": 38,
+          "srcH": 18,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 38,
+          "tgtH": 18,
+          "boundW": 38,
+          "boundH": 18
+        }
+      ]
+    },
+    "wep_shotgun": {
+      "id": 57,
+      "name": "wep_shotgun",
+      "width": 39,
+      "height": 13,
+      "originX": 11,
+      "originY": 7,
+      "bbox": [
+        0,
+        39,
+        13,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 714,
+          "srcY": 398,
+          "srcW": 39,
+          "srcH": 13,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 39,
+          "tgtH": 13,
+          "boundW": 39,
+          "boundH": 13
+        }
+      ]
+    },
+    "wep_shotgun_gold": {
+      "id": 58,
+      "name": "wep_shotgun_gold",
+      "width": 39,
+      "height": 13,
+      "originX": 11,
+      "originY": 7,
+      "bbox": [
+        0,
+        39,
+        13,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 755,
+          "srcY": 398,
+          "srcW": 39,
+          "srcH": 13,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 39,
+          "tgtH": 13,
+          "boundW": 39,
+          "boundH": 13
+        }
+      ]
+    },
+    "wep_double_barrel": {
+      "id": 59,
+      "name": "wep_double_barrel",
+      "width": 39,
+      "height": 13,
+      "originX": 11,
+      "originY": 7,
+      "bbox": [
+        0,
+        39,
+        13,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 796,
+          "srcY": 398,
+          "srcW": 39,
+          "srcH": 13,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 39,
+          "tgtH": 13,
+          "boundW": 39,
+          "boundH": 13
+        }
+      ]
+    },
+    "wep_double_barrel_gold": {
+      "id": 60,
+      "name": "wep_double_barrel_gold",
+      "width": 39,
+      "height": 13,
+      "originX": 11,
+      "originY": 7,
+      "bbox": [
+        0,
+        39,
+        13,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 837,
+          "srcY": 398,
+          "srcW": 39,
+          "srcH": 13,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 39,
+          "tgtH": 13,
+          "boundW": 39,
+          "boundH": 13
+        }
+      ]
+    },
+    "wep_crossbow": {
+      "id": 61,
+      "name": "wep_crossbow",
+      "width": 39,
+      "height": 13,
+      "originX": 11,
+      "originY": 7,
+      "bbox": [
+        0,
+        39,
+        13,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 878,
+          "srcY": 398,
+          "srcW": 39,
+          "srcH": 13,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 39,
+          "tgtH": 13,
+          "boundW": 39,
+          "boundH": 13
+        }
+      ]
+    },
+    "wep_crossbow_gold": {
+      "id": 62,
+      "name": "wep_crossbow_gold",
+      "width": 39,
+      "height": 13,
+      "originX": 11,
+      "originY": 7,
+      "bbox": [
+        0,
+        39,
+        13,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 919,
+          "srcY": 398,
+          "srcW": 39,
+          "srcH": 13,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 39,
+          "tgtH": 13,
+          "boundW": 39,
+          "boundH": 13
+        }
+      ]
+    },
+    "wep_ballista": {
+      "id": 63,
+      "name": "wep_ballista",
+      "width": 39,
+      "height": 13,
+      "originX": 11,
+      "originY": 7,
+      "bbox": [
+        0,
+        39,
+        13,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 960,
+          "srcY": 398,
+          "srcW": 39,
+          "srcH": 13,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 39,
+          "tgtH": 13,
+          "boundW": 39,
+          "boundH": 13
+        }
+      ]
+    },
+    "wep_ballista_gold": {
+      "id": 64,
+      "name": "wep_ballista_gold",
+      "width": 39,
+      "height": 13,
+      "originX": 11,
+      "originY": 7,
+      "bbox": [
+        0,
+        39,
+        13,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 2,
+          "srcY": 418,
+          "srcW": 39,
+          "srcH": 13,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 39,
+          "tgtH": 13,
+          "boundW": 39,
+          "boundH": 13
+        }
+      ]
+    },
+    "wep_plasma": {
+      "id": 65,
+      "name": "wep_plasma",
+      "width": 37,
+      "height": 17,
+      "originX": 12,
+      "originY": 10,
+      "bbox": [
+        0,
+        37,
+        17,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 402,
+          "srcY": 398,
+          "srcW": 37,
+          "srcH": 17,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 37,
+          "tgtH": 17,
+          "boundW": 37,
+          "boundH": 17
+        }
+      ]
+    },
+    "wep_plasma_gold": {
+      "id": 66,
+      "name": "wep_plasma_gold",
+      "width": 37,
+      "height": 17,
+      "originX": 12,
+      "originY": 10,
+      "bbox": [
+        0,
+        37,
+        17,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 441,
+          "srcY": 398,
+          "srcW": 37,
+          "srcH": 17,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 37,
+          "tgtH": 17,
+          "boundW": 37,
+          "boundH": 17
+        }
+      ]
+    },
+    "wep_laser": {
+      "id": 67,
+      "name": "wep_laser",
+      "width": 37,
+      "height": 17,
+      "originX": 12,
+      "originY": 10,
+      "bbox": [
+        0,
+        37,
+        17,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 480,
+          "srcY": 398,
+          "srcW": 37,
+          "srcH": 17,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 37,
+          "tgtH": 17,
+          "boundW": 37,
+          "boundH": 17
+        }
+      ]
+    },
+    "wep_laser_gold": {
+      "id": 68,
+      "name": "wep_laser_gold",
+      "width": 37,
+      "height": 17,
+      "originX": 12,
+      "originY": 10,
+      "bbox": [
+        0,
+        37,
+        17,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 519,
+          "srcY": 398,
+          "srcW": 37,
+          "srcH": 17,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 37,
+          "tgtH": 17,
+          "boundW": 37,
+          "boundH": 17
+        }
+      ]
+    },
+    "wep_railgun": {
+      "id": 69,
+      "name": "wep_railgun",
+      "width": 37,
+      "height": 17,
+      "originX": 12,
+      "originY": 10,
+      "bbox": [
+        0,
+        37,
+        17,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 558,
+          "srcY": 398,
+          "srcW": 37,
+          "srcH": 17,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 37,
+          "tgtH": 17,
+          "boundW": 37,
+          "boundH": 17
+        }
+      ]
+    },
+    "wep_railgun_gold": {
+      "id": 70,
+      "name": "wep_railgun_gold",
+      "width": 37,
+      "height": 17,
+      "originX": 12,
+      "originY": 10,
+      "bbox": [
+        0,
+        37,
+        17,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 597,
+          "srcY": 398,
+          "srcW": 37,
+          "srcH": 17,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 37,
+          "tgtH": 17,
+          "boundW": 37,
+          "boundH": 17
+        }
+      ]
+    },
+    "wep_staff": {
+      "id": 71,
+      "name": "wep_staff",
+      "width": 37,
+      "height": 17,
+      "originX": 12,
+      "originY": 10,
+      "bbox": [
+        0,
+        37,
+        17,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 636,
+          "srcY": 398,
+          "srcW": 37,
+          "srcH": 17,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 37,
+          "tgtH": 17,
+          "boundW": 37,
+          "boundH": 17
+        }
+      ]
+    },
+    "wep_staff_gold": {
+      "id": 72,
+      "name": "wep_staff_gold",
+      "width": 37,
+      "height": 17,
+      "originX": 12,
+      "originY": 10,
+      "bbox": [
+        0,
+        37,
+        17,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 675,
+          "srcY": 398,
+          "srcW": 37,
+          "srcH": 17,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 37,
+          "tgtH": 17,
+          "boundW": 37,
+          "boundH": 17
+        }
+      ]
+    },
+    "wep_rocket": {
+      "id": 73,
+      "name": "wep_rocket",
+      "width": 38,
+      "height": 20,
+      "originX": 15,
+      "originY": 14,
+      "bbox": [
+        0,
+        38,
+        20,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 674,
+          "srcY": 375,
+          "srcW": 38,
+          "srcH": 20,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 38,
+          "tgtH": 20,
+          "boundW": 38,
+          "boundH": 20
+        }
+      ]
+    },
+    "wep_rocket_gold": {
+      "id": 74,
+      "name": "wep_rocket_gold",
+      "width": 38,
+      "height": 20,
+      "originX": 15,
+      "originY": 14,
+      "bbox": [
+        0,
+        38,
+        20,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 714,
+          "srcY": 375,
+          "srcW": 38,
+          "srcH": 20,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 38,
+          "tgtH": 20,
+          "boundW": 38,
+          "boundH": 20
+        }
+      ]
+    },
+    "wep_grenade_launcher": {
+      "id": 75,
+      "name": "wep_grenade_launcher",
+      "width": 38,
+      "height": 20,
+      "originX": 15,
+      "originY": 14,
+      "bbox": [
+        0,
+        38,
+        20,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 754,
+          "srcY": 375,
+          "srcW": 38,
+          "srcH": 20,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 38,
+          "tgtH": 20,
+          "boundW": 38,
+          "boundH": 20
+        }
+      ]
+    },
+    "wep_grenade_launcher_gold": {
+      "id": 76,
+      "name": "wep_grenade_launcher_gold",
+      "width": 38,
+      "height": 20,
+      "originX": 15,
+      "originY": 14,
+      "bbox": [
+        0,
+        38,
+        20,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 794,
+          "srcY": 375,
+          "srcW": 38,
+          "srcH": 20,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 38,
+          "tgtH": 20,
+          "boundW": 38,
+          "boundH": 20
+        }
+      ]
+    },
+    "wep_axe": {
+      "id": 77,
+      "name": "wep_axe",
+      "width": 35,
+      "height": 21,
+      "originX": 9,
+      "originY": 9,
+      "bbox": [
+        0,
+        35,
+        21,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 654,
+          "srcY": 342,
+          "srcW": 35,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 35,
+          "tgtH": 21,
+          "boundW": 35,
+          "boundH": 21
+        }
+      ]
+    },
+    "wep_axe_gold": {
+      "id": 78,
+      "name": "wep_axe_gold",
+      "width": 35,
+      "height": 21,
+      "originX": 9,
+      "originY": 9,
+      "bbox": [
+        0,
+        35,
+        21,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 691,
+          "srcY": 342,
+          "srcW": 35,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 35,
+          "tgtH": 21,
+          "boundW": 35,
+          "boundH": 21
+        }
+      ]
+    },
+    "wep_dagger": {
+      "id": 79,
+      "name": "wep_dagger",
+      "width": 35,
+      "height": 21,
+      "originX": 9,
+      "originY": 9,
+      "bbox": [
+        0,
+        35,
+        21,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 728,
+          "srcY": 342,
+          "srcW": 35,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 35,
+          "tgtH": 21,
+          "boundW": 35,
+          "boundH": 21
+        }
+      ]
+    },
+    "wep_dagger_gold": {
+      "id": 80,
+      "name": "wep_dagger_gold",
+      "width": 35,
+      "height": 21,
+      "originX": 9,
+      "originY": 9,
+      "bbox": [
+        0,
+        35,
+        21,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 765,
+          "srcY": 342,
+          "srcW": 35,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 35,
+          "tgtH": 21,
+          "boundW": 35,
+          "boundH": 21
+        }
+      ]
+    },
+    "wep_sword": {
+      "id": 81,
+      "name": "wep_sword",
+      "width": 35,
+      "height": 21,
+      "originX": 9,
+      "originY": 9,
+      "bbox": [
+        0,
+        35,
+        21,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 802,
+          "srcY": 342,
+          "srcW": 35,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 35,
+          "tgtH": 21,
+          "boundW": 35,
+          "boundH": 21
+        }
+      ]
+    },
+    "wep_sword_gold": {
+      "id": 82,
+      "name": "wep_sword_gold",
+      "width": 35,
+      "height": 21,
+      "originX": 9,
+      "originY": 9,
+      "bbox": [
+        0,
+        35,
+        21,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 839,
+          "srcY": 342,
+          "srcW": 35,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 35,
+          "tgtH": 21,
+          "boundW": 35,
+          "boundH": 21
+        }
+      ]
+    },
+    "wep_greatsword": {
+      "id": 83,
+      "name": "wep_greatsword",
+      "width": 35,
+      "height": 21,
+      "originX": 9,
+      "originY": 9,
+      "bbox": [
+        0,
+        35,
+        21,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 876,
+          "srcY": 342,
+          "srcW": 35,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 35,
+          "tgtH": 21,
+          "boundW": 35,
+          "boundH": 21
+        }
+      ]
+    },
+    "wep_greatsword_gold": {
+      "id": 84,
+      "name": "wep_greatsword_gold",
+      "width": 35,
+      "height": 21,
+      "originX": 9,
+      "originY": 9,
+      "bbox": [
+        0,
+        35,
+        21,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 913,
+          "srcY": 342,
+          "srcW": 35,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 35,
+          "tgtH": 21,
+          "boundW": 35,
+          "boundH": 21
+        }
+      ]
+    },
+    "wep_hammer": {
+      "id": 85,
+      "name": "wep_hammer",
+      "width": 35,
+      "height": 21,
+      "originX": 9,
+      "originY": 9,
+      "bbox": [
+        0,
+        35,
+        21,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 950,
+          "srcY": 342,
+          "srcW": 35,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 35,
+          "tgtH": 21,
+          "boundW": 35,
+          "boundH": 21
+        }
+      ]
+    },
+    "wep_hammer_gold": {
+      "id": 86,
+      "name": "wep_hammer_gold",
+      "width": 35,
+      "height": 21,
+      "originX": 9,
+      "originY": 9,
+      "bbox": [
+        0,
+        35,
+        21,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 987,
+          "srcY": 342,
+          "srcW": 35,
+          "srcH": 21,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 35,
+          "tgtH": 21,
+          "boundW": 35,
+          "boundH": 21
+        }
+      ]
+    },
+    "pickup_chest": {
+      "id": 87,
+      "name": "pickup_chest",
+      "width": 22,
+      "height": 20,
+      "originX": 11,
+      "originY": 19,
+      "bbox": [
+        0,
+        22,
+        20,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 834,
+          "srcY": 375,
+          "srcW": 22,
+          "srcH": 20,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 22,
+          "tgtH": 20,
+          "boundW": 22,
+          "boundH": 20
+        },
+        {
+          "page": 0,
+          "srcX": 858,
+          "srcY": 375,
+          "srcW": 22,
+          "srcH": 20,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 22,
+          "tgtH": 20,
+          "boundW": 22,
+          "boundH": 20
+        }
+      ]
+    },
+    "prop_rusted_car": {
+      "id": 88,
+      "name": "prop_rusted_car",
+      "width": 52,
+      "height": 28,
+      "originX": 26,
+      "originY": 26,
+      "bbox": [
+        0,
+        52,
+        28,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 147,
+          "srcY": 342,
+          "srcW": 52,
+          "srcH": 28,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 52,
+          "tgtH": 28,
+          "boundW": 52,
+          "boundH": 28
+        }
+      ]
+    },
+    "prop_barrel": {
+      "id": 89,
+      "name": "prop_barrel",
+      "width": 15,
+      "height": 22,
+      "originX": 7,
+      "originY": 21,
+      "bbox": [
+        0,
+        15,
+        22,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 637,
+          "srcY": 342,
+          "srcW": 15,
+          "srcH": 22,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 15,
+          "tgtH": 22,
+          "boundW": 15,
+          "boundH": 22
+        }
+      ]
+    },
+    "hub_loki": {
+      "id": 90,
+      "name": "hub_loki",
+      "width": 32,
+      "height": 39,
+      "originX": 16,
+      "originY": 37,
+      "bbox": [
+        0,
+        32,
+        39,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 434,
+          "srcY": 206,
+          "srcW": 32,
+          "srcH": 39,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 32,
+          "tgtH": 39,
+          "boundW": 32,
+          "boundH": 39
+        },
+        {
+          "page": 0,
+          "srcX": 468,
+          "srcY": 206,
+          "srcW": 32,
+          "srcH": 39,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 32,
+          "tgtH": 39,
+          "boundW": 32,
+          "boundH": 39
+        }
+      ]
+    },
+    "hub_yggdrasil": {
+      "id": 91,
+      "name": "hub_yggdrasil",
+      "width": 41,
+      "height": 41,
+      "originX": 20,
+      "originY": 39,
+      "bbox": [
+        0,
+        41,
+        41,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 286,
+          "srcY": 206,
+          "srcW": 41,
+          "srcH": 41,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 41,
+          "tgtH": 41,
+          "boundW": 41,
+          "boundH": 41
+        },
+        {
+          "page": 0,
+          "srcX": 329,
+          "srcY": 206,
+          "srcW": 41,
+          "srcH": 41,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 41,
+          "tgtH": 41,
+          "boundW": 41,
+          "boundH": 41
+        }
+      ]
+    },
+    "hub_jotunn": {
+      "id": 92,
+      "name": "hub_jotunn",
+      "width": 29,
+      "height": 41,
+      "originX": 14,
+      "originY": 39,
+      "bbox": [
+        0,
+        29,
+        41,
+        0
+      ],
+      "frames": [
+        {
+          "page": 0,
+          "srcX": 372,
+          "srcY": 206,
+          "srcW": 29,
+          "srcH": 41,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 29,
+          "tgtH": 41,
+          "boundW": 29,
+          "boundH": 41
+        },
+        {
+          "page": 0,
+          "srcX": 403,
+          "srcY": 206,
+          "srcW": 29,
+          "srcH": 41,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 29,
+          "tgtH": 41,
+          "boundW": 29,
+          "boundH": 41
+        }
+      ]
+    },
+    "title_vista_px": {
+      "id": 93,
+      "name": "title_vista_px",
+      "width": 640,
+      "height": 360,
+      "originX": 0,
+      "originY": 0,
+      "bbox": [
+        0,
+        640,
+        360,
+        0
+      ],
+      "frames": [
+        {
+          "page": 1,
+          "srcX": 0,
+          "srcY": 0,
+          "srcW": 640,
+          "srcH": 360,
+          "tgtX": 0,
+          "tgtY": 0,
+          "tgtW": 640,
+          "tgtH": 360,
+          "boundW": 640,
+          "boundH": 360
+        }
+      ]
+    }
+  },
+  "spriteIdToName": {
+    "1": "outcast_britta",
+    "2": "outcast_leifi",
+    "3": "outcast_gustaf",
+    "4": "outcast_einar",
+    "5": "outcast_gunilla",
+    "6": "outcast_trulls",
+    "7": "outcast_stellan",
+    "8": "outcast_hilda",
+    "9": "boss_fenrir_p1",
+    "10": "boss_fenrir_p2",
+    "11": "boss_krunked_p1",
+    "12": "boss_krunked_p2",
+    "13": "boss_skadi_p1",
+    "14": "boss_loki_body_p1",
+    "15": "boss_hel_p1",
+    "16": "boss_surtur_p1",
+    "17": "boss_skadi_p2",
+    "18": "boss_loki_body_p2",
+    "19": "boss_hel_p2",
+    "20": "boss_surtur_p2",
+    "21": "enemy_bandit",
+    "22": "enemy_default",
+    "23": "enemy_sniper",
+    "24": "enemy_turret",
+    "25": "enemy_walker",
+    "26": "enemy_spider",
+    "27": "enemy_viking",
+    "28": "enemy_bear",
+    "29": "enemy_roach",
+    "30": "enemy_wolf",
+    "31": "enemy_rat",
+    "32": "enemy_slime",
+    "33": "enemy_mushroom",
+    "34": "enemy_mimic",
+    "35": "enemy_robot",
+    "36": "enemy_trooper",
+    "37": "enemy_bomber",
+    "38": "enemy_skeleton",
+    "39": "enemy_snowman",
+    "40": "enemy_giant",
+    "41": "enemy_cactus",
+    "42": "enemy_flier",
+    "43": "wep_pistol",
+    "44": "wep_pistol_gold",
+    "45": "wep_revolver",
+    "46": "wep_revolver_gold",
+    "47": "wep_smg",
+    "48": "wep_smg_gold",
+    "49": "wep_rifle",
+    "50": "wep_rifle_gold",
+    "51": "wep_assault",
+    "52": "wep_assault_gold",
+    "53": "wep_sniper",
+    "54": "wep_sniper_gold",
+    "55": "wep_minigun",
+    "56": "wep_minigun_gold",
+    "57": "wep_shotgun",
+    "58": "wep_shotgun_gold",
+    "59": "wep_double_barrel",
+    "60": "wep_double_barrel_gold",
+    "61": "wep_crossbow",
+    "62": "wep_crossbow_gold",
+    "63": "wep_ballista",
+    "64": "wep_ballista_gold",
+    "65": "wep_plasma",
+    "66": "wep_plasma_gold",
+    "67": "wep_laser",
+    "68": "wep_laser_gold",
+    "69": "wep_railgun",
+    "70": "wep_railgun_gold",
+    "71": "wep_staff",
+    "72": "wep_staff_gold",
+    "73": "wep_rocket",
+    "74": "wep_rocket_gold",
+    "75": "wep_grenade_launcher",
+    "76": "wep_grenade_launcher_gold",
+    "77": "wep_axe",
+    "78": "wep_axe_gold",
+    "79": "wep_dagger",
+    "80": "wep_dagger_gold",
+    "81": "wep_sword",
+    "82": "wep_sword_gold",
+    "83": "wep_greatsword",
+    "84": "wep_greatsword_gold",
+    "85": "wep_hammer",
+    "86": "wep_hammer_gold",
+    "87": "pickup_chest",
+    "88": "prop_rusted_car",
+    "89": "prop_barrel",
+    "90": "hub_loki",
+    "91": "hub_yggdrasil",
+    "92": "hub_jotunn",
+    "93": "title_vista_px"
+  },
+  "sounds": {},
+  "soundIdToName": {},
+  "music": {},
+  "fonts": {},
+  "logicalAliases": {
+    "outcast_britta": "outcast_britta",
+    "outcast_leifi": "outcast_leifi",
+    "outcast_gustaf": "outcast_gustaf",
+    "outcast_einar": "outcast_einar",
+    "outcast_gunilla": "outcast_gunilla",
+    "outcast_trulls": "outcast_trulls",
+    "outcast_stellan": "outcast_stellan",
+    "outcast_hilda": "outcast_hilda",
+    "boss_fenrir_p1": "boss_fenrir_p1",
+    "boss_fenrir_p2": "boss_fenrir_p2",
+    "boss_krunked_p1": "boss_krunked_p1",
+    "boss_krunked_p2": "boss_krunked_p2",
+    "boss_skadi_p1": "boss_skadi_p1",
+    "boss_loki_body_p1": "boss_loki_body_p1",
+    "boss_hel_p1": "boss_hel_p1",
+    "boss_surtur_p1": "boss_surtur_p1",
+    "boss_skadi_p2": "boss_skadi_p2",
+    "boss_loki_body_p2": "boss_loki_body_p2",
+    "boss_hel_p2": "boss_hel_p2",
+    "boss_surtur_p2": "boss_surtur_p2",
+    "enemy_bandit": "enemy_bandit",
+    "enemy_default": "enemy_default",
+    "enemy_sniper": "enemy_sniper",
+    "enemy_turret": "enemy_turret",
+    "enemy_walker": "enemy_walker",
+    "enemy_spider": "enemy_spider",
+    "enemy_viking": "enemy_viking",
+    "enemy_bear": "enemy_bear",
+    "enemy_roach": "enemy_roach",
+    "enemy_wolf": "enemy_wolf",
+    "enemy_rat": "enemy_rat",
+    "enemy_slime": "enemy_slime",
+    "enemy_mushroom": "enemy_mushroom",
+    "enemy_mimic": "enemy_mimic",
+    "enemy_robot": "enemy_robot",
+    "enemy_trooper": "enemy_trooper",
+    "enemy_bomber": "enemy_bomber",
+    "enemy_skeleton": "enemy_skeleton",
+    "enemy_snowman": "enemy_snowman",
+    "enemy_giant": "enemy_giant",
+    "enemy_cactus": "enemy_cactus",
+    "enemy_flier": "enemy_flier",
+    "wep_pistol": "wep_pistol",
+    "wep_pistol_gold": "wep_pistol_gold",
+    "wep_revolver": "wep_revolver",
+    "wep_revolver_gold": "wep_revolver_gold",
+    "wep_smg": "wep_smg",
+    "wep_smg_gold": "wep_smg_gold",
+    "wep_rifle": "wep_rifle",
+    "wep_rifle_gold": "wep_rifle_gold",
+    "wep_assault": "wep_assault",
+    "wep_assault_gold": "wep_assault_gold",
+    "wep_sniper": "wep_sniper",
+    "wep_sniper_gold": "wep_sniper_gold",
+    "wep_minigun": "wep_minigun",
+    "wep_minigun_gold": "wep_minigun_gold",
+    "wep_shotgun": "wep_shotgun",
+    "wep_shotgun_gold": "wep_shotgun_gold",
+    "wep_double_barrel": "wep_double_barrel",
+    "wep_double_barrel_gold": "wep_double_barrel_gold",
+    "wep_crossbow": "wep_crossbow",
+    "wep_crossbow_gold": "wep_crossbow_gold",
+    "wep_ballista": "wep_ballista",
+    "wep_ballista_gold": "wep_ballista_gold",
+    "wep_plasma": "wep_plasma",
+    "wep_plasma_gold": "wep_plasma_gold",
+    "wep_laser": "wep_laser",
+    "wep_laser_gold": "wep_laser_gold",
+    "wep_railgun": "wep_railgun",
+    "wep_railgun_gold": "wep_railgun_gold",
+    "wep_staff": "wep_staff",
+    "wep_staff_gold": "wep_staff_gold",
+    "wep_rocket": "wep_rocket",
+    "wep_rocket_gold": "wep_rocket_gold",
+    "wep_grenade_launcher": "wep_grenade_launcher",
+    "wep_grenade_launcher_gold": "wep_grenade_launcher_gold",
+    "wep_axe": "wep_axe",
+    "wep_axe_gold": "wep_axe_gold",
+    "wep_dagger": "wep_dagger",
+    "wep_dagger_gold": "wep_dagger_gold",
+    "wep_sword": "wep_sword",
+    "wep_sword_gold": "wep_sword_gold",
+    "wep_greatsword": "wep_greatsword",
+    "wep_greatsword_gold": "wep_greatsword_gold",
+    "wep_hammer": "wep_hammer",
+    "wep_hammer_gold": "wep_hammer_gold",
+    "pickup_chest": "pickup_chest",
+    "prop_rusted_car": "prop_rusted_car",
+    "prop_barrel": "prop_barrel",
+    "hub_loki": "hub_loki",
+    "hub_yggdrasil": "hub_yggdrasil",
+    "hub_jotunn": "hub_jotunn",
+    "title_vista_px": "title_vista_px",
+    "hub_jotunn_matic": "hub_jotunn",
+    "boss_loki_p1": "boss_loki_body_p1",
+    "boss_loki_p2": "boss_loki_body_p2",
+    "enemy_berserker": "enemy_viking",
+    "enemy_rolypoly": "enemy_roach",
+    "enemy_cyber_marauder": "enemy_robot",
+    "enemy_skull_trooper": "enemy_skeleton",
+    "enemy_frost_construct": "enemy_snowman",
+    "enemy_security_drone": "enemy_flier"
+  }
+}

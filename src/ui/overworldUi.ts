@@ -22,7 +22,7 @@ import {
   getEnemyDef,
 } from '../data/index.js';
 import { svgIcon, type IconName } from './icons.js';
-import { getBossPortraitUrl } from './spritePreview.js';
+import { getBossPortraitUrl, getSpritePreviewVersion } from './spritePreview.js';
 
 export interface OverworldUiCallbacks {
   onDeployNode(nodeId: string): void;
@@ -302,6 +302,7 @@ export class OverworldUi {
       controllerStatus?.gamepadProfile ?? 'generic',
       prompts?.workbench ?? '',
       prompts?.cancel ?? '',
+      `pv:${getSpritePreviewVersion()}`,
     ].join('|');
 
     if (sig === this.lastSig) return;

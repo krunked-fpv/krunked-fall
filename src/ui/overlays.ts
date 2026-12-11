@@ -40,6 +40,7 @@ import type { CustomPackImportResult } from '../render/index.js';
 import {
   getLokiPortraitUrl,
   getOutcastPortraitUrl,
+  getSpritePreviewVersion,
   getWeaponThumbUrl,
 } from './spritePreview.js';
 
@@ -244,7 +245,7 @@ export class Overlays {
 
     this.backdrop.style.display = 'flex';
 
-    const sig = this.computeSignature(
+    const sig = `${this.computeSignature(
       kind,
       state,
       save,
@@ -253,7 +254,7 @@ export class Overlays {
       rebindingAction,
       controllerStatus,
       prompts,
-    );
+    )}|pv:${getSpritePreviewVersion()}`;
     if (kind === this.lastKind && sig === this.lastSig) {
       return;
     }
@@ -569,12 +570,21 @@ export class Overlays {
     leftCol.style.flexDirection = 'column';
     leftCol.style.gap = '10px';
 
-    const wepThumb = getWeaponThumbUrl(def.ammoType, def.class, def.uniqueId, inst.golden, 108, 68);
+    const wepThumb = getWeaponThumbUrl(
+      def.ammoType,
+      def.class,
+      def.uniqueId,
+      inst.golden,
+      126,
+      68,
+      def.spriteKey,
+      def.spriteId,
+    );
     const showcase = document.createElement('div');
     showcase.className = `kf-wb-showcase${inst.golden ? ' golden' : ''}`;
     showcase.innerHTML = `
       <div class="kf-wb-weapon-stage">
-        ${wepThumb ? `<img class="kf-pixel-img" src="${wepThumb}" width="96" height="60" alt="${def.name}">` : svgIcon('weapondex', 28)}
+        ${wepThumb ? `<img class="kf-pixel-img" src="${wepThumb}" width="126" height="68" alt="${def.name}">` : svgIcon('weapondex', 28)}
       </div>
       <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:5px;">
         <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
@@ -823,7 +833,7 @@ export class Overlays {
       if (offer.weaponUniqueId !== undefined) {
         const wDef = getWeaponDef(offer.weaponUniqueId);
         detail = `TIER ${wDef.weaponTier} ${AMMO_NAMES[wDef.ammoType]} · DMG ${wDef.baseDamage}`;
-        const thumb = getWeaponThumbUrl(wDef.ammoType, wDef.class, wDef.uniqueId, false, 56, 36);
+        const thumb = getWeaponThumbUrl(wDef.ammoType, wDef.class, wDef.uniqueId, false, 52, 34, wDef.spriteKey, wDef.spriteId);
         visualHtml = `<div class="kf-dex-thumb" style="width:58px;height:44px;">${thumb ? `<img class="kf-pixel-img" src="${thumb}" width="52" height="34" alt="">` : svgIcon('weapondex', 20)}</div>`;
       } else if (offer.modId) {
         const mDef = getModDef(offer.modId);
@@ -2007,7 +2017,7 @@ export class Overlays {
     const w0 = state.player.weapons[0];
     const w0Def = w0 ? getWeaponDef(w0.uniqueId) : null;
     const w0Thumb = w0Def
-      ? getWeaponThumbUrl(w0Def.ammoType, w0Def.class, w0Def.uniqueId, Boolean(w0?.golden), 52, 32)
+      ? getWeaponThumbUrl(w0Def.ammoType, w0Def.class, w0Def.uniqueId, Boolean(w0?.golden), 52, 32, w0Def.spriteKey, w0Def.spriteId)
       : '';
 
     const modal = document.createElement('div');
