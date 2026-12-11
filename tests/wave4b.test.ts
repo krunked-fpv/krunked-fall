@@ -118,7 +118,8 @@ describe('Wave 4B — Track 3 Non-Box Pickups & Emerald Floor Hatch Atlas', () =
     expect(resolvePickupPreviewKey('gold', { value: 10 })).toBe('pickup_gold');
     expect(resolvePickupPreviewKey('gold', { value: 30 })).toBe('pickup_satchel');
     expect(resolvePickupPreviewKey('ammo', { ammoType: 1 })).toBe('pickup_ammo');
-    expect(resolvePickupPreviewKey('ammo', { ammoType: 4 })).toBe('pickup_power');
+    expect(resolvePickupPreviewKey('ammo', { ammoType: 4 })).toBe('pickup_ammo');
+    expect(resolvePickupPreviewKey('ammo', { ammoType: 5 })).toBe('pickup_power');
   });
 });
 

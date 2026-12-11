@@ -368,14 +368,18 @@ export class TouchControls {
         nextHighlight = true;
       }
     } else if (state.screenMode === 'combat') {
+      const nearHubReturn =
+        state.map.hubReturnX !== undefined &&
+        state.map.hubReturnY !== undefined &&
+        Math.hypot(p.x - state.map.hubReturnX, p.y - state.map.hubReturnY) <= 52;
       const nearExit =
         state.map.exitUnlocked &&
-        Math.hypot(p.x - state.map.exitX, p.y - state.map.exitY) <= 44;
+        Math.hypot(p.x - state.map.exitX, p.y - state.map.exitY) <= 52;
 
-      if (nearExit) {
+      if (nearHubReturn || nearExit) {
         nextMode = 'interact';
         nextLabel = 'USE';
-        nextSub = 'PORTAL';
+        nextSub = nearHubReturn ? 'HUB' : 'PORTAL';
         nextHighlight = true;
       } else {
         let nearWeaponPickup = false;

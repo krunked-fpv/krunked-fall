@@ -68,7 +68,7 @@ import {
   syncPlayerDerivedStats,
 } from './modGraph.js';
 import { nextInt, normalizeSeed, pick } from './rng.js';
-import { computeReachableMask, worldToTile } from './tilemap.js';
+import { computeReachableMask, findNearestWalkablePos, worldToTile } from './tilemap.js';
 import { createWeaponInstance, stepWeapons } from './weaponExec.js';
 import {
   generateHubLayout,
@@ -81,9 +81,11 @@ export const BASE_MAX_AMMO: readonly [number, number, number, number, number, nu
   240, // 1: Bullets
   84, // 2: Shells
   112, // 3: Bolts
-  180, // 4: Energy / Launchers
-  64, // 5: Explosives / Plasma Cells
+  64, // 4: Explosives / Launchers
+  180, // 5: Energy / Plasma Cells
 ];
+
+export const TRAINING_DUMMY_COMBAT_HP = 80;
 
 export const PORT_IN_DURATION_TICKS = 50; // ~0.83s Bifrost beam-down arrival beat at 60 Hz
 export const PORT_IN_EARLY_RELEASE_TICK = 24; // 0.40s speedrunner early release once moving/firing
@@ -111,6 +113,50 @@ export function getExitHatchPromptText(
   return isEndRun ? 'END RUN' : 'EXIT';
 }
 
+/**
+ * Returns the pill-backed world label rendered above an always-active training
+ * room Return-to-Hub floor hatch (matches the 52px `[E]` interact threshold).
+ */
+export function getHubReturnHatchPromptText(
+  state: Pick<SimState, 'screenMode' | 'map' | 'player'>,
+  interactGlyph = '[E]',
+): string | null {
+  if (
+    state.screenMode !== 'combat' ||
+    state.map.hubReturnX === undefined ||
+    state.map.hubReturnY === undefined
+  ) {
+    return null;
+  }
+  const dist = Math.hypot(
+    state.player.x - state.map.hubReturnX,
+    state.player.y - state.map.hubReturnY,
+  );
+  return dist <= EXIT_PROMPT_RADIUS ? `${interactGlyph} RETURN TO HUB` : 'RETURN TO HUB';
+}
+
+function beginHatchPortOut(
+  state: SimState,
+  destination: 'overworld' | 'victory' | 'hub',
+  hatchX: number,
+  hatchY: number,
+): void {
+  state.roomTransition = {
+    phase: 'port_out',
+    ticksElapsed: 0,
+    durationTicks: PORT_OUT_DURATION_TICKS,
+    earlyReleaseTick: PORT_OUT_DURATION_TICKS,
+    destination,
+  };
+  state.player.iframes = Math.max(state.player.iframes, PORT_OUT_DURATION_TICKS);
+  state.events.push({
+    type: 'bifrost_port_out',
+    x: hatchX,
+    y: hatchY,
+    destination,
+  });
+}
+
 export function formatActRoman(act: ActId): string {
   if (act === 1) return 'ACT I';
   if (act === 2) return 'ACT II';
@@ -131,6 +177,7 @@ function startRoomPortIn(state: SimState, node: BiomeNodeDef): void {
     bannerTitle,
   };
   state.exitDwellTicks = 0;
+  state.hubReturnDwellTicks = 0;
   state.stageBannerTicks = STAGE_BANNER_DURATION_TICKS;
   state.stageBannerActLabel = actLabel;
   state.stageBannerTitle = bannerTitle;
@@ -452,6 +499,8 @@ export function createInitialSimState(
     lokiToast: null,
     roomTransition: null,
     exitDwellTicks: 0,
+    hubReturnDwellTicks: 0,
+    trainingTargetTotal: 0,
     stageBannerTicks: 0,
     stageBannerActLabel: '',
     stageBannerTitle: '',
@@ -515,6 +564,8 @@ export function enterHub(state: SimState): SimState {
   state.lokiToast = null;
   state.roomTransition = null;
   state.exitDwellTicks = 0;
+  state.hubReturnDwellTicks = 0;
+  state.trainingTargetTotal = 0;
   state.stageBannerTicks = 0;
   state.stageBannerActLabel = '';
   state.stageBannerTitle = '';
@@ -560,6 +611,8 @@ export function enterOverworld(state: SimState): SimState {
   state.lokiToast = null;
   state.roomTransition = null;
   state.exitDwellTicks = 0;
+  state.hubReturnDwellTicks = 0;
+  state.trainingTargetTotal = 0;
   state.stageBannerTicks = 0;
   state.player.postDashBonusTicks = 0;
   state.player.modDetach = null;
@@ -596,6 +649,8 @@ export function enterNode(state: SimState, nodeId: string): SimState {
   state.lokiToast = null;
   state.roomTransition = null;
   state.exitDwellTicks = 0;
+  state.hubReturnDwellTicks = 0;
+  state.trainingTargetTotal = 0;
   state.stageBannerTicks = 0;
   state.stageBannerActLabel = '';
   state.stageBannerTitle = '';
@@ -670,11 +725,17 @@ export function enterNode(state: SimState, nodeId: string): SimState {
   // Spawn enemies scaled cleanly by node difficulty, room count, and loop count
   // Round 2 pacing trims Act 1-2 density (~18%) so fights flow pocket-by-pocket
   const pool = node.enemyPool.length > 0 ? node.enemyPool : ['bandit'];
+  const nonDummyPool = pool.filter((id) => id !== 'training_dummy');
+  const activePool = nonDummyPool.length > 0 ? nonDummyPool : pool;
   const rawBaseCount =
     node.nodeType === 'stash'
       ? 2
       : node.nodeType === 'training'
-        ? 4
+        ? node.id === 'act0_easytraining'
+          ? 3
+          : node.id === 'act0_mediumtraining'
+            ? 4
+            : 5
         : node.nodeType === 'arena'
           ? Math.round((12 + node.difficultyTier) * (node.act <= 2 ? 0.82 : 1.0))
           : 5 + node.roomCount * 2 + Math.floor(node.difficultyTier * 0.75);
@@ -682,19 +743,36 @@ export function enterNode(state: SimState, nodeId: string): SimState {
     node.nodeType === 'combat' && node.act <= 2
       ? Math.max(5, Math.round(rawBaseCount * 0.82))
       : rawBaseCount;
-  const totalEnemies = Math.min(
-    MAX_ENEMIES - 12,
-    Math.round(baseCount * (1 + state.loopCount * 0.25)),
-  );
+  const totalEnemies =
+    node.nodeType === 'training'
+      ? baseCount
+      : Math.min(
+          MAX_ENEMIES - 12,
+          Math.round(baseCount * (1 + state.loopCount * 0.25)),
+        );
+
+  if (node.nodeType === 'training') {
+    state.trainingTargetTotal = totalEnemies;
+  }
 
   const reachable = computeReachableMask(state.map);
   for (let i = 0; i < totalEnemies; i++) {
     const pt = world.spawnPoints[i % world.spawnPoints.length];
-    const jitterX = nextInt(state, -4, 4);
-    const jitterY = nextInt(state, -4, 4);
+    const jitterX = node.nodeType === 'training' ? 0 : nextInt(state, -4, 4);
+    const jitterY = node.nodeType === 'training' ? 0 : nextInt(state, -4, 4);
     const defId =
-      node.nodeType === 'training' && i === 0 ? 'training_dummy' : pick(state, pool);
+      node.nodeType === 'training'
+        ? i === 0 || (node.id === 'act0_easytraining' && i === 1)
+          ? 'training_dummy'
+          : activePool[i % activePool.length]
+        : pick(state, pool);
     const enemy = createEnemyState(state, defId, pt.x + jitterX, pt.y + jitterY);
+    if (node.nodeType === 'training' && defId === 'training_dummy') {
+      // Keep Hub shooting-range dummy at 500 HP for DPS checks, while making training
+      // ground target dummies crisp and destroyable so practice rooms never bog down.
+      enemy.maxHp = TRAINING_DUMMY_COMBAT_HP;
+      enemy.hp = TRAINING_DUMMY_COMBAT_HP;
+    }
     const etx = worldToTile(enemy.x, state.map.tileSize);
     const ety = worldToTile(enemy.y, state.map.tileSize);
     if (reachable[ety * state.map.width + etx] !== 1) {
@@ -1447,6 +1525,18 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
     stepEnemiesCalmIdle(state);
 
     if (rt.phase === 'port_in') {
+      // Allow pressing [E] at the always-active training Return-to-Hub hatch immediately at tick 0
+      if (
+        input.interactPressed &&
+        state.map.hubReturnX !== undefined &&
+        state.map.hubReturnY !== undefined &&
+        Math.hypot(p.x - state.map.hubReturnX, p.y - state.map.hubReturnY) <= EXIT_INTERACT_RADIUS
+      ) {
+        state.hubReturnDwellTicks = EXIT_DWELL_REQUIRED_TICKS;
+        beginHatchPortOut(state, 'hub', state.map.hubReturnX, state.map.hubReturnY);
+        updateCamera(state, input);
+        return state;
+      }
       const remaining = Math.max(0, rt.durationTicks - rt.ticksElapsed);
       p.iframes = Math.max(p.iframes, remaining + 1);
       const engaged =
@@ -1466,15 +1556,22 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
     }
 
     // phase === 'port_out': draw hero smoothly into glowing emerald floor hatch before room handoff
+    const dest = rt.destination ?? 'overworld';
+    const hatchTargetX =
+      dest === 'hub' ? (state.map.hubReturnX ?? state.map.exitX) : state.map.exitX;
+    const hatchTargetY =
+      dest === 'hub' ? (state.map.hubReturnY ?? state.map.exitY) : state.map.exitY;
     p.iframes = Math.max(p.iframes, Math.max(1, rt.durationTicks - rt.ticksElapsed));
-    p.x += (state.map.exitX - p.x) * 0.28;
-    p.y += (state.map.exitY - p.y) * 0.28;
+    p.x += (hatchTargetX - p.x) * 0.28;
+    p.y += (hatchTargetY - p.y) * 0.28;
     if (rt.ticksElapsed >= rt.durationTicks) {
-      const dest = rt.destination ?? 'overworld';
       state.roomTransition = null;
       state.exitDwellTicks = 0;
+      state.hubReturnDwellTicks = 0;
       if (dest === 'victory') {
         state.screenMode = 'victory';
+      } else if (dest === 'hub') {
+        enterHub(state);
       } else {
         enterOverworld(state);
       }
@@ -1700,13 +1797,19 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
         }
       }
 
-      // Guarantee every cleared combat/arena node offers at least 1 loose weapon/mod for swapping
+      // Guarantee every cleared combat/arena node offers at least 1 loose weapon/mod for swapping,
+      // and celebrate cleared training grounds with a bonus reward weapon chest beside the exit.
       const clearedNode = getOverworldNode(state.currentNodeId);
-      if (
+      const isTrainingClear = clearedNode.nodeType === 'training';
+      if (isTrainingClear) {
+        const rewardSpot = findNearestWalkablePos(state.map, state.map.exitX - 36, state.map.exitY);
+        spawnPickup(state, 'chest_weapon', rewardSpot.x, rewardSpot.y);
+      } else if (
         (clearedNode.nodeType === 'combat' || clearedNode.nodeType === 'arena') &&
         !state.pickups.some((pk) => pk.kind === 'weapon' || pk.kind === 'mod')
       ) {
-        spawnPickup(state, 'weapon', state.map.exitX - 18, state.map.exitY, {
+        const dropSpot = findNearestWalkablePos(state.map, state.map.exitX - 18, state.map.exitY);
+        spawnPickup(state, 'weapon', dropSpot.x, dropSpot.y, {
           weaponUniqueId: pickRandomWeaponForNode(state),
           mods: [pickRandomModForNode(state)],
         });
@@ -1717,10 +1820,33 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
         type: 'floating_text',
         x: p.x,
         y: p.y - 36,
-        text: 'AREA CLEAR!',
+        text: isTrainingClear ? 'TRAINING COMPLETE!' : 'AREA CLEAR!',
         color: '#3df299',
-        scale: 1.1,
+        scale: isTrainingClear ? 1.2 : 1.1,
       });
+    }
+
+    // Always-active training ground Return-to-Hub escape hatch (active from tick 0)
+    if (
+      state.map.hubReturnX !== undefined &&
+      state.map.hubReturnY !== undefined &&
+      !state.roomTransition
+    ) {
+      const distToHub = Math.hypot(p.x - state.map.hubReturnX, p.y - state.map.hubReturnY);
+      const interactHub =
+        !consumedFloorInteract && distToHub <= EXIT_INTERACT_RADIUS && input.interactPressed;
+      if (distToHub <= EXIT_DWELL_RADIUS) {
+        state.hubReturnDwellTicks = Math.min(
+          EXIT_DWELL_REQUIRED_TICKS,
+          (state.hubReturnDwellTicks ?? 0) + 1,
+        );
+      } else if ((state.hubReturnDwellTicks ?? 0) > 0) {
+        state.hubReturnDwellTicks = Math.max(0, (state.hubReturnDwellTicks ?? 0) - 2);
+      }
+      if (interactHub || (state.hubReturnDwellTicks ?? 0) >= EXIT_DWELL_REQUIRED_TICKS) {
+        state.hubReturnDwellTicks = EXIT_DWELL_REQUIRED_TICKS;
+        beginHatchPortOut(state, 'hub', state.map.hubReturnX, state.map.hubReturnY);
+      }
     }
 
     // Intentional floor exit hatch descent: require pressing [E] (when not looting nearby)
@@ -1741,20 +1867,7 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
       }
       if (interactTrigger || (state.exitDwellTicks ?? 0) >= EXIT_DWELL_REQUIRED_TICKS) {
         state.exitDwellTicks = EXIT_DWELL_REQUIRED_TICKS;
-        state.roomTransition = {
-          phase: 'port_out',
-          ticksElapsed: 0,
-          durationTicks: PORT_OUT_DURATION_TICKS,
-          earlyReleaseTick: PORT_OUT_DURATION_TICKS,
-          destination: dest,
-        };
-        p.iframes = Math.max(p.iframes, PORT_OUT_DURATION_TICKS);
-        state.events.push({
-          type: 'bifrost_port_out',
-          x: state.map.exitX,
-          y: state.map.exitY,
-          destination: dest,
-        });
+        beginHatchPortOut(state, dest, state.map.exitX, state.map.exitY);
       }
     }
   }

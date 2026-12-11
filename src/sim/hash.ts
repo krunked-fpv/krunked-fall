@@ -95,6 +95,8 @@ export function hashSimState(state: SimState): string {
   h = mixStringList(h, state.activeModifiers);
   h = mixString(h, state.activeBossId ?? '');
   h = mixU32(h, state.exitDwellTicks ?? 0);
+  h = mixU32(h, state.hubReturnDwellTicks ?? 0);
+  h = mixU32(h, state.trainingTargetTotal ?? 0);
   h = mixU32(h, state.stageBannerTicks ?? 0);
   if (state.roomTransition) {
     h = mixByte(h, 1);
@@ -262,6 +264,13 @@ export function hashSimState(state: SimState): string {
   h = mixFloat(h, m.exitY);
   h = mixByte(h, m.exitUnlocked ? 1 : 0);
   h = mixString(h, m.exitKind ?? 'exit');
+  if (m.hubReturnX !== undefined && m.hubReturnY !== undefined) {
+    h = mixByte(h, 1);
+    h = mixFloat(h, m.hubReturnX);
+    h = mixFloat(h, m.hubReturnY);
+  } else {
+    h = mixByte(h, 0);
+  }
   const tileCount = m.tiles.length;
   h = mixU32(h, tileCount);
   for (let i = 0; i < tileCount; i++) {

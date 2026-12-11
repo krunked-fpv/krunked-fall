@@ -1338,6 +1338,8 @@ export function selectWeaponArchetypeKey(
   } else if (ammoType === 3) {
     base = uniqueId % 2 === 0 ? 'wep_crossbow' : 'wep_ballista';
   } else if (ammoType === 4) {
+    base = uniqueId % 2 === 0 ? 'wep_rocket' : 'wep_grenade_launcher';
+  } else {
     const energyKeys: readonly WeaponArchetypeKey[] = [
       'wep_plasma',
       'wep_laser',
@@ -1345,8 +1347,6 @@ export function selectWeaponArchetypeKey(
       'wep_staff',
     ];
     base = energyKeys[Math.abs(uniqueId) % energyKeys.length];
-  } else {
-    base = uniqueId % 2 === 0 ? 'wep_rocket' : 'wep_grenade_launcher';
   }
   return golden ? `${base}_gold` : base;
 }

@@ -477,6 +477,92 @@ export function ensureMapConnectivity(map: TileMapState): boolean {
 }
 
 /**
+ * Seals any interior walkable tile (`Floor` / `Rubble`) that is unreachable via
+ * 4-neighbor BFS from `(map.spawnX, map.spawnY)` into `WallDestructible`,
+ * guaranteeing every walkable tile in the dungeon forms one connected component.
+ * Returns the number of disconnected tiles sealed.
+ */
+export function ensureSingleWalkableComponent(map: TileMapState): number {
+  const reachable = computeReachableMask(map);
+  const { width, height, tiles } = map;
+  let sealed = 0;
+  for (let ty = 1; ty < height - 1; ty++) {
+    const rowOff = ty * width;
+    for (let tx = 1; tx < width - 1; tx++) {
+      const idx = rowOff + tx;
+      if (!reachable[idx] && isWalkableTile(tiles[idx] as TileKind)) {
+        setTileAt(map, tx, ty, TileKind.WallDestructible, DEFAULT_DESTRUCTIBLE_WALL_HP);
+        sealed += 1;
+      }
+    }
+  }
+  return sealed;
+}
+
+/**
+ * Counts distinct 4-connected interior solid-wall islands (`WallDestructible`
+ * or `WallBedrock` of at least `minTiles` tiles) that do not touch the outer
+ * map perimeter.
+ */
+export function countInteriorWallIslands(map: TileMapState, minTiles = 2): number {
+  const { width, height, tiles } = map;
+  const total = width * height;
+  const visited = new Uint8Array(total);
+  const queue = new Int32Array(total);
+  const isWall = (idx: number): boolean => {
+    const k = tiles[idx] as TileKind;
+    return k === TileKind.WallDestructible || k === TileKind.WallBedrock;
+  };
+
+  let islands = 0;
+  for (let ty = 1; ty < height - 1; ty++) {
+    for (let tx = 1; tx < width - 1; tx++) {
+      const start = ty * width + tx;
+      if (visited[start] || !isWall(start)) continue;
+      let head = 0;
+      let tail = 0;
+      let count = 0;
+      let touchesBorder = false;
+      visited[start] = 1;
+      queue[tail++] = start;
+      while (head < tail) {
+        const cur = queue[head++];
+        count += 1;
+        const cx = cur % width;
+        const cy = (cur - cx) / width;
+        if (cx <= 0 || cy <= 0 || cx >= width - 1 || cy >= height - 1) {
+          touchesBorder = true;
+        }
+        const n0 = cx > 0 ? cur - 1 : -1;
+        const n1 = cx < width - 1 ? cur + 1 : -1;
+        const n2 = cy > 0 ? cur - width : -1;
+        const n3 = cy < height - 1 ? cur + width : -1;
+        if (n0 >= 0 && !visited[n0] && isWall(n0)) {
+          visited[n0] = 1;
+          queue[tail++] = n0;
+        }
+        if (n1 >= 0 && !visited[n1] && isWall(n1)) {
+          visited[n1] = 1;
+          queue[tail++] = n1;
+        }
+        if (n2 >= 0 && !visited[n2] && isWall(n2)) {
+          visited[n2] = 1;
+          queue[tail++] = n2;
+        }
+        if (n3 >= 0 && !visited[n3] && isWall(n3)) {
+          visited[n3] = 1;
+          queue[tail++] = n3;
+        }
+      }
+      if (!touchesBorder && count >= minTiles) {
+        islands += 1;
+      }
+    }
+  }
+  return islands;
+}
+
+/**
  * Finds the nearest walkable tile center to `(worldX, worldY)` so entities,
  * chests, and crystals never spawn inside walls.
  */

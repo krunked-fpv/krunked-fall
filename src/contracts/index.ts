@@ -19,8 +19,8 @@ export const AMMO_NAMES: readonly [string, string, string, string, string, strin
   'BULLETS',
   'SHELLS',
   'BOLTS',
-  'ENERGY',
   'EXPLOSIVES',
+  'ENERGY',
 ];
 
 export type WeaponClass = 0 | 1; // 0 = Ranged/Heavy, 1 = Melee
@@ -540,6 +540,8 @@ export interface TileMapState {
   exitY: number;
   exitUnlocked: boolean;
   exitKind?: 'exit' | 'end_run';
+  hubReturnX?: number;
+  hubReturnY?: number;
 }
 
 export interface PlayerState {
@@ -915,7 +917,7 @@ export type SimEvent =
     }
   | { type: 'portal_open'; x: number; y: number }
   | { type: 'bifrost_port_in'; x: number; y: number; actLabel: string; title: string }
-  | { type: 'bifrost_port_out'; x: number; y: number; destination: 'overworld' | 'victory' }
+  | { type: 'bifrost_port_out'; x: number; y: number; destination: 'overworld' | 'victory' | 'hub' }
   | { type: 'freeze_warning'; intensity: number }
   | { type: 'freeze_crystal_spawn'; x: number; y: number }
   | { type: 'floating_text'; x: number; y: number; text: string; color: string; scale?: number }
@@ -973,7 +975,7 @@ export interface RoomTransitionState {
   ticksElapsed: number;
   durationTicks: number;
   earlyReleaseTick: number;
-  destination?: 'overworld' | 'victory';
+  destination?: 'overworld' | 'victory' | 'hub';
   bannerActLabel?: string;
   bannerTitle?: string;
 }
@@ -1010,6 +1012,8 @@ export interface SimState {
   lokiToast: { text: string; ticksLeft: number } | null;
   roomTransition?: RoomTransitionState | null;
   exitDwellTicks?: number;
+  hubReturnDwellTicks?: number;
+  trainingTargetTotal?: number;
   stageBannerTicks?: number;
   stageBannerActLabel?: string;
   stageBannerTitle?: string;

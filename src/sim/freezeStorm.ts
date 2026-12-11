@@ -11,6 +11,7 @@ import type {
   ProjectileState,
   SimState,
 } from '../contracts/index.js';
+import { getOverworldNode } from '../data/index.js';
 import { MAX_PROJECTILES, emitLokiComment } from './combat.js';
 import { computeRunModifiers } from './modGraph.js';
 import { nextRange } from './rng.js';
@@ -19,6 +20,14 @@ import { findNearestWalkablePos } from './tilemap.js';
 export const DEFAULT_FREEZE_THRESHOLD_TICKS = 2700; // 45s at 60 Hz before storm onset
 export const FREEZE_RAMP_TICKS = 900; // 15s ramp from 0 -> 1 intensity
 export const MAX_FROST_CRYSTALS = 6;
+
+/**
+ * Training nodes (`act0_easytraining`, `act0_mediumtraining`, `act0_hardtraining`)
+ * are safe practice rooms and must never trigger the anti-camping Fimbulwinter storm.
+ */
+export function isTrainingNodeId(nodeId: string): boolean {
+  return getOverworldNode(nodeId).nodeType === 'training';
+}
 
 export function createInitialFreezeStormState(
   thresholdTicks = DEFAULT_FREEZE_THRESHOLD_TICKS,
@@ -116,6 +125,24 @@ export function setFreezeStormIntensity(state: SimState, intensity: number): voi
  */
 export function stepFreezeStorm(state: SimState): void {
   const fs = state.freezeStorm;
+
+  // Never build or run Fimbulwinter Freeze Storm inside training grounds
+  if (isTrainingNodeId(state.currentNodeId)) {
+    if (
+      fs.timerTicks !== 0 ||
+      fs.intensity !== 0 ||
+      fs.active ||
+      fs.warningShown ||
+      fs.crystals.length > 0
+    ) {
+      fs.timerTicks = 0;
+      fs.intensity = 0;
+      fs.active = false;
+      fs.warningShown = false;
+      fs.crystals.length = 0;
+    }
+    return;
+  }
 
   // Pause and dissipate cleanly outside active combat or once room is cleared
   if (state.screenMode !== 'combat' || state.map.exitUnlocked || state.enemies.length === 0) {

@@ -18405,8 +18405,8 @@ const AMMO_SHORT_NAMES: readonly [string, string, string, string, string, string
   'BUL',
   'SHL',
   'BLT',
-  'NRG',
   'EXP',
+  'NRG',
 ];
 
 /**

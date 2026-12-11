@@ -69,8 +69,8 @@ function getProjectileVisuals(
     1: { color: '#ffbe0b', spriteKey: 'proj_bullet' },
     2: { color: '#ff9f1c', spriteKey: 'proj_shell' },
     3: { color: '#a8dadc', spriteKey: 'proj_bolt' },
-    4: { color: '#00f5d4', spriteKey: 'proj_energy' },
-    5: { color: '#ff4d6d', spriteKey: 'proj_rocket' },
+    4: { color: '#ff4d6d', spriteKey: 'proj_rocket' },
+    5: { color: '#00f5d4', spriteKey: 'proj_energy' },
   };
   return ammoSprite[def.ammoType] ?? ammoSprite[1];
 }
@@ -341,7 +341,7 @@ function fireSingleVolley(
     }
 
     const projRadius = Math.max(2.5, Math.min(12, 3.8 * stats.projectileScale));
-    const explosiveTier = stats.explosiveTier + (def.ammoType === 5 || def.damageType === 1 ? 1 : 0);
+    const explosiveTier = stats.explosiveTier + (def.ammoType === 4 || def.damageType === 1 ? 1 : 0);
 
     for (let i = 0; i < count; i++) {
       if (state.projectiles.length >= MAX_PROJECTILES) break;

@@ -42,6 +42,8 @@ export {
   verifyMapConnectivity,
   computeReachableMask,
   ensureMapConnectivity,
+  ensureSingleWalkableComponent,
+  countInteriorWallIslands,
   findNearestWalkablePos,
 } from './tilemap.js';
 
@@ -154,6 +156,7 @@ export {
   DEFAULT_FREEZE_THRESHOLD_TICKS,
   FREEZE_RAMP_TICKS,
   MAX_FROST_CRYSTALS,
+  isTrainingNodeId,
   createInitialFreezeStormState,
   resetFreezeStorm,
   setFreezeStormIntensity,
@@ -169,6 +172,7 @@ export {
 
 export {
   BASE_MAX_AMMO,
+  TRAINING_DUMMY_COMBAT_HP,
   PORT_IN_DURATION_TICKS,
   PORT_IN_EARLY_RELEASE_TICK,
   PORT_OUT_DURATION_TICKS,
@@ -179,6 +183,7 @@ export {
   STAGE_BANNER_DURATION_TICKS,
   formatActRoman,
   getExitHatchPromptText,
+  getHubReturnHatchPromptText,
   createNeutralInput,
   createInitialSimState,
   drainSimEvents,

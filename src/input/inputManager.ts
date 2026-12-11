@@ -1188,6 +1188,14 @@ export class InputManager {
     }
 
     if (state.screenMode === 'combat') {
+      // Always-active training ground Return-to-Hub hatch
+      if (
+        state.map.hubReturnX !== undefined &&
+        state.map.hubReturnY !== undefined &&
+        Math.hypot(p.x - state.map.hubReturnX, p.y - state.map.hubReturnY) <= 52
+      ) {
+        return true;
+      }
       // Unlocked Bifrost exit hatch (matches EXIT_INTERACT_RADIUS = 52 in src/sim/step.ts)
       if (state.map.exitUnlocked) {
         if (Math.hypot(p.x - state.map.exitX, p.y - state.map.exitY) <= 52) {

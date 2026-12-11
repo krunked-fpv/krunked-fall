@@ -1760,7 +1760,7 @@ export class Overlays {
         icon: 'ammo',
         badgeCls: 'gold',
         title: 'AMMO RESUPPLY CRATE',
-        desc: 'Refill all 5 finite ammunition reserves (Bullets, Shells, Bolts, Energy, Explosives) to 100%.',
+        desc: 'Refill all 5 finite ammunition reserves (Bullets, Shells, Bolts, Explosives, Energy) to 100%.',
         btnClass: 'kf-btn kf-btn-gold',
       },
       {
@@ -1905,8 +1905,9 @@ export class Overlays {
     );
     kbBtn.dataset.testid = 'pause-keybinds-btn';
 
+    const hubLabel = node.nodeType === 'training' ? 'RETURN TO HUB' : 'RETURN TO OUTPOST HUB';
     const hubBtn = this.makeHtmlBtn(
-      `${svgIcon('hub', 14)}<span>RETURN TO OUTPOST HUB</span>`,
+      `${svgIcon('hub', 14)}<span>${hubLabel}</span>`,
       'kf-btn kf-btn-gold',
       () => {
         this.cb.onPlayUiClick();

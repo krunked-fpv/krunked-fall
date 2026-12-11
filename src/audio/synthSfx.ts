@@ -138,9 +138,9 @@ export class SynthSfxEngine {
       case 3:
         return this.synthCrossbowTwang(ctx, dest, now, pitch, vol, timbre);
       case 4:
-        return this.synthEnergyPlasma(ctx, dest, now, pitch, vol, timbre);
-      case 5:
         return this.synthExplosiveLaunch(ctx, dest, now, pitch, vol, timbre);
+      case 5:
+        return this.synthEnergyPlasma(ctx, dest, now, pitch, vol, timbre);
     }
   }
 

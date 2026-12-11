@@ -48,7 +48,7 @@ import {
   selectWeaponArchetypeKey,
   type BiomeArtFamily,
 } from '../assets/index';
-import { EXIT_PROMPT_RADIUS, getExitHatchPromptText } from '../sim/step';
+import { EXIT_PROMPT_RADIUS, getExitHatchPromptText, getHubReturnHatchPromptText } from '../sim/step';
 import { isExplosiveBarrelCoord } from '../sim/tilemap';
 import {
   FX_MODE_BIFROST,
@@ -763,10 +763,10 @@ export function computeRenderCamera(
     if (maxTx >= minTx && maxTy >= minTy) {
       const mapW = map.width * ts;
       const mapH = map.height * ts;
-      const boundMinX = Math.max(0, (minTx - 1.5) * ts);
-      const boundMaxX = Math.min(mapW, (maxTx + 2.5) * ts);
-      const boundMinY = Math.max(0, (minTy - 2.0) * ts);
-      const boundMaxY = Math.min(mapH, (maxTy + 2.5) * ts);
+      const boundMinX = Math.max(0, (minTx - 1.0) * ts);
+      const boundMaxX = Math.min(mapW, (maxTx + 2.0) * ts);
+      const boundMinY = Math.max(0, (minTy - 1.5) * ts);
+      const boundMaxY = Math.min(mapH, (maxTy + 2.0) * ts);
       const minCamX = boundMinX + viewW * 0.5;
       const maxCamX = boundMaxX - viewW * 0.5;
       camX = minCamX <= maxCamX ? Math.max(minCamX, Math.min(maxCamX, camX)) : (boundMinX + boundMaxX) * 0.5;
@@ -1179,13 +1179,13 @@ export class WebGL2Renderer {
                 : wDef && wDef.burnTier > 0
                   ? [1.0, 0.48, 0.14]
                   : ev.ammoType === 4
-                    ? [0.3, 0.94, 1.0]
+                    ? [1.0, 0.54, 0.16]
                     : ev.ammoType === 5
-                      ? [1.0, 0.54, 0.16]
+                      ? [0.3, 0.94, 1.0]
                       : [1.0, 0.84, 0.38];
           this.spawnFlashLight(muzzleX, muzzleY, 86, col[0], col[1], col[2], 1.72, 0.11);
           // Crisp incandescent white-hot tracer streak radiating along shot trajectory (heavy-metal punch!)
-          const tracerLen = ev.ammoType === 2 ? 78 : ev.ammoType === 4 ? 115 : 96;
+          const tracerLen = ev.ammoType === 2 ? 78 : ev.ammoType === 5 ? 115 : 96;
           const spreadAng = ev.angle + (this.nextRand() - 0.5) * 0.08;
           this.spawnTracer(
             muzzleX,
@@ -2755,137 +2755,163 @@ export class WebGL2Renderer {
       batch.drawQuad(wp.pageTexture, midX - 4, monY - 2, 8, 2, wp.u0, wp.v0, wp.u1, wp.v1, 1.0, 0.97, 0.88, 0.95);
     }
 
-    // 1D. Glowing Emerald Exit / END RUN Floor Hatch (non-box riveted raster sprite + dwell charge ring)
-    if (map.exitUnlocked && state.screenMode === 'combat') {
-      const wp = this.packManager.getWhitePixel();
-      const wpu = (wp.u0 + wp.u1) * 0.5;
-      const wpv = (wp.v0 + wp.v1) * 0.5;
-      const hx = Math.round(map.exitX);
-      const hy = Math.round(map.exitY);
-      const isEndRun = map.exitKind === 'end_run';
-      const distToPlayer = Math.hypot(state.player.x - map.exitX, state.player.y - map.exitY);
-      const hatchFrame = Math.floor(timeSec * 6.0) % 4;
-      const hatchPulse = 0.8 + 0.2 * Math.sin(timeSec * 5.8);
-
-      // Soft recessed dark ground socket & subtle glowing emerald under-halo
-      batch.drawArcRibbon(wp.pageTexture, wpu, wpv, hx, hy + 1, 0, 15.5, 0, Math.PI * 2, 24, 0.02, 0.05, 0.04, 0.72);
-      batch.drawArcRibbon(
-        wp.pageTexture,
-        wpu,
-        wpv,
-        hx,
-        hy + 1,
-        11.5,
-        15.0,
-        0,
-        Math.PI * 2,
-        24,
-        isEndRun ? 1.0 : 0.2,
-        isEndRun ? 0.84 : 0.98,
-        isEndRun ? 0.32 : 0.62,
-        0.52 * hatchPulse,
-      );
-
-      // Concentric emerald beacon ripple inviting descent without boxy trapdoor rectangles
-      const rippleR = 14 + ((timeSec * 16) % 14);
-      const rippleA = Math.max(0, 1 - (rippleR - 14) / 14) * 0.76;
-      batch.drawArcRibbon(
-        wp.pageTexture,
-        wpu,
-        wpv,
-        hx,
-        hy + 1,
-        rippleR - 1.4,
-        rippleR,
-        0,
-        Math.PI * 2,
-        24,
-        isEndRun ? 1.0 : 0.24,
-        isEndRun ? 0.86 : 1.0,
-        isEndRun ? 0.38 : 0.66,
-        rippleA,
-      );
-
-      if (this.packManager.isBuiltinRasterLoaded() || this.packManager.getMode() === 'custom') {
-        const hatchSp = this.packManager.resolveSpriteWithFallback('prop_exit_hatch', 'fx_bifrost', hatchFrame);
-        const hTintR = isEndRun ? 1.08 : 1.0;
-        const hTintG = isEndRun ? 1.02 : 1.0;
-        const hTintB = isEndRun ? 0.76 : 1.0;
-        batch.drawSprite(
-          hatchSp.pageTexture,
-          hx,
-          hy,
-          hatchSp.width,
-          hatchSp.height,
-          hatchSp.originX,
-          hatchSp.originY,
-          1,
-          1,
-          0,
-          hatchSp.u0,
-          hatchSp.v0,
-          hatchSp.u1,
-          hatchSp.v1,
-          hTintR,
-          hTintG,
-          hTintB,
-          1.0,
-          distToPlayer <= 34 ? 0.08 * hatchPulse : 0,
-          FX_MODE_NORMAL,
-        );
-      } else {
-        // Sleek circular fallback prior to async raster sheet hydration
-        batch.drawArcRibbon(wp.pageTexture, wpu, wpv, hx, hy, 10, 14, 0, Math.PI * 2, 20, 0.24, 0.28, 0.27, 1.0);
-        batch.drawArcRibbon(wp.pageTexture, wpu, wpv, hx, hy, 0, 10, 0, Math.PI * 2, 20, 0.14, 0.92, 0.56, 0.96 * hatchPulse);
-        batch.drawArcRibbon(wp.pageTexture, wpu, wpv, hx, hy, 0, 5, 0, Math.PI * 2, 16, 0.76, 1.0, 0.9, 0.94);
+    // 1D. Glowing Emerald Exit / END RUN & Always-Active Training Return-to-Hub Floor Hatches
+    if (state.screenMode === 'combat') {
+      const hatches: Array<{
+        x: number;
+        y: number;
+        isEndRun: boolean;
+        dwellTicks: number;
+        label: string;
+      }> = [];
+      if (map.hubReturnX !== undefined && map.hubReturnY !== undefined) {
+        hatches.push({
+          x: map.hubReturnX,
+          y: map.hubReturnY,
+          isEndRun: false,
+          dwellTicks: state.hubReturnDwellTicks ?? 0,
+          label: getHubReturnHatchPromptText(state, this.hubInteractGlyph) ?? 'RETURN TO HUB',
+        });
       }
+      if (map.exitUnlocked) {
+        const isEndRun = map.exitKind === 'end_run';
+        hatches.push({
+          x: map.exitX,
+          y: map.exitY,
+          isEndRun,
+          dwellTicks: state.exitDwellTicks ?? 0,
+          label: getExitHatchPromptText(state, this.hubInteractGlyph) ?? (isEndRun ? 'END RUN' : 'EXIT'),
+        });
+      }
+      for (const hatch of hatches) {
+        const wp = this.packManager.getWhitePixel();
+        const wpu = (wp.u0 + wp.u1) * 0.5;
+        const wpv = (wp.v0 + wp.v1) * 0.5;
+        const hx = Math.round(hatch.x);
+        const hy = Math.round(hatch.y);
+        const isEndRun = hatch.isEndRun;
+        const distToPlayer = Math.hypot(state.player.x - hatch.x, state.player.y - hatch.y);
+        const hatchFrame = Math.floor(timeSec * 6.0) % 4;
+        const hatchPulse = 0.8 + 0.2 * Math.sin(timeSec * 5.8);
 
-      // Deliberate 0.55s (33-tick) radial dwell charge ring around the open hatch rim
-      const dwellTicks = state.exitDwellTicks ?? 0;
-      if (dwellTicks > 0) {
-        const dwellRatio = Math.max(0, Math.min(1, dwellTicks / 33));
-        const startA = -Math.PI * 0.5;
-        const endA = startA + Math.PI * 2 * dwellRatio;
-        batch.drawArcRibbon(wp.pageTexture, wpu, wpv, hx, hy, 15.5, 19.5, 0, Math.PI * 2, 28, 0.03, 0.06, 0.06, 0.84);
+        // Soft recessed dark ground socket & subtle glowing emerald under-halo
+        batch.drawArcRibbon(wp.pageTexture, wpu, wpv, hx, hy + 1, 0, 15.5, 0, Math.PI * 2, 24, 0.02, 0.05, 0.04, 0.72);
         batch.drawArcRibbon(
           wp.pageTexture,
           wpu,
           wpv,
           hx,
-          hy,
-          16.2,
-          18.8,
-          startA,
-          endA,
-          Math.max(4, Math.ceil(28 * dwellRatio)),
-          isEndRun ? 1.0 : 0.36 + dwellRatio * 0.64,
-          1.0,
-          isEndRun ? 0.42 : 0.72 - dwellRatio * 0.3,
-          0.98,
+          hy + 1,
+          11.5,
+          15.0,
+          0,
+          Math.PI * 2,
+          24,
+          isEndRun ? 1.0 : 0.2,
+          isEndRun ? 0.84 : 0.98,
+          isEndRun ? 0.32 : 0.62,
+          0.52 * hatchPulse,
         );
-        const tipX = hx + Math.cos(endA) * 17.5;
-        const tipY = hy + Math.sin(endA) * 17.5;
-        batch.drawQuad(wp.pageTexture, tipX - 1.5, tipY - 1.5, 3, 3, wp.u0, wp.v0, wp.u1, wp.v1, 1, 1, 0.92, 1);
-      }
 
-      // Crisp pill-backed floating pixel-art hatch callout directly above the hinged open lid
-      const tagBob = Math.round(Math.sin(timeSec * 4.2) * 1.2);
-      const nearHatch = distToPlayer <= EXIT_PROMPT_RADIUS;
-      const hatchText = getExitHatchPromptText(state, this.hubInteractGlyph) ?? (isEndRun ? 'END RUN' : 'EXIT');
-      this.drawPixelText(
-        batch,
-        hatchText,
-        hx,
-        hy - 29 + tagBob,
-        1,
-        isEndRun || nearHatch ? 1.0 : 0.54,
-        isEndRun ? 0.94 : nearHatch ? 0.96 : 1.0,
-        isEndRun ? 0.44 : nearHatch ? 0.64 : 0.78,
-        1.0,
-        true,
-        1,
-        true,
-      );
+        // Concentric emerald beacon ripple inviting descent without boxy trapdoor rectangles
+        const rippleR = 14 + ((timeSec * 16) % 14);
+        const rippleA = Math.max(0, 1 - (rippleR - 14) / 14) * 0.76;
+        batch.drawArcRibbon(
+          wp.pageTexture,
+          wpu,
+          wpv,
+          hx,
+          hy + 1,
+          rippleR - 1.4,
+          rippleR,
+          0,
+          Math.PI * 2,
+          24,
+          isEndRun ? 1.0 : 0.24,
+          isEndRun ? 0.86 : 1.0,
+          isEndRun ? 0.38 : 0.66,
+          rippleA,
+        );
+
+        if (this.packManager.isBuiltinRasterLoaded() || this.packManager.getMode() === 'custom') {
+          const hatchSp = this.packManager.resolveSpriteWithFallback('prop_exit_hatch', 'fx_bifrost', hatchFrame);
+          const hTintR = isEndRun ? 1.08 : 1.0;
+          const hTintG = isEndRun ? 1.02 : 1.0;
+          const hTintB = isEndRun ? 0.76 : 1.0;
+          batch.drawSprite(
+            hatchSp.pageTexture,
+            hx,
+            hy,
+            hatchSp.width,
+            hatchSp.height,
+            hatchSp.originX,
+            hatchSp.originY,
+            1,
+            1,
+            0,
+            hatchSp.u0,
+            hatchSp.v0,
+            hatchSp.u1,
+            hatchSp.v1,
+            hTintR,
+            hTintG,
+            hTintB,
+            1.0,
+            distToPlayer <= 34 ? 0.08 * hatchPulse : 0,
+            FX_MODE_NORMAL,
+          );
+        } else {
+          // Sleek circular fallback prior to async raster sheet hydration
+          batch.drawArcRibbon(wp.pageTexture, wpu, wpv, hx, hy, 10, 14, 0, Math.PI * 2, 20, 0.24, 0.28, 0.27, 1.0);
+          batch.drawArcRibbon(wp.pageTexture, wpu, wpv, hx, hy, 0, 10, 0, Math.PI * 2, 20, 0.14, 0.92, 0.56, 0.96 * hatchPulse);
+          batch.drawArcRibbon(wp.pageTexture, wpu, wpv, hx, hy, 0, 5, 0, Math.PI * 2, 16, 0.76, 1.0, 0.9, 0.94);
+        }
+
+        // Deliberate 0.55s (33-tick) radial dwell charge ring around the open hatch rim
+        if (hatch.dwellTicks > 0) {
+          const dwellRatio = Math.max(0, Math.min(1, hatch.dwellTicks / 33));
+          const startA = -Math.PI * 0.5;
+          const endA = startA + Math.PI * 2 * dwellRatio;
+          batch.drawArcRibbon(wp.pageTexture, wpu, wpv, hx, hy, 15.5, 19.5, 0, Math.PI * 2, 28, 0.03, 0.06, 0.06, 0.84);
+          batch.drawArcRibbon(
+            wp.pageTexture,
+            wpu,
+            wpv,
+            hx,
+            hy,
+            16.2,
+            18.8,
+            startA,
+            endA,
+            Math.max(4, Math.ceil(28 * dwellRatio)),
+            isEndRun ? 1.0 : 0.36 + dwellRatio * 0.64,
+            1.0,
+            isEndRun ? 0.42 : 0.72 - dwellRatio * 0.3,
+            0.98,
+          );
+          const tipX = hx + Math.cos(endA) * 17.5;
+          const tipY = hy + Math.sin(endA) * 17.5;
+          batch.drawQuad(wp.pageTexture, tipX - 1.5, tipY - 1.5, 3, 3, wp.u0, wp.v0, wp.u1, wp.v1, 1, 1, 0.92, 1);
+        }
+
+        // Crisp pill-backed floating pixel-art hatch callout directly above the hinged open lid
+        const tagBob = Math.round(Math.sin(timeSec * 4.2) * 1.2);
+        const nearHatch = distToPlayer <= EXIT_PROMPT_RADIUS;
+        this.drawPixelText(
+          batch,
+          hatch.label,
+          hx,
+          hy - 29 + tagBob,
+          1,
+          isEndRun || nearHatch ? 1.0 : 0.54,
+          isEndRun ? 0.94 : nearHatch ? 0.96 : 1.0,
+          isEndRun ? 0.44 : nearHatch ? 0.64 : 0.78,
+          1.0,
+          true,
+          1,
+          true,
+        );
+      }
     }
 
     // 1E. Monumental Hub Outpost Landmarks (Carved Stone Bifrost Amphitheater + Shrines!)
@@ -3551,14 +3577,18 @@ export class WebGL2Renderer {
     if (state.screenMode === 'combat' && state.roomTransition) {
       const rt = state.roomTransition;
       const t = Math.max(0, Math.min(1, rt.ticksElapsed / Math.max(1, rt.durationTicks)));
+      const portOutX =
+        rt.destination === 'hub' ? (state.map.hubReturnX ?? state.map.exitX) : state.map.exitX;
+      const portOutY =
+        rt.destination === 'hub' ? (state.map.hubReturnY ?? state.map.exitY) : state.map.exitY;
       const bx = Math.round(
         rt.phase === 'port_out'
-          ? state.map.exitX
+          ? portOutX
           : this.interpCoord(state.player.prevX, state.player.x, alpha, pixelSnap),
       );
       const by = Math.round(
         rt.phase === 'port_out'
-          ? state.map.exitY + 2
+          ? portOutY + 2
           : this.interpCoord(state.player.prevY, state.player.y, alpha, pixelSnap) + 2,
       );
       const beamTop = Math.round(viewTop - 24);
@@ -4674,7 +4704,7 @@ export class WebGL2Renderer {
       p.kind === 'chest_weapon' || p.kind === 'chest_mod' || p.kind === 'chest_gold';
     const bob = isChest ? 0 : Math.sin(timeSec * 4.8 + p.id * 1.7) * 1.8;
     const isSatchel = p.kind === 'gold' && p.value >= 25;
-    const isEnergyAmmo = p.kind === 'ammo' && p.ammoType === 4;
+    const isEnergyAmmo = p.kind === 'ammo' && p.ammoType === 5;
     const wDef =
       p.kind === 'weapon' && p.weaponUniqueId !== undefined
         ? this.resolvers.getWeaponDef?.(p.weaponUniqueId)
@@ -5525,8 +5555,12 @@ export class WebGL2Renderer {
       const rt = state.roomTransition;
       const t = Math.max(0, Math.min(1, rt.ticksElapsed / Math.max(1, rt.durationTicks)));
       const env = rt.phase === 'port_in' ? Math.max(0, 1 - t * 0.9) : Math.sin(t * Math.PI);
-      const lx = rt.phase === 'port_out' ? state.map.exitX : px;
-      const ly = rt.phase === 'port_out' ? state.map.exitY : py - 10;
+      const portOutLx =
+        rt.destination === 'hub' ? (state.map.hubReturnX ?? state.map.exitX) : state.map.exitX;
+      const portOutLy =
+        rt.destination === 'hub' ? (state.map.hubReturnY ?? state.map.exitY) : state.map.exitY;
+      const lx = rt.phase === 'port_out' ? portOutLx : px;
+      const ly = rt.phase === 'port_out' ? portOutLy : py - 10;
       if (rt.phase === 'port_in') {
         batch.drawLight(lx, ly, 196, 0.26, 0.94, 1.0, 1.25 * env, 1.45, 0.5);
         batch.drawLight(lx, ly - 52, 148, 0.34, 0.92, 1.0, 0.92 * env, 1.6, 1.1);
@@ -5642,9 +5676,11 @@ export class WebGL2Renderer {
             : pk.kind === 'xp'
               ? ([0.24, 0.94, 1.0] as const)
               : pk.kind === 'ammo'
-                ? pk.ammoType === 4
-                  ? ([1.0, 0.56, 0.14] as const)
-                  : ([1.0, 0.72, 0.22] as const)
+                ? pk.ammoType === 5
+                  ? ([0.28, 0.94, 1.0] as const)
+                  : pk.ammoType === 4
+                    ? ([1.0, 0.56, 0.14] as const)
+                    : ([1.0, 0.72, 0.22] as const)
                 : pk.kind === 'weapon'
                   ? ([0.34, 0.94, 0.88] as const)
                   : ([0.92, 0.34, 1.0] as const);
@@ -5695,7 +5731,11 @@ export class WebGL2Renderer {
       }
     }
 
-    // Glowing Emerald Exit / END RUN Floor Hatch aura
+    // Glowing Emerald Exit / END RUN & Always-Active Training Return-to-Hub Floor Hatch auras
+    if (state.screenMode === 'combat' && state.map.hubReturnX !== undefined && state.map.hubReturnY !== undefined) {
+      batch.drawLight(state.map.hubReturnX, state.map.hubReturnY, 138, 0.16, 0.96, 0.58, 0.84, 1.48, 0.7);
+      batch.drawLight(state.map.hubReturnX, state.map.hubReturnY, 48, 0.62, 1.0, 0.84, 0.74, 2.15, 0.2);
+    }
     if (state.map.exitUnlocked && state.screenMode === 'combat') {
       batch.drawLight(state.map.exitX, state.map.exitY, 148, 0.16, 0.96, 0.58, 0.88, 1.48, 1.0);
       batch.drawLight(state.map.exitX, state.map.exitY, 52, 0.62, 1.0, 0.84, 0.78, 2.15, 0.4);

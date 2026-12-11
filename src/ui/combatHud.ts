@@ -788,15 +788,26 @@ export class CombatHud {
     this.goldValEl.textContent = `${p.gold}`;
     const loopTag = state.loopCount > 0 ? ` · L${state.loopCount}` : '';
     this.stageTextEl.textContent = `ACT ${state.act} · ${node.displayName}${loopTag}`;
+    const isTrainingNode = node.nodeType === 'training';
     if (state.map.exitUnlocked) {
       this.foesTextEl.className = 'kf-hud-foes clear';
-      this.foesTextEl.textContent = state.map.exitKind === 'end_run' ? 'END RUN OPEN' : 'EXIT OPEN';
+      this.foesTextEl.textContent =
+        state.map.exitKind === 'end_run'
+          ? 'END RUN OPEN'
+          : isTrainingNode
+            ? 'TRAINING CLEAR'
+            : 'EXIT OPEN';
+    } else if (isTrainingNode) {
+      const totalTargets = Math.max(state.enemies.length, state.trainingTargetTotal ?? state.enemies.length);
+      const clearedTargets = Math.max(0, totalTargets - state.enemies.length);
+      this.foesTextEl.className = 'kf-hud-foes';
+      this.foesTextEl.textContent = `DESTROY TARGETS (${clearedTargets}/${totalTargets})`;
     } else {
       this.foesTextEl.className = 'kf-hud-foes';
       this.foesTextEl.textContent = `${state.enemies.length} FOES`;
     }
 
-    // Transient AREA CLEAR! / LEVEL CLEAR! banner when floor hatch unlocks mid-room
+    // Transient AREA CLEAR! / TRAINING COMPLETE! / LEVEL CLEAR! banner when floor hatch unlocks mid-room
     const roomKey = `${state.currentNodeId}:${state.map.width}x${state.map.height}`;
     if (roomKey !== this.lastExitRoomKey) {
       this.lastExitRoomKey = roomKey;
@@ -805,11 +816,17 @@ export class CombatHud {
     } else if (!this.lastExitUnlocked && state.map.exitUnlocked) {
       this.lastExitUnlocked = true;
       const isBossNode = node.nodeType === 'boss' || state.map.exitKind === 'end_run';
-      this.clearBannerTitle.textContent = isBossNode ? 'LEVEL CLEAR!' : 'AREA CLEAR!';
+      this.clearBannerTitle.textContent = isBossNode
+        ? 'LEVEL CLEAR!'
+        : isTrainingNode
+          ? 'TRAINING COMPLETE!'
+          : 'AREA CLEAR!';
       this.clearBannerSub.textContent =
         state.map.exitKind === 'end_run'
           ? 'DESCEND THE END RUN HATCH'
-          : 'PROCEED TO THE EMERALD EXIT HATCH';
+          : isTrainingNode
+            ? 'USE EXIT HATCH OR RETURN TO HUB'
+            : 'PROCEED TO THE EMERALD EXIT HATCH';
       this.clearBannerUntilMs = nowMs + 2600;
     }
     if (nowMs < this.clearBannerUntilMs) {
@@ -948,7 +965,15 @@ export class CombatHud {
 
     // Contextual Exit Prompt (suppressed while inline loot card is anchored above a pickup)
     let promptText = '';
-    if (!showingGroundCard && state.map.exitUnlocked && Math.hypot(p.x - state.map.exitX, p.y - state.map.exitY) <= 44) {
+    const nearHubReturn =
+      state.map.hubReturnX !== undefined &&
+      state.map.hubReturnY !== undefined &&
+      Math.hypot(p.x - state.map.hubReturnX, p.y - state.map.hubReturnY) <= 52;
+    if (!showingGroundCard && nearHubReturn) {
+      const dwell = state.hubReturnDwellTicks ?? 0;
+      const dwellHint = dwell > 0 ? ` · ${Math.round((dwell / 33) * 100)}%` : ' (OR STAND)';
+      promptText = `${interactTag} RETURN TO HUB${dwellHint}`;
+    } else if (!showingGroundCard && state.map.exitUnlocked && Math.hypot(p.x - state.map.exitX, p.y - state.map.exitY) <= 52) {
       const dwell = state.exitDwellTicks ?? 0;
       const dwellHint = dwell > 0 ? ` · ${Math.round((dwell / 33) * 100)}%` : ' (OR STAND)';
       promptText =

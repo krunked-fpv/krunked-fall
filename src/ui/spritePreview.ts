@@ -425,7 +425,7 @@ export function resolvePickupPreviewKey(
   opts: { value?: number; ammoType?: AmmoType } = {},
 ): string {
   if (kind === 'gold' && (opts.value ?? 0) >= 25) return BUILTIN_PICKUP_SPRITE_KEYS.satchel;
-  if (kind === 'ammo' && opts.ammoType === 4) return BUILTIN_PICKUP_SPRITE_KEYS.power;
+  if (kind === 'ammo' && opts.ammoType === 5) return BUILTIN_PICKUP_SPRITE_KEYS.power;
   if (kind in BUILTIN_PICKUP_SPRITE_KEYS) {
     return BUILTIN_PICKUP_SPRITE_KEYS[kind as PickupPreviewKind];
   }
