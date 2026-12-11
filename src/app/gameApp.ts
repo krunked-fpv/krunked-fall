@@ -93,6 +93,8 @@ import {
   UiManager,
   buildRunUnlockReveals,
   buildSampleRunUnlockReveals,
+  formatTransitionDescriptor,
+  type ScreenTransitionDescriptor,
 } from '../ui/index.js';
 import { bindSpritePreviewPackManager } from '../ui/spritePreview.js';
 import { SaveManager } from './saveManager.js';
@@ -186,27 +188,64 @@ export class GameApp {
 
     // Initialize Master UI Manager
     this.ui = new UiManager(this.appRoot, this.uiRoot, {
-      onNewRun: () => this.startNewRun(),
-      onContinue: () => this.continueSavedRun(),
+      onNewRun: () =>
+        this.runScreenTransition(
+          formatTransitionDescriptor('hub', 'act0_hub', 0),
+          () => this.startNewRun(),
+        ),
+      onContinue: () =>
+        this.runScreenTransition(
+          formatTransitionDescriptor('hub', 'act0_hub', this.state.loopCount),
+          () => this.continueSavedRun(),
+        ),
       onOpenHubPanel: (panel) => {
         this.state.hubPanel = panel;
         if (panel === 'none') {
           this.flushInputOnGameplayResume();
         }
       },
-      onLaunchOverworld: () => {
-        enterOverworld(this.state);
-        this.flushSimEvents();
+      onLaunchOverworld: () =>
+        this.runScreenTransition(
+          formatTransitionDescriptor('overworld', this.state.currentNodeId, this.state.loopCount),
+          () => {
+            enterOverworld(this.state);
+            this.syncRoomSignature();
+            this.flushSimEvents();
+          },
+        ),
+      onDeployNode: (nodeId) =>
+        this.runScreenTransition(
+          formatTransitionDescriptor('combat', nodeId, this.state.loopCount),
+          () => this.warpToNodeInternal(nodeId, false),
+        ),
+      onReturnToHub: () =>
+        this.runScreenTransition(
+          formatTransitionDescriptor('hub', 'act0_hub', this.state.loopCount),
+          () => this.returnToHubInternal(),
+        ),
+      onReturnToTitle: () => {
+        this.ui.cancelPendingTransitionSwap();
+        this.returnToTitleInternal();
       },
-      onDeployNode: (nodeId) => this.warpToNodeInternal(nodeId),
-      onReturnToHub: () => this.returnToHubInternal(),
-      onReturnToTitle: () => this.returnToTitleInternal(),
-      onLeaveToOverworld: () => {
-        enterOverworld(this.state);
-        this.flushSimEvents();
-      },
-      onRetryRun: () => this.retryRunInternal(),
-      onStartNextLoop: () => this.startNextLoopInternal(),
+      onLeaveToOverworld: () =>
+        this.runScreenTransition(
+          formatTransitionDescriptor('overworld', this.state.currentNodeId, this.state.loopCount),
+          () => {
+            enterOverworld(this.state);
+            this.syncRoomSignature();
+            this.flushSimEvents();
+          },
+        ),
+      onRetryRun: () =>
+        this.runScreenTransition(
+          formatTransitionDescriptor('combat', 'act1_canyon', 0),
+          () => this.retryRunInternal(false),
+        ),
+      onStartNextLoop: () =>
+        this.runScreenTransition(
+          formatTransitionDescriptor('combat', 'act1_canyon', this.state.loopCount + 1),
+          () => this.startNextLoopInternal(false),
+        ),
       onToggleWorkbench: () => this.toggleWorkbench(),
       onCloseWorkbench: () => this.closeWorkbench(),
       onResumeGame: () => {
@@ -407,9 +446,15 @@ export class GameApp {
     );
     this.input.setUiBlockingGameplay(this.ui.isBlockingGameplay(this.state));
 
-    // Fixed 60 Hz deterministic simulation accumulator (cleanly frozen while UI/F9 drawer blocks gameplay)
+    // Fire queued presentation iris midpoint swaps smoothly on the exact frame the blades close
+    this.ui.tickTransition(nowMs);
+
+    // Fixed 60 Hz deterministic simulation accumulator (cleanly frozen while UI/F9 drawer or dark iris hold blocks gameplay)
     const prevScreenMode = this.state.screenMode;
-    const blockingGameplay = this.ui.isBlockingGameplay(this.state);
+    const prevWasHatchPortOut =
+      prevScreenMode === 'combat' && this.state.roomTransition?.phase === 'port_out';
+    const blockingGameplay =
+      this.ui.isBlockingGameplay(this.state) || this.ui.isTransitionClosingOrHolding(nowMs);
     if (this.wasBlockingGameplay && !blockingGameplay) {
       this.input.resetForGameplayResume(false);
     }
@@ -435,7 +480,7 @@ export class GameApp {
 
     // Drain simulation events into WebGL2Renderer, AudioEngine, Haptics & Save progression
     this.flushSimEvents();
-    this.checkRoomTransitionAndRunEnd(prevScreenMode);
+    this.checkRoomTransitionAndRunEnd(prevScreenMode, prevWasHatchPortOut);
 
     // Frame-paced rendering supporting 30 | 60 | 90 | 120 FPS (real cap at 90 and 120 FPS)
     const renderSettings = this.saveManager.getData().renderSettings;
@@ -710,18 +755,50 @@ export class GameApp {
     }
   }
 
-  private checkRoomTransitionAndRunEnd(prevScreenMode: ScreenMode): void {
-    const roomSig = `${this.state.screenMode}:${this.state.currentNodeId}:${this.state.map.width}x${this.state.map.height}`;
+  private computeRoomSignature(): string {
+    return `${this.state.screenMode}:${this.state.currentNodeId}:${this.state.map.width}x${this.state.map.height}`;
+  }
+
+  private syncRoomSignature(): void {
+    this.lastRoomSignature = this.computeRoomSignature();
+  }
+
+  private runScreenTransition(
+    descriptor: ScreenTransitionDescriptor,
+    applySwap: () => void,
+  ): void {
+    if (this.ui.hasPendingTransitionSwap()) return;
+    this.ui.triggerLetterboxWipe(descriptor, {
+      startAt: 'close',
+      onMidpointSwap: () => {
+        applySwap();
+        this.syncRoomSignature();
+      },
+    });
+  }
+
+  private checkRoomTransitionAndRunEnd(
+    prevScreenMode: ScreenMode,
+    fromHatchPortOut = false,
+  ): void {
+    const roomSig = this.computeRoomSignature();
     if (roomSig !== this.lastRoomSignature) {
       const hadPrev = this.lastRoomSignature !== '';
       this.lastRoomSignature = roomSig;
       this.renderer.clearRoomDecals();
-      if (
+      const shouldWipe =
         hadPrev &&
-        (this.state.screenMode === 'combat' ||
-          (prevScreenMode === 'combat' && this.state.screenMode === 'overworld'))
-      ) {
-        this.ui.triggerLetterboxWipe();
+        !this.ui.isTransitionClosingOrHolding() &&
+        ((prevScreenMode === 'title' && this.state.screenMode === 'hub') ||
+          (prevScreenMode === 'hub' && this.state.screenMode === 'overworld') ||
+          this.state.screenMode === 'combat' ||
+          (prevScreenMode === 'combat' &&
+            (this.state.screenMode === 'overworld' || this.state.screenMode === 'hub')));
+      if (shouldWipe) {
+        this.ui.triggerLetterboxWipe(
+          formatTransitionDescriptor(this.state.screenMode, this.state.currentNodeId, this.state.loopCount),
+          { startAt: fromHatchPortOut ? 'hold' : 'close' },
+        );
       }
       if (this.state.screenMode === 'combat') {
         this.recordVisibleEnemiesAndWeapons();
@@ -813,7 +890,7 @@ export class GameApp {
     this.flushSimEvents();
   }
 
-  private retryRunInternal(): void {
+  private retryRunInternal(triggerWipe = true): void {
     const save = this.saveManager.getData();
     save.totalRuns += 1;
     this.saveManager.save();
@@ -826,12 +903,17 @@ export class GameApp {
     );
     this.hydrateStateFromSave();
     enterNode(this.state, 'act1_canyon');
+    this.syncRoomSignature();
     this.renderer.clearRoomDecals();
-    this.ui.triggerLetterboxWipe();
+    if (triggerWipe) {
+      this.ui.triggerLetterboxWipe(
+        formatTransitionDescriptor('combat', 'act1_canyon', this.state.loopCount),
+      );
+    }
     this.flushSimEvents();
   }
 
-  private startNextLoopInternal(): void {
+  private startNextLoopInternal(triggerWipe = true): void {
     startNextLoop(this.state);
     const save = this.saveManager.getData();
     if (this.state.loopCount > save.bestLoop) {
@@ -839,14 +921,20 @@ export class GameApp {
     }
     this.saveManager.evaluateChallenges(this.state);
     this.saveManager.save();
+    this.syncRoomSignature();
     this.renderer.clearRoomDecals();
-    this.ui.triggerLetterboxWipe();
+    if (triggerWipe) {
+      this.ui.triggerLetterboxWipe(
+        formatTransitionDescriptor('combat', this.state.currentNodeId, this.state.loopCount),
+      );
+    }
     this.flushSimEvents();
   }
 
   private returnToHubInternal(): void {
     this.ui.openSystemOverlay('none');
     enterHub(this.state);
+    this.syncRoomSignature();
     this.flushInputOnGameplayResume();
     this.renderer.clearRoomDecals();
     this.flushSimEvents();
@@ -857,18 +945,22 @@ export class GameApp {
     this.state.paused = false;
     this.state.hubPanel = 'none';
     this.state.screenMode = 'title';
+    this.syncRoomSignature();
     this.audio.setMusic('music_menu', 'a');
   }
 
-  private warpToNodeInternal(nodeId: string): void {
+  private warpToNodeInternal(nodeId: string, triggerWipe = true): void {
     this.ui.openSystemOverlay('none');
     enterNode(this.state, nodeId);
+    this.syncRoomSignature();
     if (this.state.screenMode === 'combat' || this.state.screenMode === 'hub') {
       this.flushInputOnGameplayResume();
     }
     this.renderer.clearRoomDecals();
-    if (this.state.screenMode === 'combat') {
-      this.ui.triggerLetterboxWipe();
+    if (triggerWipe && this.state.screenMode === 'combat') {
+      this.ui.triggerLetterboxWipe(
+        formatTransitionDescriptor(this.state.screenMode, this.state.currentNodeId, this.state.loopCount),
+      );
     }
     this.recordVisibleEnemiesAndWeapons();
     this.flushSimEvents();
@@ -1140,17 +1232,22 @@ export class GameApp {
         return hashSimState(this.state);
       },
       warpToNode: (nodeId: string) => {
-        this.warpToNodeInternal(nodeId);
+        this.ui.cancelPendingTransitionSwap();
+        this.warpToNodeInternal(nodeId, true);
       },
       spawnBoss: (bossId: BossId) => {
+        this.ui.cancelPendingTransitionSwap();
         this.ui.openSystemOverlay('none');
         const bossDef = getBossDef(bossId);
         // Enter the authentic boss arena node (which spawns Phase 1 cleanly),
         // or force-spawn if already inside that arena
         if (this.state.currentNodeId !== bossDef.nodeId || this.state.screenMode !== 'combat') {
           enterNode(this.state, bossDef.nodeId);
+          this.syncRoomSignature();
           this.renderer.clearRoomDecals();
-          this.ui.triggerLetterboxWipe();
+          this.ui.triggerLetterboxWipe(
+            formatTransitionDescriptor('combat', bossDef.nodeId, this.state.loopCount),
+          );
         } else {
           spawnBossById(this.state, bossId);
         }
@@ -1217,17 +1314,20 @@ export class GameApp {
         this.updateRenderSettingsInternal(partial);
       },
       setScreenMode: (mode: ScreenMode, hubPanel?: HubPanel) => {
+        this.ui.cancelPendingTransitionSwap();
         this.ui.openSystemOverlay('none');
         this.state.paused = false;
         if (mode === 'hub') {
           enterHub(this.state);
           if (hubPanel) this.state.hubPanel = hubPanel;
+          this.syncRoomSignature();
           this.renderer.clearRoomDecals();
           this.flushSimEvents();
           return;
         }
         if (mode === 'overworld') {
           enterOverworld(this.state);
+          this.syncRoomSignature();
           this.flushSimEvents();
           return;
         }
@@ -1276,6 +1376,7 @@ export class GameApp {
         this.state.screenMode = mode;
       },
       resetSave: () => {
+        this.ui.cancelPendingTransitionSwap();
         const clean = this.saveManager.reset();
         this.input.setKeybinds(clean.keybinds);
         this.input.setControllerSettings(clean.controllerSettings);

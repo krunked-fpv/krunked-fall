@@ -48,6 +48,8 @@ import {
   selectWeaponArchetypeKey,
   type BiomeArtFamily,
 } from '../assets/index';
+import { STRAGGLER_HUNT_THRESHOLD, STRAGGLER_QUIET_TICKS } from '../sim/ai';
+import { isTrainingNodeId } from '../sim/freezeStorm';
 import { EXIT_PROMPT_RADIUS, getExitHatchPromptText, getHubReturnHatchPromptText } from '../sim/step';
 import { isExplosiveBarrelCoord } from '../sim/tilemap';
 import {
@@ -234,6 +236,171 @@ export function lerpAngleShortest(prev: number, curr: number, alpha: number): nu
   return prev + diff * alpha;
 }
 
+export const TARGET_PING_ENEMY_THRESHOLD = STRAGGLER_HUNT_THRESHOLD;
+export const TARGET_PING_QUIET_TICKS = STRAGGLER_QUIET_TICKS;
+
+export interface TacticalRadarPing {
+  kind: 'enemy' | 'training_target' | 'exit' | 'hub_return';
+  id: number;
+  worldX: number;
+  worldY: number;
+  onScreen: boolean;
+  screenX: number;
+  screenY: number;
+  angle: number;
+  label: string | null;
+  isEndRun?: boolean;
+  isDamaged?: boolean;
+  radius?: number;
+}
+
+/**
+ * Pure tactical radar projection shared by Pass 4 rendering and deterministic
+ * unit tests. Emits on-screen overhead markers and padded off-screen edge
+ * chevron pointers for:
+ *   - Unlocked exit hatch (and always-open Training Return-to-Hub overhead ping)
+ *   - All living training targets in training rooms from tick 0
+ *   - All living enemies whenever `<= 4` remain
+ *   - Any off-screen living enemy after `>= 300` quiet ticks (5s at 60 Hz)
+ */
+export function computeTacticalTargetPings(
+  state: Pick<SimState, 'screenMode' | 'currentNodeId' | 'map' | 'enemies' | 'combatQuietTicks'>,
+  viewLeft: number,
+  viewTop: number,
+  viewW: number,
+  viewH: number,
+  margin = 20,
+): TacticalRadarPing[] {
+  if (state.screenMode !== 'combat') return [];
+  const out: TacticalRadarPing[] = [];
+  const vcx = viewLeft + viewW * 0.5;
+  const vcy = viewTop + viewH * 0.5;
+  const halfW = Math.max(16, viewW * 0.5 - margin);
+  const halfH = Math.max(16, viewH * 0.5 - margin);
+
+  const isVisible = (wx: number, wy: number): boolean =>
+    wx >= viewLeft + 8 &&
+    wx <= viewLeft + viewW - 8 &&
+    wy >= viewTop + 10 &&
+    wy <= viewTop + viewH - 8;
+
+  const projectToEdge = (wx: number, wy: number): { x: number; y: number; angle: number } => {
+    const dx = wx - vcx;
+    const dy = wy - vcy;
+    const angle = Math.atan2(dy, dx);
+    const scaleX = Math.abs(dx) > 0.001 ? halfW / Math.abs(dx) : 1e6;
+    const scaleY = Math.abs(dy) > 0.001 ? halfH / Math.abs(dy) : 1e6;
+    const t = Math.min(scaleX, scaleY);
+    return {
+      x: vcx + dx * t,
+      y: vcy + dy * t,
+      angle,
+    };
+  };
+
+  const { map } = state;
+  if (map.hubReturnX !== undefined && map.hubReturnY !== undefined) {
+    if (isVisible(map.hubReturnX, map.hubReturnY)) {
+      out.push({
+        kind: 'hub_return',
+        id: -2,
+        worldX: map.hubReturnX,
+        worldY: map.hubReturnY,
+        onScreen: true,
+        screenX: map.hubReturnX,
+        screenY: map.hubReturnY - 40,
+        angle: Math.PI * 0.5,
+        label: null,
+        isEndRun: false,
+      });
+    }
+  }
+
+  if (map.exitUnlocked) {
+    const isEndRun = map.exitKind === 'end_run';
+    if (isVisible(map.exitX, map.exitY)) {
+      out.push({
+        kind: 'exit',
+        id: -1,
+        worldX: map.exitX,
+        worldY: map.exitY,
+        onScreen: true,
+        screenX: map.exitX,
+        screenY: map.exitY - 40,
+        angle: Math.PI * 0.5,
+        label: null,
+        isEndRun,
+      });
+    } else {
+      const edge = projectToEdge(map.exitX, map.exitY);
+      out.push({
+        kind: 'exit',
+        id: -1,
+        worldX: map.exitX,
+        worldY: map.exitY,
+        onScreen: false,
+        screenX: edge.x,
+        screenY: edge.y,
+        angle: edge.angle,
+        label: isEndRun ? 'END RUN' : 'EXIT',
+        isEndRun,
+      });
+    }
+  }
+
+  const isTrainingRoom =
+    (map.biomeId || '').toLowerCase() === 'training' || isTrainingNodeId(state.currentNodeId);
+  const living: EnemyState[] = [];
+  for (let i = 0; i < state.enemies.length; i++) {
+    const e = state.enemies[i];
+    if (e.hp > 0) living.push(e);
+  }
+  if (living.length === 0) return out;
+
+  const showAllTargets = isTrainingRoom || living.length <= TARGET_PING_ENEMY_THRESHOLD;
+  const quietActive = (state.combatQuietTicks ?? 0) >= TARGET_PING_QUIET_TICKS;
+
+  for (let i = 0; i < living.length; i++) {
+    const e = living[i];
+    const onScreen = isVisible(e.x, e.y);
+    if (!showAllTargets && !(quietActive && !onScreen)) continue;
+    const kind: TacticalRadarPing['kind'] = isTrainingRoom ? 'training_target' : 'enemy';
+    if (onScreen) {
+      const isDamaged = e.hp < e.maxHp;
+      const headLift = e.isBoss ? e.radius + 30 : Math.max(20, e.radius + 17) + (isDamaged ? 5 : 0);
+      out.push({
+        kind,
+        id: e.id,
+        worldX: e.x,
+        worldY: e.y,
+        onScreen: true,
+        screenX: e.x,
+        screenY: e.y - headLift,
+        angle: Math.PI * 0.5,
+        label: null,
+        isDamaged,
+        radius: e.radius,
+      });
+    } else {
+      const edge = projectToEdge(e.x, e.y);
+      out.push({
+        kind,
+        id: e.id,
+        worldX: e.x,
+        worldY: e.y,
+        onScreen: false,
+        screenX: edge.x,
+        screenY: edge.y,
+        angle: edge.angle,
+        label: null,
+        radius: e.radius,
+      });
+    }
+  }
+
+  return out;
+}
+
 export const MIN_RUSTED_CAR_MANHATTAN_TILES = 6;
 
 export interface BiomeFloorProp {
@@ -255,9 +422,11 @@ export function collectBiomeFloorProps(
   map: TileMapState,
   artFamily: BiomeArtFamily,
   isHub: boolean,
+  avoidWorldPoints: ReadonlyArray<{ x: number; y: number }> = [],
 ): BiomeFloorProp[] {
   // Keep the Three-Rock Hub flagstones crisp & unobstructed (zero white snow-drift smudges)
   if (isHub || artFamily === 'hub') return [];
+  const isTraining = (map.biomeId || '').toLowerCase() === 'training';
 
   const ts = map.tileSize || TILE_SIZE;
   const isFloor = (tx: number, ty: number): boolean => {
@@ -343,7 +512,10 @@ export function collectBiomeFloorProps(
       if (!propKey) continue;
 
       if (propKey === 'prop_rusted_car') {
+        // Keep indoor training floors clean of outdoor wrecked vehicles and never sit under chests/pickups
+        if (isTraining) continue;
         if (Math.hypot(wx - map.spawnX, wy - map.spawnY) < 92) continue;
+        if (avoidWorldPoints.some((pt) => Math.hypot(wx - pt.x, wy - pt.y) < 48)) continue;
         if (!canFitRustedCar(tx, ty)) continue;
         if (cars.some((c) => Math.abs(tx - c.tx) + Math.abs(ty - c.ty) < MIN_RUSTED_CAR_MANHATTAN_TILES)) {
           continue;
@@ -1549,11 +1721,31 @@ export class WebGL2Renderer {
           break;
         }
         case 'portal_open': {
-          this.spawnShockwave(ev.x, ev.y, 0.34, 0.88, 0.45);
-          this.spawnPulseRing(ev.x, ev.y, 6, 48, 3.0, 0.24, 0.96, 0.62, 0.45);
-          this.spawnFlashLight(ev.x, ev.y, 130, 0.22, 0.96, 0.62, 1.65, 0.55);
-          const hatchLabel = _state.map.exitKind === 'end_run' ? 'END RUN OPEN' : 'EXIT HATCH OPEN';
-          this.spawnFloatingText(ev.x, ev.y - 24, hatchLabel, 0.38, 1.0, 0.74, 1.0, 1.5, 1);
+          this.spawnShockwave(ev.x, ev.y, 0.46, 1.18, 0.58);
+          this.spawnPulseRing(ev.x, ev.y, 6, 88, 3.6, 0.24, 1.0, 0.64, 0.55);
+          this.spawnPulseRing(ev.x, ev.y, 12, 134, 2.4, 0.62, 1.0, 0.84, 0.68);
+          this.spawnFlashLight(ev.x, ev.y - 6, 220, 0.2, 1.0, 0.64, 2.15, 0.85);
+          for (let p = 0; p < 18; p++) {
+            const a = (p / 18) * Math.PI * 2 + this.nextRand() * 0.2;
+            const spd = 28 + this.nextRand() * 68;
+            const bright = p % 3 === 0;
+            this.spawnParticle(
+              ev.x + Math.cos(a) * 6,
+              ev.y + Math.sin(a) * 5,
+              4,
+              Math.cos(a) * spd,
+              Math.sin(a) * spd * 0.72,
+              48 + this.nextRand() * 78,
+              bright ? 2.4 : 1.9,
+              0.52 + this.nextRand() * 0.36,
+              bright ? 0.76 : 0.22,
+              1.0,
+              bright ? 0.92 : 0.66,
+              1.0,
+              'rune',
+              false,
+            );
+          }
           break;
         }
         case 'bifrost_port_in': {
@@ -2552,7 +2744,12 @@ export class WebGL2Renderer {
     const propsRoomKey = `${this.lastRoomKey}|${state.seed}|${state.currentNodeId}|${state.screenMode}|${artFamily}|${map.width}x${map.height}`;
     if (this.cachedPropsRoomKey !== propsRoomKey) {
       this.cachedPropsRoomKey = propsRoomKey;
-      this.cachedFloorProps = collectBiomeFloorProps(map, artFamily, state.screenMode === 'hub');
+      this.cachedFloorProps = collectBiomeFloorProps(
+        map,
+        artFamily,
+        state.screenMode === 'hub',
+        state.pickups,
+      );
     }
     for (let i = 0; i < this.cachedFloorProps.length; i++) {
       const prop = this.cachedFloorProps[i];
@@ -2794,44 +2991,52 @@ export class WebGL2Renderer {
         const hatchFrame = Math.floor(timeSec * 6.0) % 4;
         const hatchPulse = 0.8 + 0.2 * Math.sin(timeSec * 5.8);
 
-        // Soft recessed dark ground socket & subtle glowing emerald under-halo
-        batch.drawArcRibbon(wp.pageTexture, wpu, wpv, hx, hy + 1, 0, 15.5, 0, Math.PI * 2, 24, 0.02, 0.05, 0.04, 0.72);
+        // Soft recessed dark ground socket & vivid glowing emerald under-halo
+        const clearBoost = (state.areaClearBeatTicks ?? 0) > 0 ? 1 + (state.areaClearBeatTicks ?? 0) / 33 * 0.55 : 1;
+        const bR = isEndRun ? 1.0 : 0.18;
+        const bG = isEndRun ? 0.86 : 1.0;
+        const bB = isEndRun ? 0.34 : 0.62;
+        batch.drawArcRibbon(wp.pageTexture, wpu, wpv, hx, hy + 1, 0, 17.5, 0, Math.PI * 2, 24, 0.01, 0.06, 0.04, 0.78);
         batch.drawArcRibbon(
           wp.pageTexture,
           wpu,
           wpv,
           hx,
           hy + 1,
-          11.5,
-          15.0,
+          11.0,
+          16.8,
           0,
           Math.PI * 2,
-          24,
-          isEndRun ? 1.0 : 0.2,
-          isEndRun ? 0.84 : 0.98,
-          isEndRun ? 0.32 : 0.62,
-          0.52 * hatchPulse,
+          28,
+          bR,
+          bG,
+          bB,
+          Math.min(1, 0.72 * hatchPulse * clearBoost),
         );
 
-        // Concentric emerald beacon ripple inviting descent without boxy trapdoor rectangles
-        const rippleR = 14 + ((timeSec * 16) % 14);
-        const rippleA = Math.max(0, 1 - (rippleR - 14) / 14) * 0.76;
-        batch.drawArcRibbon(
-          wp.pageTexture,
-          wpu,
-          wpv,
-          hx,
-          hy + 1,
-          rippleR - 1.4,
-          rippleR,
-          0,
-          Math.PI * 2,
-          24,
-          isEndRun ? 1.0 : 0.24,
-          isEndRun ? 0.86 : 1.0,
-          isEndRun ? 0.38 : 0.66,
-          rippleA,
-        );
+        // Triple staggered expanding concentric emerald beacon rings visible across dark floors
+        for (let ringIdx = 0; ringIdx < 3; ringIdx++) {
+          const phase = (timeSec * 0.82 + ringIdx / 3) % 1;
+          const rippleR = 13 + phase * 36;
+          const rippleA = (1 - phase) * (1 - phase * 0.35) * 0.84;
+          const ringWidth = 2.2 - phase * 1.0;
+          batch.drawArcRibbon(
+            wp.pageTexture,
+            wpu,
+            wpv,
+            hx,
+            hy + 1,
+            Math.max(10, rippleR - ringWidth),
+            rippleR,
+            0,
+            Math.PI * 2,
+            32,
+            isEndRun ? 1.0 : 0.24 + (1 - phase) * 0.35,
+            1.0,
+            isEndRun ? 0.4 + (1 - phase) * 0.3 : 0.64 + (1 - phase) * 0.28,
+            rippleA,
+          );
+        }
 
         if (this.packManager.isBuiltinRasterLoaded() || this.packManager.getMode() === 'custom') {
           const hatchSp = this.packManager.resolveSpriteWithFallback('prop_exit_hatch', 'fx_bifrost', hatchFrame);
@@ -2894,23 +3099,8 @@ export class WebGL2Renderer {
           batch.drawQuad(wp.pageTexture, tipX - 1.5, tipY - 1.5, 3, 3, wp.u0, wp.v0, wp.u1, wp.v1, 1, 1, 0.92, 1);
         }
 
-        // Crisp pill-backed floating pixel-art hatch callout directly above the hinged open lid
-        const tagBob = Math.round(Math.sin(timeSec * 4.2) * 1.2);
-        const nearHatch = distToPlayer <= EXIT_PROMPT_RADIUS;
-        this.drawPixelText(
-          batch,
-          hatch.label,
-          hx,
-          hy - 29 + tagBob,
-          1,
-          isEndRun || nearHatch ? 1.0 : 0.54,
-          isEndRun ? 0.94 : nearHatch ? 0.96 : 1.0,
-          isEndRun ? 0.44 : nearHatch ? 0.64 : 0.78,
-          1.0,
-          true,
-          1,
-          true,
-        );
+        // Note: pill-backed hatch callout + bouncing emerald chevron render in Pass 4I
+        // cleanly ABOVE the additive vertical beacon pillar so outlines stay razor-crisp.
       }
     }
 
@@ -3653,6 +3843,109 @@ export class WebGL2Renderer {
       batch.setBlend('normal');
     }
 
+    // 4C-ter. Unmissable Shimmering Vertical Emerald Exit Hatch Beacon Pillar(s)
+    if (state.screenMode === 'combat') {
+      const beaconHatches: Array<{ x: number; y: number; isEndRun: boolean; primary: boolean }> = [];
+      if (state.map.hubReturnX !== undefined && state.map.hubReturnY !== undefined) {
+        beaconHatches.push({
+          x: state.map.hubReturnX,
+          y: state.map.hubReturnY,
+          isEndRun: false,
+          primary: false,
+        });
+      }
+      if (state.map.exitUnlocked) {
+        beaconHatches.push({
+          x: state.map.exitX,
+          y: state.map.exitY,
+          isEndRun: state.map.exitKind === 'end_run',
+          primary: true,
+        });
+      }
+      if (beaconHatches.length > 0) {
+        const clearRatio = Math.max(0, Math.min(1, (state.areaClearBeatTicks ?? 0) / 33));
+        batch.setBlend('additive');
+        for (let b = 0; b < beaconHatches.length; b++) {
+          const bh = beaconHatches[b];
+          const hx = Math.round(bh.x);
+          const hy = Math.round(bh.y + 1);
+          const pulse = 0.84 + 0.16 * Math.sin(timeSec * 4.8 + b * 1.7);
+          const strength = (bh.primary ? 0.92 : 0.48) * pulse * (1 + clearRatio * 0.28);
+          const pillarH = Math.max(150, hy - Math.round(viewTop - 16));
+          const baseHalfW = Math.round((bh.primary ? 13 : 9) + clearRatio * 4 + Math.sin(timeSec * 3.4) * 1.0);
+          const cR = bh.isEndRun ? 1.0 : 0.12;
+          const cG = bh.isEndRun ? 0.86 : 0.98;
+          const cB = bh.isEndRun ? 0.3 : 0.56;
+
+          // Vertically stepped additive taper bands so the light column fades gracefully skyward
+          const bands = 6;
+          const segH = Math.ceil(pillarH / bands);
+          for (let seg = 0; seg < bands; seg++) {
+            const frac = seg / bands; // 0 = base at hatch rim, 1 = top of screen
+            const fade = Math.max(0.14, 1 - frac * 0.72);
+            const segBottom = hy - seg * segH;
+            const segTop = Math.max(hy - pillarH, segBottom - segH);
+            const h = segBottom - segTop;
+            if (h <= 0) continue;
+            const outerHW = Math.max(4, Math.round(baseHalfW * (1 - frac * 0.24)));
+            const midHW = Math.max(2, Math.round(outerHW * 0.56));
+            const coreHW = Math.max(1, Math.round(outerHW * 0.22));
+            batch.drawQuad(
+              white.pageTexture, hx - outerHW, segTop, outerHW * 2, h,
+              white.u0, white.v0, white.u1, white.v1,
+              cR, cG, cB, 0.2 * fade * strength,
+            );
+            batch.drawQuad(
+              white.pageTexture, hx - midHW, segTop, midHW * 2, h,
+              white.u0, white.v0, white.u1, white.v1,
+              cR * 0.55 + 0.45, 1.0, cB * 0.55 + 0.45, 0.32 * fade * strength,
+            );
+            batch.drawQuad(
+              white.pageTexture, hx - coreHW, segTop, coreHW * 2, h,
+              white.u0, white.v0, white.u1, white.v1,
+              bh.isEndRun ? 1.0 : 0.72, 1.0, bh.isEndRun ? 0.82 : 0.88, 0.42 * fade * strength,
+            );
+          }
+
+          // Twin thin shimmering vertical rail hairlines framing the column edges
+          const railHW = Math.max(5, baseHalfW - 2);
+          const railFlicker = 0.72 + 0.28 * Math.sin(timeSec * 11 + b);
+          batch.drawQuad(
+            white.pageTexture, hx - railHW, hy - pillarH, 1, pillarH,
+            white.u0, white.v0, white.u1, white.v1,
+            cR * 0.4 + 0.6, 1.0, cB * 0.4 + 0.6, 0.34 * railFlicker * strength,
+          );
+          batch.drawQuad(
+            white.pageTexture, hx + railHW - 1, hy - pillarH, 1, pillarH,
+            white.u0, white.v0, white.u1, white.v1,
+            cR * 0.4 + 0.6, 1.0, cB * 0.4 + 0.6, 0.34 * railFlicker * strength,
+          );
+
+          // 5 ascending pixel light motes drifting cleanly inside the emerald beacon shaft
+          for (let m = 0; m < 5; m++) {
+            const prog = (timeSec * (0.48 + (m % 3) * 0.14) + m * 0.21 + b * 0.33) % 1;
+            const lane = Math.sin(m * 2.3 + timeSec * 1.8) * (railHW - 3);
+            const mx = Math.round(hx + lane);
+            const my = Math.round(hy - 8 - prog * Math.min(220, pillarH - 12));
+            const moteH = m % 2 === 0 ? 7 : 4;
+            const moteA = Math.sin(prog * Math.PI) * 0.86 * strength;
+            batch.drawQuad(
+              white.pageTexture, mx, my - moteH, 2, moteH,
+              white.u0, white.v0, white.u1, white.v1,
+              bh.isEndRun ? 1.0 : 0.78, 1.0, bh.isEndRun ? 0.78 : 0.92, moteA,
+            );
+          }
+
+          // Bright hot-mint socket bloom right where the pillar erupts from the open hatch
+          batch.drawArcRibbon(
+            white.pageTexture, wu, wv, hx, hy, 0, baseHalfW * 1.12, 0, Math.PI * 2, 24,
+            cR, cG, cB, Math.min(0.9, 0.46 * strength),
+          );
+        }
+        batch.setBlend('normal');
+      }
+    }
+
     // 4D. Projectiles + Glowing Trails
     for (let i = 0; i < state.projectiles.length; i++) {
       const pr = state.projectiles[i];
@@ -4090,75 +4383,200 @@ export class WebGL2Renderer {
       this.drawPixelText(batch, ft.text, ft.x, drawY, ft.scale, ft.r, ft.g, ft.b, a, true, outline, usePill);
     }
 
-    // 4I. Off-Screen Tactical Edge Indicators (Unlocked Bifrost Exit & Final <=3 Foes)
+    // 4I. Crisp Hatch Callout Pills, Bouncing Overhead Target/Exit Chevrons & Off-Screen Edge Radar
     if (state.screenMode === 'combat') {
-      const drawEdgePointer = (
-        tx: number,
-        ty: number,
+      // Draw crisp stepped-pixel downward chevron (▼) with hard 1px #000 outline + top specular edge
+      const drawDownChevron = (
+        cx: number,
+        tipY: number,
+        rows: number,
         r: number,
         g: number,
         b: number,
-        label: string | null
+        pulse: number,
       ) => {
-        const margin = 18;
-        if (
-          tx >= viewLeft + 6 &&
-          tx <= viewLeft + viewW - 6 &&
-          ty >= viewTop + 6 &&
-          ty <= viewTop + viewH - 6
-        ) {
-          return;
-        }
-        const vcx = viewLeft + viewW * 0.5;
-        const vcy = viewTop + viewH * 0.5;
-        const dx = tx - vcx;
-        const dy = ty - vcy;
-        const ang = Math.atan2(dy, dx);
-        const halfW = viewW * 0.5 - margin;
-        const halfH = viewH * 0.5 - margin;
-        const scaleX = Math.abs(dx) > 0.001 ? halfW / Math.abs(dx) : 1e6;
-        const scaleY = Math.abs(dy) > 0.001 ? halfH / Math.abs(dy) : 1e6;
-        const t = Math.min(scaleX, scaleY);
-        const ex = vcx + dx * t;
-        const ey = vcy + dy * t;
-        const pulse = 0.72 + 0.28 * Math.sin(timeSec * 8);
-
-        // Crisp chevron arrow pointing toward off-screen objective
-        const tipX = ex + Math.cos(ang) * 6;
-        const tipY = ey + Math.sin(ang) * 6;
-        const wing1X = ex + Math.cos(ang + 2.35) * 5;
-        const wing1Y = ey + Math.sin(ang + 2.35) * 5;
-        const wing2X = ex + Math.cos(ang - 2.35) * 5;
-        const wing2Y = ey + Math.sin(ang - 2.35) * 5;
-        batch.drawLine(white.pageTexture, wu, wv, wing1X, wing1Y, tipX, tipY, 2.2, r, g, b, pulse);
-        batch.drawLine(white.pageTexture, wu, wv, wing2X, wing2Y, tipX, tipY, 2.2, r, g, b, pulse);
-        batch.drawQuad(
-          white.pageTexture, ex - 2, ey - 2, 4, 4,
-          white.u0, white.v0, white.u1, white.v1,
-          1, 1, 1, pulse * 0.9
+        const ix = Math.round(cx);
+        const iy = Math.round(tipY);
+        // Subtle glow halo behind marker
+        batch.drawArcRibbon(
+          white.pageTexture,
+          wu,
+          wv,
+          ix,
+          iy - rows * 0.6,
+          0,
+          rows + 3.2 + pulse * 1.8,
+          0,
+          Math.PI * 2,
+          16,
+          r,
+          g,
+          b,
+          0.26 * (0.65 + 0.35 * pulse),
         );
-        if (label) {
-          const lx = ex - Math.cos(ang) * 16;
-          const ly = ey - Math.sin(ang) * 11 - 3;
-          this.drawPixelText(batch, label, lx, ly, 1, r, g, b, Math.min(1, pulse + 0.15), true, 1, true);
+        // Solid 1px black pixel outer border
+        for (let row = 0; row < rows; row++) {
+          const half = row;
+          const y = iy - row;
+          batch.drawQuad(
+            white.pageTexture,
+            ix - half - 1,
+            y - 1,
+            half * 2 + 3,
+            3,
+            white.u0,
+            white.v0,
+            white.u1,
+            white.v1,
+            0,
+            0,
+            0,
+            0.96,
+          );
+        }
+        // Vivid inner pixel fill (1, 3, 5, 7, 9... px wide tapering down to sharp tip)
+        for (let row = 0; row < rows; row++) {
+          const half = row;
+          const y = iy - row;
+          const isTop = row === rows - 1;
+          batch.drawQuad(
+            white.pageTexture,
+            ix - half,
+            y,
+            half * 2 + 1,
+            1,
+            white.u0,
+            white.v0,
+            white.u1,
+            white.v1,
+            isTop ? r * 0.3 + 0.7 : r,
+            isTop ? g * 0.3 + 0.7 : g,
+            isTop ? b * 0.3 + 0.7 : b,
+            1.0,
+          );
         }
       };
 
+      // Draw bold outlined viewport-edge directional chevron pointing toward off-screen objective
+      const drawEdgePointer = (
+        ex: number,
+        ey: number,
+        ang: number,
+        r: number,
+        g: number,
+        b: number,
+        size: number,
+        phaseSeed: number,
+        label: string | null,
+      ) => {
+        const pulse = 0.5 + 0.5 * Math.sin(timeSec * 7.8 + phaseSeed);
+        const nudge = pulse * 2.4;
+        const px = ex + Math.cos(ang) * nudge;
+        const py = ey + Math.sin(ang) * nudge;
+        const haloR = size + 3.5 + ((timeSec * 14 + phaseSeed * 3) % 7);
+        const haloA = Math.max(0, 1 - (haloR - (size + 3.5)) / 7) * 0.74;
+
+        // Expanding pulse halo ring + soft backing disc
+        batch.drawArcRibbon(white.pageTexture, wu, wv, px, py, haloR - 1.6, haloR, 0, Math.PI * 2, 20, r, g, b, haloA);
+        batch.drawArcRibbon(white.pageTexture, wu, wv, px, py, 0, size + 2.2, 0, Math.PI * 2, 16, 0, 0, 0, 0.52);
+
+        const tipX = px + Math.cos(ang) * (size + 1.5);
+        const tipY = py + Math.sin(ang) * (size + 1.5);
+        const wing1X = px + Math.cos(ang + 2.38) * size;
+        const wing1Y = py + Math.sin(ang + 2.38) * size;
+        const wing2X = px + Math.cos(ang - 2.38) * size;
+        const wing2Y = py + Math.sin(ang - 2.38) * size;
+        const tailX = px - Math.cos(ang) * (size * 0.62);
+        const tailY = py - Math.sin(ang) * (size * 0.62);
+
+        // Hard #000 outline pass underneath shaft + twin chevron wings
+        batch.drawLine(white.pageTexture, wu, wv, tailX, tailY, tipX, tipY, 4.6, 0, 0, 0, 0.98);
+        batch.drawLine(white.pageTexture, wu, wv, wing1X, wing1Y, tipX, tipY, 5.2, 0, 0, 0, 0.98);
+        batch.drawLine(white.pageTexture, wu, wv, wing2X, wing2Y, tipX, tipY, 5.2, 0, 0, 0, 0.98);
+
+        // Vivid colored chevron body
+        const bright = 0.85 + 0.15 * pulse;
+        batch.drawLine(white.pageTexture, wu, wv, tailX, tailY, tipX, tipY, 2.2, r * bright, g * bright, b * bright, 1.0);
+        batch.drawLine(white.pageTexture, wu, wv, wing1X, wing1Y, tipX, tipY, 3.0, r, g, b, 1.0);
+        batch.drawLine(white.pageTexture, wu, wv, wing2X, wing2Y, tipX, tipY, 3.0, r, g, b, 1.0);
+
+        // Crisp hot bright core dot at tip pivot for instant scan contrast
+        batch.drawQuad(
+          white.pageTexture, px - 1.5, py - 1.5, 3, 3,
+          white.u0, white.v0, white.u1, white.v1,
+          r * 0.25 + 0.75, g * 0.25 + 0.75, b * 0.25 + 0.75, 0.96,
+        );
+
+        if (label) {
+          const textW = measurePixelText(label, 1).width;
+          const rawLx = px - Math.cos(ang) * (size + textW * 0.5 + 10);
+          const rawLy = py - Math.sin(ang) * (size + 13) - 3;
+          const lx = Math.max(viewLeft + textW * 0.5 + 10, Math.min(viewLeft + viewW - textW * 0.5 - 10, rawLx));
+          const ly = Math.max(viewTop + 14, Math.min(viewTop + viewH - 16, rawLy));
+          this.drawPixelText(batch, label, lx, ly, 1, r * 0.35 + 0.65, g, b * 0.45 + 0.55, 1.0, true, 1, true);
+        }
+      };
+
+      // Pill-backed callout badges for open hatches drawn crisp over the additive vertical beacon pillar
+      const pillHatches: Array<{ x: number; y: number; isEndRun: boolean; label: string }> = [];
+      if (state.map.hubReturnX !== undefined && state.map.hubReturnY !== undefined) {
+        pillHatches.push({
+          x: state.map.hubReturnX,
+          y: state.map.hubReturnY,
+          isEndRun: false,
+          label: getHubReturnHatchPromptText(state, this.hubInteractGlyph) ?? 'RETURN TO HUB',
+        });
+      }
       if (state.map.exitUnlocked) {
         const isEndRun = state.map.exitKind === 'end_run';
-        drawEdgePointer(
-          state.map.exitX,
-          state.map.exitY,
-          isEndRun ? 0.36 : 0.22,
+        pillHatches.push({
+          x: state.map.exitX,
+          y: state.map.exitY,
+          isEndRun,
+          label: getExitHatchPromptText(state, this.hubInteractGlyph) ?? (isEndRun ? 'END RUN' : 'EXIT'),
+        });
+      }
+      const tagBob = Math.round(Math.sin(timeSec * 4.2) * 1.4);
+      for (const ph of pillHatches) {
+        const nearHatch = Math.hypot(state.player.x - ph.x, state.player.y - ph.y) <= EXIT_PROMPT_RADIUS;
+        this.drawPixelText(
+          batch,
+          ph.label,
+          Math.round(ph.x),
+          Math.round(ph.y) - 30 + tagBob,
+          1,
+          ph.isEndRun || nearHatch ? 1.0 : 0.48,
+          ph.isEndRun ? 0.94 : nearHatch ? 0.98 : 1.0,
+          ph.isEndRun ? 0.44 : nearHatch ? 0.68 : 0.78,
           1.0,
-          isEndRun ? 0.68 : 0.62,
-          isEndRun ? 'END RUN' : 'EXIT',
+          true,
+          1,
+          true,
         );
-      } else if (state.enemies.length > 0 && state.enemies.length <= 3) {
-        for (let i = 0; i < state.enemies.length; i++) {
-          const e = state.enemies[i];
-          if (e.hp > 0) {
-            drawEdgePointer(e.x, e.y, 1.0, 0.28, 0.38, null);
+      }
+
+      // Render unified tactical radar pings (unlocked exit + final <=4 foes / training targets / quiet stragglers)
+      const pings = computeTacticalTargetPings(state, viewLeft, viewTop, viewW, viewH, 20);
+      for (let i = 0; i < pings.length; i++) {
+        const ping = pings[i];
+        const phase = ping.id * 1.15;
+        const pulse = 0.5 + 0.5 * Math.sin(timeSec * 8.2 + phase);
+        const bob = Math.round(Math.sin(timeSec * 8.2 + phase) * 2.4);
+        if (ping.kind === 'exit' || ping.kind === 'hub_return') {
+          const er = ping.isEndRun ? 1.0 : 0.14;
+          const eg = ping.isEndRun ? 0.88 : 0.96;
+          const eb = ping.isEndRun ? 0.36 : 0.54;
+          if (ping.onScreen) {
+            drawDownChevron(ping.screenX, ping.screenY + tagBob + bob, 6, er, eg, eb, pulse);
+          } else {
+            drawEdgePointer(ping.screenX, ping.screenY, ping.angle, er, eg, eb, 7.2, 0, ping.label);
+          }
+        } else {
+          // Unmistakable crimson target ping (overhead bouncing ▼ on-screen, outlined halo chevron off-screen)
+          if (ping.onScreen) {
+            drawDownChevron(ping.screenX, ping.screenY + bob, 5, 1.0, 0.16, 0.26, pulse);
+          } else {
+            drawEdgePointer(ping.screenX, ping.screenY, ping.angle, 1.0, 0.16, 0.28, 6.4, phase, null);
           }
         }
       }
@@ -5731,14 +6149,22 @@ export class WebGL2Renderer {
       }
     }
 
-    // Glowing Emerald Exit / END RUN & Always-Active Training Return-to-Hub Floor Hatch auras
+    // Lighthouse-bright Emerald Exit / END RUN & Always-Active Training Return-to-Hub Floor Hatch beacon lights
     if (state.screenMode === 'combat' && state.map.hubReturnX !== undefined && state.map.hubReturnY !== undefined) {
-      batch.drawLight(state.map.hubReturnX, state.map.hubReturnY, 138, 0.16, 0.96, 0.58, 0.84, 1.48, 0.7);
-      batch.drawLight(state.map.hubReturnX, state.map.hubReturnY, 48, 0.62, 1.0, 0.84, 0.74, 2.15, 0.2);
+      batch.drawLight(state.map.hubReturnX, state.map.hubReturnY, 178, 0.14, 0.98, 0.58, 0.96, 1.5, 0.7);
+      batch.drawLight(state.map.hubReturnX, state.map.hubReturnY, 72, 0.42, 1.0, 0.76, 0.88, 1.92, 0.35);
+      batch.drawLight(state.map.hubReturnX, state.map.hubReturnY - 46, 108, 0.18, 0.98, 0.62, 0.5, 1.4, 1.1);
     }
     if (state.map.exitUnlocked && state.screenMode === 'combat') {
-      batch.drawLight(state.map.exitX, state.map.exitY, 148, 0.16, 0.96, 0.58, 0.88, 1.48, 1.0);
-      batch.drawLight(state.map.exitX, state.map.exitY, 52, 0.62, 1.0, 0.84, 0.78, 2.15, 0.4);
+      const isEndRun = state.map.exitKind === 'end_run';
+      const lR = isEndRun ? 1.0 : 0.14;
+      const lG = isEndRun ? 0.86 : 1.0;
+      const lB = isEndRun ? 0.3 : 0.6;
+      const clearFlare = 1 + Math.min(1, (state.areaClearBeatTicks ?? 0) / 33) * 0.45;
+      batch.drawLight(state.map.exitX, state.map.exitY, 224 * clearFlare, lR, lG, lB, 1.15, 1.48, 1.0);
+      batch.drawLight(state.map.exitX, state.map.exitY, 96, lR * 0.5 + 0.5, 1.0, lB * 0.5 + 0.5, 1.02, 1.98, 0.4);
+      batch.drawLight(state.map.exitX, state.map.exitY, 44, 0.82, 1.0, 0.9, 0.92, 2.35, 0.2);
+      batch.drawLight(state.map.exitX, state.map.exitY - 56, 134, lR, lG, lB, 0.64, 1.42, 1.5);
     }
 
     // Hub Landmarks cohesive dual-radius pools + 4 warm amber-orange courtyard fire braziers

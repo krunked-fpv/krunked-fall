@@ -500,6 +500,100 @@ export function ensureSingleWalkableComponent(map: TileMapState): number {
 }
 
 /**
+ * Eliminates awkward 1-tile-thick interior `WallDestructible` wall slivers by
+ * thickening each sliver toward a roomy adjacent floor side (keeping corridors
+ * at least 2 tiles wide and honoring spawn/exit safety radii), or trimming the
+ * shard back to `Floor` when thickening would pinch a doorway.
+ * Returns the number of modified tiles.
+ */
+export function thickenAndCleanWallSlivers(
+  map: TileMapState,
+  spawnTx: number,
+  spawnTy: number,
+  exitTx: number,
+  exitTy: number,
+  passes = 2,
+): number {
+  const { width, height, tiles } = map;
+  const isFloorKind = (tx: number, ty: number): boolean => {
+    if (tx <= 0 || ty <= 0 || tx >= width - 1 || ty >= height - 1) return false;
+    return isWalkableTile(tiles[ty * width + tx] as TileKind);
+  };
+  const canThickenInto = (tx: number, ty: number, dx: number, dy: number): boolean => {
+    if (tx < 2 || ty < 2 || tx >= width - 2 || ty >= height - 2) return false;
+    if ((tiles[ty * width + tx] as TileKind) !== TileKind.Floor) return false;
+    if (Math.hypot(tx - spawnTx, ty - spawnTy) < 4.9) return false;
+    if (Math.hypot(tx - exitTx, ty - exitTy) < 2.8) return false;
+    // Leave at least a 2-tile-wide walkable passage beyond the thickened face
+    return isFloorKind(tx + dx, ty + dy) && isFloorKind(tx + dx * 2, ty + dy * 2);
+  };
+
+  let modified = 0;
+  for (let pass = 0; pass < passes; pass++) {
+    let passChanges = 0;
+    for (let ty = 2; ty < height - 2; ty++) {
+      for (let tx = 2; tx < width - 2; tx++) {
+        const idx = ty * width + tx;
+        if ((tiles[idx] as TileKind) !== TileKind.WallDestructible) continue;
+        const openL = isFloorKind(tx - 1, ty);
+        const openR = isFloorKind(tx + 1, ty);
+        const openU = isFloorKind(tx, ty - 1);
+        const openD = isFloorKind(tx, ty + 1);
+        const horizSliver = openL && openR;
+        const vertSliver = openU && openD;
+        if (!horizSliver && !vertSliver) continue;
+
+        if (horizSliver && vertSliver) {
+          setTileAt(map, tx, ty, TileKind.Floor);
+          passChanges += 1;
+          continue;
+        }
+
+        if (horizSliver) {
+          if (canThickenInto(tx + 1, ty, 1, 0)) {
+            setTileAt(map, tx + 1, ty, TileKind.WallDestructible, DEFAULT_DESTRUCTIBLE_WALL_HP);
+          } else if (canThickenInto(tx - 1, ty, -1, 0)) {
+            setTileAt(map, tx - 1, ty, TileKind.WallDestructible, DEFAULT_DESTRUCTIBLE_WALL_HP);
+          } else {
+            setTileAt(map, tx, ty, TileKind.Floor);
+          }
+          passChanges += 1;
+        } else if (vertSliver) {
+          if (canThickenInto(tx, ty - 1, 0, -1)) {
+            setTileAt(map, tx, ty - 1, TileKind.WallDestructible, DEFAULT_DESTRUCTIBLE_WALL_HP);
+          } else if (canThickenInto(tx, ty + 1, 0, 1)) {
+            setTileAt(map, tx, ty + 1, TileKind.WallDestructible, DEFAULT_DESTRUCTIBLE_WALL_HP);
+          } else {
+            setTileAt(map, tx, ty, TileKind.Floor);
+          }
+          passChanges += 1;
+        }
+      }
+    }
+    modified += passChanges;
+    if (passChanges === 0) break;
+  }
+
+  // Final speck sweep so zero isolated 1x1 wall dots remain after trimming/thickening
+  for (let ty = 2; ty < height - 2; ty++) {
+    for (let tx = 2; tx < width - 2; tx++) {
+      const idx = ty * width + tx;
+      if ((tiles[idx] as TileKind) !== TileKind.WallDestructible) continue;
+      if (
+        isFloorKind(tx - 1, ty) &&
+        isFloorKind(tx + 1, ty) &&
+        isFloorKind(tx, ty - 1) &&
+        isFloorKind(tx, ty + 1)
+      ) {
+        setTileAt(map, tx, ty, TileKind.Floor);
+        modified += 1;
+      }
+    }
+  }
+  return modified;
+}
+
+/**
  * Counts distinct 4-connected interior solid-wall islands (`WallDestructible`
  * or `WallBedrock` of at least `minTiles` tiles) that do not touch the outer
  * map perimeter.

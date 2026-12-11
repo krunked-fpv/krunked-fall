@@ -25,6 +25,25 @@ import {
 import { chance, nextRange } from './rng.js';
 import { findNearestWalkablePos } from './tilemap.js';
 
+const NON_EXPLOSIVE_FUEL_PROJ_OBJECTS = new Set<number>([621, 737]);
+const NON_EXPLOSIVE_FUEL_NAME_RE = /\b(TORCH|FLAMETHROWER|SAW|DRILL|BLADE|KNUCKLES|DRAKE)\b/i;
+
+/**
+ * Returns true when a ranged weapon carries an innate explosive warhead.
+ * Keeps `damageType === 1` weapons and explosive `ammoType === 4` launchers
+ * (rockets, bazookas, grenades, mines) explosive without falsely assigning
+ * `explosiveTier = 1` to non-explosive fuel-bucket tools like Welding Torch (#1089).
+ */
+export function hasInnateExplosivePayload(
+  def: Pick<WeaponDef, 'ammoType' | 'damageType' | 'class' | 'projectileObject' | 'name'>,
+): boolean {
+  if (def.damageType === 1) return true;
+  if (def.ammoType !== 4 || def.class === 1) return false;
+  if (NON_EXPLOSIVE_FUEL_PROJ_OBJECTS.has(def.projectileObject)) return false;
+  if (NON_EXPLOSIVE_FUEL_NAME_RE.test(def.name)) return false;
+  return true;
+}
+
 const DEG_TO_RAD = Math.PI / 180;
 
 export function createWeaponInstance(
@@ -341,7 +360,7 @@ function fireSingleVolley(
     }
 
     const projRadius = Math.max(2.5, Math.min(12, 3.8 * stats.projectileScale));
-    const explosiveTier = stats.explosiveTier + (def.ammoType === 4 || def.damageType === 1 ? 1 : 0);
+    const explosiveTier = stats.explosiveTier + (hasInnateExplosivePayload(def) ? 1 : 0);
 
     for (let i = 0; i < count; i++) {
       if (state.projectiles.length >= MAX_PROJECTILES) break;

@@ -27,14 +27,43 @@ import {
 import { stepBossAI } from './bosses.js';
 import { computeRunModifiers } from './modGraph.js';
 import { nextInt, nextRange, pick } from './rng.js';
-import { damageTilesInRadius } from './tilemap.js';
+import { damageTilesInRadius, getTileAt, isBlockingForMover, worldToTile } from './tilemap.js';
 
 export const ENEMY_ALERT_LOS_RANGE = 192;
 export const ENEMY_SNIPER_ALERT_LOS_RANGE = 240;
 export const ENEMY_ALERT_PROXIMITY_RANGE = 104;
 export const ENEMY_CHAIN_AGGRO_RANGE = 58;
 export const ENEMY_DEAGGRO_RANGE = 310;
+export const STRAGGLER_HUNT_THRESHOLD = 4;
+export const STRAGGLER_QUIET_TICKS = 300; // 5.0s without combat damage or LOS wakes stragglers
 export const ENEMY_AIM_LOCK_PROGRESS = 0.7;
+
+/**
+ * Returns true when remaining non-boss foes must stay awake and hunt the player
+ * without dropping aggro (`<= 4` living non-boss mobs in combat/arena rooms, or
+ * `>= 300` consecutive quiet ticks with no combat damage or LOS engagement).
+ */
+export function isStragglerHuntActive(state: SimState): boolean {
+  if (state.screenMode !== 'combat') return false;
+  let livingNonBoss = 0;
+  for (let i = 0; i < state.enemies.length; i++) {
+    const e = state.enemies[i];
+    if (e.hp > 0 && !e.isBoss && e.defId !== 'training_dummy') {
+      livingNonBoss += 1;
+    }
+  }
+  if (livingNonBoss === 0) return false;
+  if ((state.combatQuietTicks ?? 0) >= STRAGGLER_QUIET_TICKS) {
+    return true;
+  }
+  const node = getOverworldNode(state.currentNodeId);
+  const isHuntRoom =
+    node.nodeType === 'combat' ||
+    node.nodeType === 'arena' ||
+    node.nodeType === 'infinite' ||
+    node.nodeType === 'shrine';
+  return isHuntRoom && livingNonBoss <= STRAGGLER_HUNT_THRESHOLD;
+}
 export const POCKET_STAGGER_RADIUS = 112;
 export const MAX_WAKE_STAGGER_TICKS = 18;
 
@@ -210,6 +239,41 @@ export function stepEnemies(state: SimState): void {
   const runMods = computeRunModifiers(state.activeModifiers);
   const loopDmgMult = 1 + state.loopCount * 0.25;
 
+  // Track quiet combat ticks (zero damage dealt and zero enemies in active LOS engagement)
+  if (state.screenMode === 'combat') {
+    let livingCombatants = 0;
+    let anyLosCombat = false;
+    for (let i = 0; i < state.enemies.length; i++) {
+      const e = state.enemies[i];
+      if (e.hp <= 0) continue;
+      if (e.defId === 'training_dummy') continue;
+      livingCombatants += 1;
+      if (e.isBoss) {
+        anyLosCombat = true;
+        break;
+      }
+      if (!p.isInvisible) {
+        const def = getEnemyDef(e.defId);
+        const combatLosRange =
+          def.archetype === 'sniper' ? ENEMY_SNIPER_ALERT_LOS_RANGE : ENEMY_ALERT_LOS_RANGE;
+        const d = Math.hypot(p.x - e.x, p.y - e.y);
+        if (d <= combatLosRange && hasLineOfSight(state.map, e.x, e.y, p.x, p.y)) {
+          anyLosCombat = true;
+          break;
+        }
+      }
+    }
+    if (livingCombatants === 0 || anyLosCombat) {
+      state.combatQuietTicks = 0;
+    } else {
+      state.combatQuietTicks = (state.combatQuietTicks ?? 0) + 1;
+    }
+  } else {
+    state.combatQuietTicks = 0;
+  }
+
+  const stragglerHunt = isStragglerHuntActive(state);
+
   for (let i = 0; i < state.enemies.length; i++) {
     const e = state.enemies[i];
     if (e.hp <= 0) continue;
@@ -282,9 +346,9 @@ export function stepEnemies(state: SimState): void {
     let desiredVx = 0;
     let desiredVy = 0;
 
-    // Mimic waits disguised until approached or damaged
+    // Mimic waits disguised until approached, damaged, or swept into final straggler hunt
     if (def.archetype === 'mimic' && e.aiState === 'idle') {
-      if (!p.isInvisible && dist < 92) {
+      if (!p.isInvisible && (dist < 92 || stragglerHunt)) {
         e.aiState = 'chase';
         e.attackCooldown = Math.max(e.attackCooldown, 24);
         state.events.push({
@@ -305,7 +369,9 @@ export function stepEnemies(state: SimState): void {
     if (e.aiState === 'idle') {
       const losRange = def.archetype === 'sniper' ? ENEMY_SNIPER_ALERT_LOS_RANGE : ENEMY_ALERT_LOS_RANGE;
       const inProximity = dist <= ENEMY_ALERT_PROXIMITY_RANGE;
-      const spotted = !p.isInvisible && (inProximity || (dist <= losRange && hasLineOfSight(state.map, e.x, e.y, p.x, p.y)));
+      const spotted =
+        !p.isInvisible &&
+        (stragglerHunt || inProximity || (dist <= losRange && hasLineOfSight(state.map, e.x, e.y, p.x, p.y)));
       if (spotted) {
         const wakeStagger = computePocketWakeStagger(state.enemies, e);
         const minWakeCooldown = 18 + wakeStagger;
@@ -355,6 +421,7 @@ export function stepEnemies(state: SimState): void {
       desiredVx = Math.cos(e.aimAngle) * baseMoveSpeed * 0.38;
       desiredVy = Math.sin(e.aimAngle) * baseMoveSpeed * 0.38;
     } else if (
+      !stragglerHunt &&
       e.aiState === 'chase' &&
       dist > ENEMY_DEAGGRO_RANGE &&
       !hasLineOfSight(state.map, e.x, e.y, p.x, p.y)
@@ -834,6 +901,38 @@ export function stepEnemies(state: SimState): void {
       if (e.aiState === 'idle' && (res.hitX || res.hitY)) {
         e.stateTimer = 0;
         e.recoveryTicks = nextInt(state, 28, 56);
+      } else if (
+        stragglerHunt &&
+        e.aiState === 'chase' &&
+        !isFlier &&
+        moveSpeed > 0.05 &&
+        (res.hitX || res.hitY)
+      ) {
+        // Nudge hunting stragglers around protruding destructible rock walls instead of nose-pressing flat faces
+        const ts = state.map.tileSize;
+        const tx = worldToTile(e.x, ts);
+        const ty = worldToTile(e.y, ts);
+        let slideX = 0;
+        let slideY = 0;
+        if (res.hitX && Math.abs(e.vy) < moveSpeed * 0.45) {
+          const prefY = dy >= 0 ? 1 : -1;
+          const canPref = !isBlockingForMover(getTileAt(state.map, tx, ty + prefY), false);
+          const dirY = canPref ? prefY : -prefY;
+          slideY = dirY * moveSpeed * 0.85;
+        }
+        if (res.hitY && Math.abs(e.vx) < moveSpeed * 0.45) {
+          const prefX = dx >= 0 ? 1 : -1;
+          const canPref = !isBlockingForMover(getTileAt(state.map, tx + prefX, ty), false);
+          const dirX = canPref ? prefX : -prefX;
+          slideX = dirX * moveSpeed * 0.85;
+        }
+        if (slideX !== 0 || slideY !== 0) {
+          const slip = resolveCircleVsTilemap(state.map, e.x, e.y, slideX, slideY, e.radius, false);
+          e.x = slip.x;
+          e.y = slip.y;
+          e.vx = slip.vx;
+          e.vy = slip.vy;
+        }
       }
     }
 

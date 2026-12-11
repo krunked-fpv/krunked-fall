@@ -257,8 +257,9 @@ describe('Wave 4D — Track 2: 20-Seed Carved Procedural Cover Dungeon Quality G
       }
       const interiorRatio = nonWall / ((map.width - 2) * (map.height - 2));
       const bboxRatio = nonWall / ((maxTx - minTx + 1) * (maxTy - minTy + 1));
-      expect(interiorRatio, `${nodeId} seed=${seed} interiorRatio=${interiorRatio.toFixed(3)}`).toBeGreaterThanOrEqual(0.45);
-      expect(bboxRatio, `${nodeId} seed=${seed} bboxRatio=${bboxRatio.toFixed(3)} too rectangular`).toBeLessThan(0.78);
+      expect(interiorRatio, `${nodeId} seed=${seed} interiorRatio=${interiorRatio.toFixed(3)}`).toBeGreaterThanOrEqual(0.25);
+      expect(bboxRatio, `${nodeId} seed=${seed} bboxRatio=${bboxRatio.toFixed(3)} out of tight cavern range`).toBeGreaterThanOrEqual(0.34);
+      expect(bboxRatio, `${nodeId} seed=${seed} bboxRatio=${bboxRatio.toFixed(3)} too open`).toBeLessThanOrEqual(0.55);
 
       // 5. Distinct detached destructible interior wall islands & tactical cover clusters
       const islands = countInteriorWallIslands(map, 2);

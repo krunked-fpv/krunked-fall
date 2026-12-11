@@ -1017,6 +1017,8 @@ export interface SimState {
   stageBannerTicks?: number;
   stageBannerActLabel?: string;
   stageBannerTitle?: string;
+  combatQuietTicks?: number;
+  areaClearBeatTicks?: number;
   godMode: boolean;
   nextEntityId: number;
 }

@@ -15,7 +15,12 @@ export {
   type OverworldNodeVisualState,
   type OverworldUiCallbacks,
 } from './overworldUi.js';
-export { CombatHud, type CombatHudCallbacks } from './combatHud.js';
+export {
+  CombatHud,
+  AREA_CLEAR_BANNER_HOLD_MS,
+  AREA_CLEAR_BANNER_FADE_MS,
+  type CombatHudCallbacks,
+} from './combatHud.js';
 export {
   Overlays,
   buildRunUnlockReveals,
@@ -33,4 +38,14 @@ export {
   type TouchControlsCallbacks,
   type TouchControlsInputState,
 } from './touchControls.js';
-export { UiManager, type UiManagerCallbacks } from './uiManager.js';
+export {
+  UiManager,
+  SCREEN_TRANSITION_CLOSE_MS,
+  SCREEN_TRANSITION_HOLD_MS,
+  SCREEN_TRANSITION_OPEN_MS,
+  SCREEN_TRANSITION_TOTAL_MS,
+  formatTransitionDescriptor,
+  type LetterboxWipeOptions,
+  type ScreenTransitionDescriptor,
+  type UiManagerCallbacks,
+} from './uiManager.js';

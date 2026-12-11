@@ -43,6 +43,7 @@ export {
   computeReachableMask,
   ensureMapConnectivity,
   ensureSingleWalkableComponent,
+  thickenAndCleanWallSlivers,
   countInteriorWallIslands,
   findNearestWalkablePos,
 } from './tilemap.js';
@@ -73,6 +74,7 @@ export {
 } from './modGraph.js';
 
 export {
+  hasInnateExplosivePayload,
   createWeaponInstance,
   updateWeaponTimers,
   tryFireWeapon,
@@ -129,6 +131,9 @@ export {
   ENEMY_ALERT_PROXIMITY_RANGE,
   ENEMY_CHAIN_AGGRO_RANGE,
   ENEMY_DEAGGRO_RANGE,
+  STRAGGLER_HUNT_THRESHOLD,
+  STRAGGLER_QUIET_TICKS,
+  isStragglerHuntActive,
   ENEMY_AIM_LOCK_PROGRESS,
   POCKET_STAGGER_RADIUS,
   MAX_WAKE_STAGGER_TICKS,
@@ -181,6 +186,8 @@ export {
   EXIT_INTERACT_RADIUS,
   EXIT_PROMPT_RADIUS,
   STAGE_BANNER_DURATION_TICKS,
+  AREA_CLEAR_HITSTOP_TICKS,
+  AREA_CLEAR_BEAT_TICKS,
   formatActRoman,
   getExitHatchPromptText,
   getHubReturnHatchPromptText,

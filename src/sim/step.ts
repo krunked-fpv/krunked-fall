@@ -85,20 +85,22 @@ export const BASE_MAX_AMMO: readonly [number, number, number, number, number, nu
   180, // 5: Energy / Plasma Cells
 ];
 
-export const TRAINING_DUMMY_COMBAT_HP = 80;
+export const TRAINING_DUMMY_COMBAT_HP = 40;
 
-export const PORT_IN_DURATION_TICKS = 50; // ~0.83s Bifrost beam-down arrival beat at 60 Hz
-export const PORT_IN_EARLY_RELEASE_TICK = 24; // 0.40s speedrunner early release once moving/firing
+export const PORT_IN_DURATION_TICKS = 80; // ~1.33s Bifrost beam-down arrival beat at 60 Hz
+export const PORT_IN_EARLY_RELEASE_TICK = 50; // ~0.83s minimum settle breath before early move/fire release
 export const PORT_OUT_DURATION_TICKS = 27; // 0.45s hatch dive-in / Bifrost beam-out wipe
 export const EXIT_DWELL_REQUIRED_TICKS = 33; // 0.55s deliberate charge dwell on open floor hatch
 export const EXIT_DWELL_RADIUS = 16;
-export const EXIT_INTERACT_RADIUS = 52;
-export const EXIT_PROMPT_RADIUS = 52;
-export const STAGE_BANNER_DURATION_TICKS = 126; // ~2.1s slide-in/hold/fade stage intro banner
+export const EXIT_INTERACT_RADIUS = 64;
+export const EXIT_PROMPT_RADIUS = 64;
+export const STAGE_BANNER_DURATION_TICKS = 156; // ~2.6s slide-in/hold/fade stage intro banner
+export const AREA_CLEAR_HITSTOP_TICKS = 6; // Brief celebratory freeze-frame when final foe drops
+export const AREA_CLEAR_BEAT_TICKS = 33; // ~0.55s celebratory room-clear wave beat at 60 Hz
 
 /**
  * Returns the pill-backed world label rendered above an unlocked combat exit
- * hatch: switches from `EXIT` to `[E] DESCEND` (or `[E] END RUN`) within 52px.
+ * hatch: switches from `EXIT` to `[E] DESCEND` (or `[E] END RUN`) within 64px.
  */
 export function getExitHatchPromptText(
   state: Pick<SimState, 'screenMode' | 'map' | 'player'>,
@@ -115,7 +117,7 @@ export function getExitHatchPromptText(
 
 /**
  * Returns the pill-backed world label rendered above an always-active training
- * room Return-to-Hub floor hatch (matches the 52px `[E]` interact threshold).
+ * room Return-to-Hub floor hatch (matches the 64px `[E]` interact threshold).
  */
 export function getHubReturnHatchPromptText(
   state: Pick<SimState, 'screenMode' | 'map' | 'player'>,
@@ -504,6 +506,8 @@ export function createInitialSimState(
     stageBannerTicks: 0,
     stageBannerActLabel: '',
     stageBannerTitle: '',
+    combatQuietTicks: 0,
+    areaClearBeatTicks: 0,
     godMode: false,
     nextEntityId: 10,
   };
@@ -569,6 +573,8 @@ export function enterHub(state: SimState): SimState {
   state.stageBannerTicks = 0;
   state.stageBannerActLabel = '';
   state.stageBannerTitle = '';
+  state.combatQuietTicks = 0;
+  state.areaClearBeatTicks = 0;
   p.postDashBonusTicks = 0;
   p.iframes = 0;
   p.dashTicks = 0;
@@ -614,6 +620,8 @@ export function enterOverworld(state: SimState): SimState {
   state.hubReturnDwellTicks = 0;
   state.trainingTargetTotal = 0;
   state.stageBannerTicks = 0;
+  state.combatQuietTicks = 0;
+  state.areaClearBeatTicks = 0;
   state.player.postDashBonusTicks = 0;
   state.player.modDetach = null;
   state.projectiles.length = 0;
@@ -654,6 +662,8 @@ export function enterNode(state: SimState, nodeId: string): SimState {
   state.stageBannerTicks = 0;
   state.stageBannerActLabel = '';
   state.stageBannerTitle = '';
+  state.combatQuietTicks = 0;
+  state.areaClearBeatTicks = 0;
   state.enemies = [];
   state.projectiles = [];
   state.pickups = [];
@@ -1507,6 +1517,9 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
   if (state.screenMode === 'combat' && (state.stageBannerTicks ?? 0) > 0) {
     state.stageBannerTicks = (state.stageBannerTicks ?? 1) - 1;
   }
+  if (state.screenMode === 'combat' && (state.areaClearBeatTicks ?? 0) > 0) {
+    state.areaClearBeatTicks = (state.areaClearBeatTicks ?? 1) - 1;
+  }
 
   // 0. Deliberate Bifrost Port-In arrival beat & Exit Hatch dive-out wipe
   if (state.screenMode === 'combat' && state.roomTransition) {
@@ -1705,6 +1718,10 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
     p.animTimer = 0;
   }
 
+  const prevEnemyCount = state.enemies.length;
+  const prevDamageDealt = p.damageDealt;
+  const prevPlayerHp = p.hp;
+
   // 7. Weapon execution, dual-wield, burst continuation, drones
   stepWeapons(state, input, activeStats);
 
@@ -1714,10 +1731,18 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
   // 9. Swept Projectile Physics & Collisions
   stepProjectiles(state);
 
+  if (p.damageDealt > prevDamageDealt || p.hp < prevPlayerHp || state.enemies.length < prevEnemyCount) {
+    state.combatQuietTicks = 0;
+  }
+
   // 10. Enemy & Two-Phase Boss AI + Boss Hazards + Elemental Status Effects
   stepEnemies(state);
   stepBossHazards(state);
   stepStatusEffects(state);
+
+  if (p.damageDealt > prevDamageDealt || p.hp < prevPlayerHp || state.enemies.length < prevEnemyCount) {
+    state.combatQuietTicks = 0;
+  }
 
   // 10b. Soft player-vs-enemy/boss separation pushout (tilemap-safe, deterministic)
   applyPlayerEnemySeparation(state);
@@ -1784,6 +1809,11 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
   } else if (state.screenMode === 'combat') {
     if (!state.map.exitUnlocked && state.enemies.length === 0) {
       state.map.exitUnlocked = true;
+      state.combatQuietTicks = 0;
+      state.areaClearBeatTicks = AREA_CLEAR_BEAT_TICKS;
+      if (prevEnemyCount > 0) {
+        state.hitstopTicks = Math.max(state.hitstopTicks, AREA_CLEAR_HITSTOP_TICKS);
+      }
       state.runStats.roomsCleared += 1;
       markNodeCleared(state, state.currentNodeId);
 

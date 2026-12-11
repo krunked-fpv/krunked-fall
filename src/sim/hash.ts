@@ -98,6 +98,8 @@ export function hashSimState(state: SimState): string {
   h = mixU32(h, state.hubReturnDwellTicks ?? 0);
   h = mixU32(h, state.trainingTargetTotal ?? 0);
   h = mixU32(h, state.stageBannerTicks ?? 0);
+  h = mixU32(h, state.combatQuietTicks ?? 0);
+  h = mixU32(h, state.areaClearBeatTicks ?? 0);
   if (state.roomTransition) {
     h = mixByte(h, 1);
     h = mixString(h, state.roomTransition.phase);

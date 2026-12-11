@@ -32,6 +32,8 @@ import {
 } from '../data/index.js';
 import type { GamepadGlyphSet, WorldToScreenFn } from '../input/index.js';
 import {
+  EXIT_INTERACT_RADIUS,
+  STAGE_BANNER_DURATION_TICKS,
   computeModAttachPreview,
   computeWeaponComparison,
   findNearestFloorInteractable,
@@ -80,6 +82,8 @@ const TIER_COLORS: readonly string[] = [
   '#ff3d5e',
 ];
 const LOKI_FADE_TICKS = 48;
+export const AREA_CLEAR_BANNER_HOLD_MS = 2200;
+export const AREA_CLEAR_BANNER_FADE_MS = 450;
 
 export class CombatHud {
   private readonly root: HTMLElement;
@@ -789,6 +793,10 @@ export class CombatHud {
     const loopTag = state.loopCount > 0 ? ` · L${state.loopCount}` : '';
     this.stageTextEl.textContent = `ACT ${state.act} · ${node.displayName}${loopTag}`;
     const isTrainingNode = node.nodeType === 'training';
+    let livingFoes = 0;
+    for (let i = 0; i < state.enemies.length; i++) {
+      if (state.enemies[i].hp > 0) livingFoes += 1;
+    }
     if (state.map.exitUnlocked) {
       this.foesTextEl.className = 'kf-hud-foes clear';
       this.foesTextEl.textContent =
@@ -798,16 +806,16 @@ export class CombatHud {
             ? 'TRAINING CLEAR'
             : 'EXIT OPEN';
     } else if (isTrainingNode) {
-      const totalTargets = Math.max(state.enemies.length, state.trainingTargetTotal ?? state.enemies.length);
-      const clearedTargets = Math.max(0, totalTargets - state.enemies.length);
-      this.foesTextEl.className = 'kf-hud-foes';
-      this.foesTextEl.textContent = `DESTROY TARGETS (${clearedTargets}/${totalTargets})`;
+      const totalTargets = Math.max(livingFoes, state.trainingTargetTotal ?? livingFoes);
+      const clearedTargets = Math.max(0, totalTargets - livingFoes);
+      this.foesTextEl.className = livingFoes > 0 && livingFoes <= 3 ? 'kf-hud-foes low-foes' : 'kf-hud-foes';
+      this.foesTextEl.textContent = `TARGETS ${clearedTargets}/${totalTargets}`;
     } else {
-      this.foesTextEl.className = 'kf-hud-foes';
-      this.foesTextEl.textContent = `${state.enemies.length} FOES`;
+      this.foesTextEl.className = livingFoes > 0 && livingFoes <= 3 ? 'kf-hud-foes low-foes' : 'kf-hud-foes';
+      this.foesTextEl.textContent = livingFoes === 1 ? '1 FOE' : `${livingFoes} FOES`;
     }
 
-    // Transient AREA CLEAR! / TRAINING COMPLETE! / LEVEL CLEAR! banner when floor hatch unlocks mid-room
+    // Celebratory AREA CLEAR! / TRAINING COMPLETE! / LEVEL CLEAR! banner (2.2s full hold + 0.45s fade)
     const roomKey = `${state.currentNodeId}:${state.map.width}x${state.map.height}`;
     if (roomKey !== this.lastExitRoomKey) {
       this.lastExitRoomKey = roomKey;
@@ -823,25 +831,30 @@ export class CombatHud {
           : 'AREA CLEAR!';
       this.clearBannerSub.textContent =
         state.map.exitKind === 'end_run'
-          ? 'DESCEND THE END RUN HATCH'
+          ? '· END RUN HATCH OPEN ·'
           : isTrainingNode
-            ? 'USE EXIT HATCH OR RETURN TO HUB'
-            : 'PROCEED TO THE EMERALD EXIT HATCH';
-      this.clearBannerUntilMs = nowMs + 2600;
+            ? '· EMERALD HATCH OPEN · RETURN TO HUB ·'
+            : '· EMERALD HATCH OPEN ·';
+      this.clearBannerEl.classList.remove('pop');
+      void this.clearBannerEl.offsetWidth;
+      this.clearBannerEl.classList.add('pop');
+      this.clearBannerUntilMs = nowMs + AREA_CLEAR_BANNER_HOLD_MS + AREA_CLEAR_BANNER_FADE_MS;
     }
     if (nowMs < this.clearBannerUntilMs) {
       this.clearBannerEl.style.display = 'flex';
-      const rem = (this.clearBannerUntilMs - nowMs) / 450;
-      this.clearBannerEl.style.opacity = Math.min(1, Math.max(0, rem)).toFixed(2);
+      const remainingMs = this.clearBannerUntilMs - nowMs;
+      const opacity = remainingMs > AREA_CLEAR_BANNER_FADE_MS ? 1 : remainingMs / AREA_CLEAR_BANNER_FADE_MS;
+      this.clearBannerEl.style.opacity = Math.min(1, Math.max(0, opacity)).toFixed(2);
     } else if (this.clearBannerEl.style.display !== 'none') {
       this.clearBannerEl.style.display = 'none';
+      this.clearBannerEl.classList.remove('pop');
     }
 
     // Deterministic centered Stage Intro Banner driven by sim `stageBannerTicks`
     const bannerTicks = state.stageBannerTicks ?? 0;
     const bannerTitle = state.stageBannerTitle ?? '';
     if (state.screenMode === 'combat' && bannerTicks > 0 && bannerTitle) {
-      const totalBanner = 126;
+      const totalBanner = STAGE_BANNER_DURATION_TICKS;
       const elapsed = totalBanner - bannerTicks;
       const inT = Math.max(0, Math.min(1, elapsed / 12));
       const outT = Math.max(0, Math.min(1, bannerTicks / 28));
@@ -968,12 +981,12 @@ export class CombatHud {
     const nearHubReturn =
       state.map.hubReturnX !== undefined &&
       state.map.hubReturnY !== undefined &&
-      Math.hypot(p.x - state.map.hubReturnX, p.y - state.map.hubReturnY) <= 52;
+      Math.hypot(p.x - state.map.hubReturnX, p.y - state.map.hubReturnY) <= EXIT_INTERACT_RADIUS;
     if (!showingGroundCard && nearHubReturn) {
       const dwell = state.hubReturnDwellTicks ?? 0;
       const dwellHint = dwell > 0 ? ` · ${Math.round((dwell / 33) * 100)}%` : ' (OR STAND)';
       promptText = `${interactTag} RETURN TO HUB${dwellHint}`;
-    } else if (!showingGroundCard && state.map.exitUnlocked && Math.hypot(p.x - state.map.exitX, p.y - state.map.exitY) <= 52) {
+    } else if (!showingGroundCard && state.map.exitUnlocked && Math.hypot(p.x - state.map.exitX, p.y - state.map.exitY) <= EXIT_INTERACT_RADIUS) {
       const dwell = state.exitDwellTicks ?? 0;
       const dwellHint = dwell > 0 ? ` · ${Math.round((dwell / 33) * 100)}%` : ' (OR STAND)';
       promptText =

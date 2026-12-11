@@ -435,6 +435,7 @@ export function applyDamageToEnemy(
   const prevHitFlash = enemy.hitFlashTicks;
   enemy.hp -= finalDamage;
   enemy.hitFlashTicks = 4;
+  state.combatQuietTicks = 0;
 
   // Wake idle targets (including mimics) immediately when damaged, plus very close squadmates
   // with deterministic 0..18 tick stagger offsets so alerted pockets weave readable volleys.

@@ -102,11 +102,18 @@ describe('Wave 4A — Gameplay Feel, Mob Speed, AI Cadence & Combat Balance', ()
     state.player.x = 80;
     state.player.y = 160;
 
-    // Distant bandit outside LOS alert range remains idle (no instant room-wide bee-lining)
+    // Distant bandit outside LOS alert range remains idle while a full pack (> 4 foes) is still alive
     const distant = createEnemyState(state, 'bandit', 80 + ENEMY_ALERT_LOS_RANGE + 90, 160);
     distant.x = 80 + ENEMY_ALERT_LOS_RANGE + 90;
     distant.y = 160;
-    state.enemies = [distant];
+    const distantSquad = [distant];
+    for (let k = 0; k < 4; k++) {
+      const ally = createEnemyState(state, 'bandit', 80 + ENEMY_ALERT_LOS_RANGE + 140 + k * 24, 160);
+      ally.x = 80 + ENEMY_ALERT_LOS_RANGE + 140 + k * 24;
+      ally.y = 160;
+      distantSquad.push(ally);
+    }
+    state.enemies = distantSquad;
 
     const neutral = { ...createNeutralInput(), aimWorldX: distant.x, aimWorldY: distant.y };
     for (let t = 0; t < 20; t++) {
@@ -115,6 +122,7 @@ describe('Wave 4A — Gameplay Feel, Mob Speed, AI Cadence & Combat Balance', ()
     expect(distant.aiState).toBe('idle');
 
     // Bring bandit inside alert radius with clear LOS -> wakes -> telegraphs (18-28 ticks) -> fires -> cooldown pause
+    state.enemies = [distant];
     distant.x = 210;
     distant.prevX = 210;
     distant.attackCooldown = 0;

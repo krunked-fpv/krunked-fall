@@ -371,10 +371,10 @@ export class TouchControls {
       const nearHubReturn =
         state.map.hubReturnX !== undefined &&
         state.map.hubReturnY !== undefined &&
-        Math.hypot(p.x - state.map.hubReturnX, p.y - state.map.hubReturnY) <= 52;
+        Math.hypot(p.x - state.map.hubReturnX, p.y - state.map.hubReturnY) <= 64;
       const nearExit =
         state.map.exitUnlocked &&
-        Math.hypot(p.x - state.map.exitX, p.y - state.map.exitY) <= 52;
+        Math.hypot(p.x - state.map.exitX, p.y - state.map.exitY) <= 64;
 
       if (nearHubReturn || nearExit) {
         nextMode = 'interact';

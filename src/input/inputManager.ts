@@ -22,6 +22,7 @@ import type {
   SimState,
   UiNavActions,
 } from '../contracts/index.js';
+import { EXIT_INTERACT_RADIUS } from '../sim/step.js';
 import {
   DEFAULT_CONTROLLER_SETTINGS,
   captureGamepadAxisBaseline,
@@ -1192,13 +1193,13 @@ export class InputManager {
       if (
         state.map.hubReturnX !== undefined &&
         state.map.hubReturnY !== undefined &&
-        Math.hypot(p.x - state.map.hubReturnX, p.y - state.map.hubReturnY) <= 52
+        Math.hypot(p.x - state.map.hubReturnX, p.y - state.map.hubReturnY) <= EXIT_INTERACT_RADIUS
       ) {
         return true;
       }
-      // Unlocked Bifrost exit hatch (matches EXIT_INTERACT_RADIUS = 52 in src/sim/step.ts)
+      // Unlocked Bifrost exit hatch (matches EXIT_INTERACT_RADIUS = 64 in src/sim/step.ts)
       if (state.map.exitUnlocked) {
-        if (Math.hypot(p.x - state.map.exitX, p.y - state.map.exitY) <= 52) {
+        if (Math.hypot(p.x - state.map.exitX, p.y - state.map.exitY) <= EXIT_INTERACT_RADIUS) {
           return true;
         }
       }

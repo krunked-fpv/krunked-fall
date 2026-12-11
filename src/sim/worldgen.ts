@@ -32,7 +32,9 @@ import {
   isExplosiveBarrelCoord,
   isWalkableTile,
   setTileAt,
+  thickenAndCleanWallSlivers,
   tileToWorldCenter,
+  verifyMapConnectivity,
 } from './tilemap.js';
 
 export interface GeneratedWorld {
@@ -517,66 +519,68 @@ function pickSpacedTiles(
   return chosen;
 }
 
+// Strictly chunky (>= 2 tiles thick along every arm) destructible rock island masses
+// so procedural carving never introduces flimsy 1-tile-wide wall slivers.
 const ISLAND_SHAPES: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
-  // 2x2 destructible bastion pillar
+  // 2x2 destructible bastion pillar (4 tiles)
   [
     [0, 0], [1, 0],
     [0, 1], [1, 1],
   ],
-  // 3x2 canyon rib divider
+  // 3x2 canyon rib divider (6 tiles)
   [
     [0, 0], [1, 0], [2, 0],
     [0, 1], [1, 1], [2, 1],
   ],
-  // 2x3 vertical chokepoint pier
+  // 2x3 vertical chokepoint pier (6 tiles)
   [
     [0, 0], [1, 0],
     [0, 1], [1, 1],
     [0, 2], [1, 2],
   ],
-  // L-corner NE/SE/SW/NW (5 tiles each) for crisp peek-shooting pockets
+  // 4x2 heavy canyon spine (8 tiles)
   [
-    [0, 0], [1, 0], [2, 0],
-    [0, 1],
-    [0, 2],
+    [0, 0], [1, 0], [2, 0], [3, 0],
+    [0, 1], [1, 1], [2, 1], [3, 1],
   ],
+  // 2x4 vertical monolith divider (8 tiles)
   [
-    [0, 0], [1, 0], [2, 0],
-    [2, 1],
-    [2, 2],
+    [0, 0], [1, 0],
+    [0, 1], [1, 1],
+    [0, 2], [1, 2],
+    [0, 3], [1, 3],
   ],
+  // Notched 3x3 organic rock mesas (8 tiles each, zero 1-tile arms)
   [
-    [0, 0],
-    [0, 1],
+    [0, 0], [1, 0],
+    [0, 1], [1, 1], [2, 1],
     [0, 2], [1, 2], [2, 2],
   ],
-  [
-    [2, 0],
-    [2, 1],
-    [0, 2], [1, 2], [2, 2],
-  ],
-  // Notched 3x3 organic rock mesa (7 tiles)
   [
     [1, 0], [2, 0],
     [0, 1], [1, 1], [2, 1],
-    [0, 2], [1, 2],
+    [0, 2], [1, 2], [2, 2],
   ],
-  // T-spur ruin divider (5 tiles)
   [
     [0, 0], [1, 0], [2, 0],
-    [1, 1],
-    [1, 2],
+    [0, 1], [1, 1], [2, 1],
+    [0, 2], [1, 2],
+  ],
+  [
+    [0, 0], [1, 0], [2, 0],
+    [0, 1], [1, 1], [2, 1],
+    [1, 2], [2, 2],
   ],
 ];
 
 const BARRICADE_SHAPES: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
   [[0, 0], [1, 0]],
   [[0, 0], [0, 1]],
-  [[0, 0], [1, 0], [2, 0]],
-  [[0, 0], [0, 1], [0, 2]],
   [[0, 0], [1, 0], [0, 1]],
   [[0, 0], [1, 0], [1, 1]],
   [[0, 0], [0, 1], [1, 1]],
+  [[0, 0], [1, 0]],
+  [[0, 0], [0, 1]],
 ];
 
 const CARDINAL_DIRS: ReadonlyArray<readonly [number, number]> = [
@@ -610,29 +614,6 @@ function carveOrganicEllipse(
       setTileAt(map, tx, ty, TileKind.Floor);
     }
   }
-}
-
-function carveOrganicLobe(
-  rng: RngCarrier,
-  map: TileMapState,
-  cx: number,
-  cy: number,
-  rx: number,
-  ry: number,
-  blockedMask?: Uint8Array,
-): void {
-  carveOrganicEllipse(map, cx, cy, rx, ry, blockedMask);
-  // Twin offset cheek stamps break symmetry into natural cavern / canyon pockets
-  const ox = nextInt(rng, -2, 2);
-  const oy = nextInt(rng, -1, 1);
-  carveOrganicEllipse(
-    map,
-    Math.max(3, Math.min(map.width - 4, cx + ox)),
-    Math.max(3, Math.min(map.height - 4, cy + oy)),
-    Math.max(1.8, rx * 0.78),
-    Math.max(1.8, ry * 0.82),
-    blockedMask,
-  );
 }
 
 function carveWindingTunnel(
@@ -676,8 +657,10 @@ function carveWindingTunnel(
 
 function measureCarveRatios(map: TileMapState): {
   nonWallCount: number;
+  walkableCount: number;
   interiorRatio: number;
   bboxRatio: number;
+  walkableBboxRatio: number;
   minTx: number;
   maxTx: number;
   minTy: number;
@@ -685,6 +668,7 @@ function measureCarveRatios(map: TileMapState): {
 } {
   const { width, height, tiles } = map;
   let nonWallCount = 0;
+  let walkableCount = 0;
   let minTx = width;
   let maxTx = -1;
   let minTy = height;
@@ -696,6 +680,7 @@ function measureCarveRatios(map: TileMapState): {
       const k = tiles[rowOff + tx] as TileKind;
       if (k !== TileKind.WallDestructible && k !== TileKind.WallBedrock) {
         nonWallCount += 1;
+        if (isWalkableTile(k)) walkableCount += 1;
         if (tx < minTx) minTx = tx;
         if (tx > maxTx) maxTx = tx;
         if (ty < minTy) minTy = ty;
@@ -710,8 +695,10 @@ function measureCarveRatios(map: TileMapState): {
       : interiorTiles;
   return {
     nonWallCount,
+    walkableCount,
     interiorRatio: nonWallCount / interiorTiles,
     bboxRatio: nonWallCount / bboxTiles,
+    walkableBboxRatio: walkableCount / bboxTiles,
     minTx,
     maxTx,
     minTy,
@@ -823,8 +810,8 @@ function countWalkableNeighbors8(map: TileMapState, tx: number, ty: number): num
 function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWorld {
   const isArena = node.nodeType === 'arena';
   const rc = Math.max(1, Math.min(4, node.roomCount || 2));
-  const width = isArena ? 46 : 46 + rc * 4;
-  const height = isArena ? 28 : 30 + rc * 2;
+  const width = isArena ? 44 : 44 + rc * 3;
+  const height = isArena ? 26 : 27 + rc * 2;
 
   // Begin packed with destructible rock/masonry so Nuclear Throne-style brush walkers
   // carve authentic irregular caverns, canyons, loops, and breachable interior dividers.
@@ -860,149 +847,156 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
     exitTx = width - 9;
     exitTy = Math.max(7, Math.min(height - 8, midY + nextInt(rng, -2, 2)));
 
-    // Organic lobed coliseum perimeter ring + lively central brawling bowl
-    const ringCount = 8;
+    // Tight clover/coliseum perimeter ring + compact central brawling pocket framed by chunky pillars
+    const ringCount = 6;
     const phase = nextInt(rng, 0, 314) / 100;
     for (let i = 0; i < ringCount; i++) {
-      const ang = (i / ringCount) * Math.PI * 2 + phase * 0.25;
-      const wobble = 0.86 + ((i % 2 === 0 ? 1 : -1) * nextInt(rng, 4, 14)) / 100;
-      const lx = clampX(midX + Math.cos(ang) * (width * 0.34) * wobble);
-      const ly = clampY(midY + Math.sin(ang) * (height * 0.32) * wobble);
+      const ang = (i / ringCount) * Math.PI * 2 + phase * 0.22;
+      const wobble = 0.92 + ((i % 2 === 0 ? 1 : -1) * nextInt(rng, 2, 7)) / 100;
+      const lx = clampX(midX + Math.cos(ang) * (width * 0.39) * wobble);
+      const ly = clampY(midY + Math.sin(ang) * (height * 0.36) * wobble);
       lobes.push({ tx: lx, ty: ly });
-      carveOrganicLobe(rng, map, lx, ly, nextInt(rng, 34, 46) / 10, nextInt(rng, 28, 38) / 10);
+      carveOrganicEllipse(map, lx, ly, nextInt(rng, 22, 28) / 10, nextInt(rng, 18, 23) / 10);
     }
     for (let i = 0; i < lobes.length; i++) {
       const a = lobes[i];
       const b = lobes[(i + 1) % lobes.length];
-      carveWindingTunnel(rng, map, a.tx, a.ty, b.tx, b.ty, 1.9);
+      carveWindingTunnel(rng, map, a.tx, a.ty, b.tx, b.ty, 1.32);
     }
-    carveOrganicLobe(rng, map, midX, midY, 5.2, 3.8);
-    carveWindingTunnel(rng, map, spawnTx, spawnTy, midX, midY, 2.0);
-    carveWindingTunnel(rng, map, midX, midY, exitTx, exitTy, 2.0);
-    carveWindingTunnel(rng, map, midX, clampY(5), midX, clampY(height - 6), 1.8);
+    carveOrganicEllipse(map, midX, midY, 3.3, 2.5);
+    carveWindingTunnel(rng, map, spawnTx, spawnTy, midX, midY, 1.35);
+    carveWindingTunnel(rng, map, midX, midY, exitTx, exitTy, 1.35);
+    carveWindingTunnel(rng, map, midX, clampY(5), midX, clampY(height - 6), 1.25);
   } else {
-    // 4 distinct macro dungeon silhouettes + random Y mirror so every seed has a unique floorplan
+    // 4 distinct tight interlocking cavern silhouettes (3-5 compact combat chambers separated by thick rock)
     const archetype = nextInt(rng, 0, 3);
-    spawnTx = nextInt(rng, 7, 10);
-    exitTx = width - 1 - nextInt(rng, 7, 10);
+    spawnTx = nextInt(rng, 7, 9);
+    exitTx = width - 1 - nextInt(rng, 7, 9);
 
     if (archetype === 0) {
-      // Sweeping S-curve canyon with flanking overlook bays and cross-cut bypass
-      spawnTy = Math.max(7, Math.min(height - 8, mapYFrac(0.28 + nextInt(rng, -5, 5) / 100)));
-      exitTy = Math.max(7, Math.min(height - 8, mapYFrac(0.72 + nextInt(rng, -5, 5) / 100)));
+      // Snaking S-curve warren with twin flanking ambush pockets
+      spawnTy = Math.max(7, Math.min(height - 8, mapYFrac(0.27 + nextInt(rng, -4, 4) / 100)));
+      exitTy = Math.max(7, Math.min(height - 8, mapYFrac(0.73 + nextInt(rng, -4, 4) / 100)));
       lobes.push(
         { tx: spawnTx, ty: spawnTy },
-        { tx: clampX(width * 0.34), ty: mapYFrac(0.2) },
-        { tx: clampX(width * 0.56), ty: mapYFrac(0.26) },
-        { tx: clampX(width * 0.44), ty: mapYFrac(0.74) },
-        { tx: clampX(width * 0.68), ty: mapYFrac(0.8) },
+        { tx: clampX(width * 0.36), ty: mapYFrac(0.19) },
+        { tx: clampX(width * 0.72), ty: mapYFrac(0.24) },
+        { tx: clampX(width * 0.28), ty: mapYFrac(0.78) },
+        { tx: clampX(width * 0.62), ty: mapYFrac(0.8) },
+        { tx: clampX(width * 0.5), ty: mapYFrac(0.5 + nextInt(rng, -6, 6) / 100) },
         { tx: exitTx, ty: exitTy },
-        { tx: clampX(width * 0.78), ty: mapYFrac(0.28) },
-        { tx: clampX(width * 0.24), ty: mapYFrac(0.74) },
       );
     } else if (archetype === 1) {
-      // Twin-lane forked street/mesa loop meeting around wide cross-streets
-      spawnTy = Math.max(7, Math.min(height - 8, mapYFrac(0.5 + nextInt(rng, -8, 8) / 100)));
-      exitTy = Math.max(7, Math.min(height - 8, mapYFrac(0.5 + nextInt(rng, -8, 8) / 100)));
+      // Twin-lane forked cavern loop framing heavy breachable central mesas
+      spawnTy = Math.max(7, Math.min(height - 8, mapYFrac(0.5 + nextInt(rng, -7, 7) / 100)));
+      exitTy = Math.max(7, Math.min(height - 8, mapYFrac(0.5 + nextInt(rng, -7, 7) / 100)));
       lobes.push(
         { tx: spawnTx, ty: spawnTy },
-        { tx: clampX(width * 0.34), ty: mapYFrac(0.2) },
-        { tx: clampX(width * 0.66), ty: mapYFrac(0.2) },
-        { tx: clampX(width * 0.34), ty: mapYFrac(0.8) },
-        { tx: clampX(width * 0.66), ty: mapYFrac(0.8) },
-        { tx: clampX(width * 0.5), ty: mapYFrac(0.5 + nextInt(rng, -10, 10) / 100) },
+        { tx: clampX(width * 0.35), ty: mapYFrac(0.18) },
+        { tx: clampX(width * 0.68), ty: mapYFrac(0.19) },
+        { tx: clampX(width * 0.35), ty: mapYFrac(0.82) },
+        { tx: clampX(width * 0.68), ty: mapYFrac(0.81) },
+        { tx: clampX(width * 0.51), ty: mapYFrac(0.5 + nextInt(rng, -7, 7) / 100) },
         { tx: exitTx, ty: exitTy },
       );
     } else if (archetype === 2) {
-      // Central mesa courtyard ring with cantilevered side pockets
-      spawnTy = Math.max(7, Math.min(height - 8, mapYFrac(0.58 + nextInt(rng, -8, 8) / 100)));
-      exitTy = Math.max(7, Math.min(height - 8, mapYFrac(0.4 + nextInt(rng, -8, 8) / 100)));
+      // Outer mesa ring cavern with tight cross-cut choke chamber
+      spawnTy = Math.max(7, Math.min(height - 8, mapYFrac(0.56 + nextInt(rng, -6, 6) / 100)));
+      exitTy = Math.max(7, Math.min(height - 8, mapYFrac(0.42 + nextInt(rng, -6, 6) / 100)));
       lobes.push(
         { tx: spawnTx, ty: spawnTy },
-        { tx: clampX(width * 0.26), ty: mapYFrac(0.2) },
-        { tx: clampX(width * 0.52), ty: mapYFrac(0.18) },
-        { tx: clampX(width * 0.77), ty: mapYFrac(0.22) },
+        { tx: clampX(width * 0.28), ty: mapYFrac(0.18) },
+        { tx: clampX(width * 0.58), ty: mapYFrac(0.17) },
+        { tx: clampX(width * 0.78), ty: mapYFrac(0.24) },
         { tx: exitTx, ty: exitTy },
-        { tx: clampX(width * 0.74), ty: mapYFrac(0.8) },
-        { tx: clampX(width * 0.48), ty: mapYFrac(0.82) },
-        { tx: clampX(width * 0.25), ty: mapYFrac(0.78) },
+        { tx: clampX(width * 0.72), ty: mapYFrac(0.82) },
+        { tx: clampX(width * 0.4), ty: mapYFrac(0.82) },
       );
     } else {
-      // Branched cross-cavern with asymmetric offset wing pockets
-      spawnTy = Math.max(7, Math.min(height - 8, mapYFrac(0.68 + nextInt(rng, -6, 6) / 100)));
-      exitTy = Math.max(7, Math.min(height - 8, mapYFrac(0.32 + nextInt(rng, -6, 6) / 100)));
+      // Offset spine tunnel with recessed north/south flank alcoves
+      spawnTy = Math.max(7, Math.min(height - 8, mapYFrac(0.68 + nextInt(rng, -5, 5) / 100)));
+      exitTy = Math.max(7, Math.min(height - 8, mapYFrac(0.32 + nextInt(rng, -5, 5) / 100)));
       lobes.push(
         { tx: spawnTx, ty: spawnTy },
-        { tx: clampX(width * 0.32), ty: mapYFrac(0.54) },
-        { tx: clampX(width * 0.5), ty: mapYFrac(0.48) },
-        { tx: clampX(width * 0.68), ty: mapYFrac(0.44) },
+        { tx: clampX(width * 0.34), ty: mapYFrac(0.54) },
+        { tx: clampX(width * 0.64), ty: mapYFrac(0.45) },
         { tx: exitTx, ty: exitTy },
-        { tx: clampX(width * 0.42), ty: mapYFrac(0.18) },
-        { tx: clampX(width * 0.62), ty: mapYFrac(0.82) },
-        { tx: clampX(width * 0.24), ty: mapYFrac(0.26) },
+        { tx: clampX(width * 0.44), ty: mapYFrac(0.17) },
+        { tx: clampX(width * 0.58), ty: mapYFrac(0.83) },
+        { tx: clampX(width * 0.24), ty: mapYFrac(0.23) },
       );
     }
 
-    // Stamp rounded irregular anchor pockets (never large rectangular halls)
+    // Stamp snug irregular pocket chambers (zero sprawling open halls)
     for (let i = 0; i < lobes.length; i++) {
       const l = lobes[i];
-      const rx = nextInt(rng, 32, 46) / 10;
-      const ry = nextInt(rng, 26, 38) / 10;
-      carveOrganicLobe(rng, map, l.tx, l.ty, rx, ry);
+      const rx = nextInt(rng, 22, 30) / 10;
+      const ry = nextInt(rng, 18, 25) / 10;
+      carveOrganicEllipse(map, l.tx, l.ty, rx, ry);
+      const ox = nextInt(rng, -1, 1);
+      const oy = nextInt(rng, -1, 1);
+      carveOrganicEllipse(
+        map,
+        Math.max(3, Math.min(width - 4, l.tx + ox)),
+        Math.max(3, Math.min(height - 4, l.ty + oy)),
+        Math.max(1.6, rx * 0.72),
+        Math.max(1.5, ry * 0.74),
+      );
     }
 
-    // Connect lobes with dashable 3-4 tile winding canyon passages & curved flanking loops
+    // Connect pockets with snug 2.5-3.5 tile winding tunnels forming thick-walled flanking loops
     const edges: ReadonlyArray<readonly [number, number]> =
       archetype === 0
-        ? [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [2, 6], [6, 5], [0, 7], [7, 3]]
+        ? [[0, 1], [1, 2], [2, 6], [0, 3], [3, 4], [4, 6], [1, 5], [5, 4]]
         : archetype === 1
-          ? [[0, 1], [1, 2], [2, 6], [0, 3], [3, 4], [4, 6], [1, 5], [5, 4], [3, 5]]
+          ? [[0, 1], [1, 2], [2, 6], [0, 3], [3, 4], [4, 6], [1, 5], [5, 4]]
           : archetype === 2
-            ? [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 0], [1, 6], [2, 5]]
-            : [[0, 1], [1, 2], [2, 3], [3, 4], [1, 5], [5, 3], [1, 6], [6, 4], [0, 7], [7, 5]];
+            ? [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 0], [2, 6]]
+            : [[0, 1], [1, 2], [2, 3], [1, 4], [4, 2], [1, 5], [5, 3], [0, 6], [6, 4]];
     for (const [ia, ib] of edges) {
       const a = lobes[ia];
       const b = lobes[ib];
       if (!a || !b) continue;
-      carveWindingTunnel(rng, map, a.tx, a.ty, b.tx, b.ty, nextInt(rng, 16, 20) / 10);
+      carveWindingTunnel(rng, map, a.tx, a.ty, b.tx, b.ty, nextInt(rng, 12, 15) / 10);
     }
 
-    // Multi-walker Nuclear Throne Drunkard's Walkers chip natural branching side nooks & juts
-    const targetInitialFill = nextInt(rng, 58, 63) / 100;
-    const walkerCount = 6 + rc;
+    // Short constrained drunkard's walkers carve rugged side alcoves without inflating open fill
+    const targetInitialBbox = nextInt(rng, 41, 46) / 100;
+    const walkerCount = 3 + Math.floor(rc / 2);
     for (let w = 0; w < walkerCount; w++) {
-      if (measureCarveRatios(map).interiorRatio >= targetInitialFill) break;
+      if (measureCarveRatios(map).walkableBboxRatio >= targetInitialBbox) break;
       const origin = lobes[nextInt(rng, 0, lobes.length - 1)];
       let wx = origin.tx;
       let wy = origin.ty;
       let dirIdx = nextInt(rng, 0, 3);
-      const steps = nextInt(rng, 14, 24);
+      const steps = nextInt(rng, 6, 11);
       for (let s = 0; s < steps; s++) {
-        if (chance(rng, 0.42)) {
+        if (chance(rng, 0.45)) {
           dirIdx = nextInt(rng, 0, 3);
         }
         const [dx, dy] = CARDINAL_DIRS[dirIdx];
         wx = Math.max(3, Math.min(width - 4, wx + dx * 2));
         wy = Math.max(3, Math.min(height - 4, wy + dy * 2));
-        const br = chance(rng, 0.4) ? 1.85 : 1.45;
+        const br = chance(rng, 0.35) ? 1.42 : 1.24;
         carveOrganicEllipse(map, wx, wy, br, br);
-        if (s % 4 === 3 && measureCarveRatios(map).interiorRatio >= targetInitialFill) break;
+        if (s % 3 === 2 && measureCarveRatios(map).walkableBboxRatio >= targetInitialBbox) break;
       }
     }
   }
 
-  // Guarantee generous circular breathing plaza around player spawn (>= 4.5 tiles clear) & exit
-  clearCircularPlaza(map, spawnTx, spawnTy, 4.9);
-  clearCircularPlaza(map, exitTx, exitTy, 3.0);
+  // Guarantee clean spawn breathing plaza (>= 4.5 tiles clear) & exit pocket (>= 2.5 tiles)
+  clearCircularPlaza(map, spawnTx, spawnTy, 4.65);
+  clearCircularPlaza(map, exitTx, exitTy, 2.55);
 
   map.spawnX = tileToWorldCenter(spawnTx, TILE_SIZE);
   map.spawnY = tileToWorldCenter(spawnTy, TILE_SIZE);
   map.exitX = tileToWorldCenter(exitTx, TILE_SIZE);
   map.exitY = tileToWorldCenter(exitTy, TILE_SIZE);
 
-  removeSingleTileWallSpecks(map);
+  // Clean awkward 1-tile-wide wall slivers before counting/ensuring chunky interior rock islands
+  thickenAndCleanWallSlivers(map, spawnTx, spawnTy, exitTx, exitTy, 2);
 
-  // Stamp distinct breachable interior wall islands (bastions, L-corners, notched mesas, dividers)
+  // Stamp distinct chunky (>= 2 tiles thick) breachable interior wall islands where chambers allow
   const desiredIslands = isArena ? 4 : Math.min(7, 4 + Math.floor(rc / 2));
   const tryStampIslands = (goal: number, margin: number, spacing: number, attempts: number): void => {
     for (let a = 0; a < attempts && placedIslands.length < goal; a++) {
@@ -1031,19 +1025,61 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
       placedClusters.push({ tx: Math.round(center.tx), ty: Math.round(center.ty) });
     }
   };
-  tryStampIslands(desiredIslands, 2, 7.0, 260);
-  tryStampIslands(desiredIslands, 1, 5.5, 220);
+  tryStampIslands(desiredIslands, 1, 5.4, 240);
 
-  // If a winding floorplan left tight corridors without room for >= 3 detached interior islands,
-  // hollow a clean organic mini-clearing around spaced candidates and raise a 2x2 destructible pillar.
+  // Guarantee >= 4 chunky detached interior wall islands (>= 4 tiles each) across tight caverns
   const minRequiredIslands = 4;
-  for (let a = 0; a < 180 && countInteriorWallIslands(map, 2) < minRequiredIslands; a++) {
+  for (let a = 0; a < 240 && countInteriorWallIslands(map, 4) < minRequiredIslands; a++) {
+    const ax = nextInt(rng, 5, width - 8);
+    const ay = nextInt(rng, 5, height - 8);
+    if (Math.hypot(ax + 0.5 - spawnTx, ay + 0.5 - spawnTy) < 6.4) continue;
+    if (Math.hypot(ax + 0.5 - exitTx, ay + 0.5 - exitTy) < 4.4) continue;
+    if (placedIslands.some((c) => Math.hypot(ax + 0.5 - c.tx, ay + 0.5 - c.ty) < 5.8)) continue;
+    // Prefer candidates sitting adjacent to existing carved cavern space so the ring stays compact
+    let touchesCarved = false;
+    for (let dy = -2; dy <= 3 && !touchesCarved; dy++) {
+      for (let dx = -2; dx <= 3; dx++) {
+        if (isWalkableTile(map.tiles[(ay + dy) * width + (ax + dx)] as TileKind)) {
+          touchesCarved = true;
+          break;
+        }
+      }
+    }
+    if (!touchesCarved && a < 160) continue;
+    const before: Array<[number, number, TileKind]> = [];
+    for (let dy = -1; dy <= 2; dy++) {
+      for (let dx = -1; dx <= 2; dx++) {
+        const tx = ax + dx;
+        const ty = ay + dy;
+        if (tx >= 2 && ty >= 2 && tx < width - 2 && ty < height - 2) {
+          before.push([tx, ty, map.tiles[ty * width + tx] as TileKind]);
+          if (!islandMask[ty * width + tx]) {
+            setTileAt(map, tx, ty, TileKind.Floor);
+          }
+        }
+      }
+    }
+    const pillar = ISLAND_SHAPES[0];
+    if (canPlaceInteriorIsland(map, ax, ay, pillar, spawnTx, spawnTy, exitTx, exitTy, 1, placedIslands, 5.2)) {
+      const center = stampInteriorIsland(map, ax, ay, pillar, islandMask, DEFAULT_DESTRUCTIBLE_WALL_HP);
+      if (verifyMapConnectivity(map)) {
+        placedIslands.push(center);
+        placedClusters.push({ tx: Math.round(center.tx), ty: Math.round(center.ty) });
+      } else {
+        for (const [tx, ty, prev] of before) setTileAt(map, tx, ty, prev);
+      }
+    } else {
+      for (const [tx, ty, prev] of before) setTileAt(map, tx, ty, prev);
+    }
+  }
+
+  // Fallback wider 2-tile flanking loop carve only if dense rock still fell shy of 4 chunky islands
+  for (let a = 0; a < 160 && countInteriorWallIslands(map, 4) < minRequiredIslands; a++) {
     const ax = nextInt(rng, 6, width - 8);
     const ay = nextInt(rng, 6, height - 8);
     if (Math.hypot(ax + 0.5 - spawnTx, ay + 0.5 - spawnTy) < 6.4) continue;
     if (Math.hypot(ax + 0.5 - exitTx, ay + 0.5 - exitTy) < 4.4) continue;
-    if (placedIslands.some((c) => Math.hypot(ax + 0.5 - c.tx, ay + 0.5 - c.ty) < 6.5)) continue;
-    // Carve a 2-tile flanking loop right around the 2x2 destructible pillar core
+    if (placedIslands.some((c) => Math.hypot(ax + 0.5 - c.tx, ay + 0.5 - c.ty) < 5.6)) continue;
     for (let dy = -2; dy <= 3; dy++) {
       for (let dx = -2; dx <= 3; dx++) {
         const tx = ax + dx;
@@ -1054,26 +1090,33 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
       }
     }
     const pillar = ISLAND_SHAPES[0];
-    if (canPlaceInteriorIsland(map, ax, ay, pillar, spawnTx, spawnTy, exitTx, exitTy, 1, placedIslands, 5.5)) {
+    if (canPlaceInteriorIsland(map, ax, ay, pillar, spawnTx, spawnTy, exitTx, exitTy, 1, placedIslands, 5.0)) {
       const center = stampInteriorIsland(map, ax, ay, pillar, islandMask, DEFAULT_DESTRUCTIBLE_WALL_HP);
       placedIslands.push(center);
       placedClusters.push({ tx: Math.round(center.tx), ty: Math.round(center.ty) });
     }
   }
 
-  // Enforce single connected BFS component before balancing walkable fill ratio
+  // Enforce single connected BFS component before balancing tight cavern bbox fill ratio
   enforceOuterBedrock(map);
   ensureMapConnectivity(map);
   ensureSingleWalkableComponent(map);
 
-  // Maintain healthy non-shoebox walkable fill ratio (target ~0.50–0.66 of interior & active bbox)
-  for (let iter = 0; iter < 30; iter++) {
+  // Target tight claustrophobic Nuclear Throne / tactical cavern bbox fill ratio: 0.42–0.49
+  const minTargetBbox = 0.42;
+  const maxTargetBbox = 0.49;
+
+  for (let iter = 0; iter < 36; iter++) {
     const stats = measureCarveRatios(map);
-    if (stats.interiorRatio >= 0.50 && stats.bboxRatio >= 0.50) break;
+    if (stats.walkableBboxRatio >= minTargetBbox) break;
     const reachableNow = computeReachableMask(map);
     const frontier: Array<{ tx: number; ty: number }> = [];
-    for (let ty = 3; ty < height - 3; ty++) {
-      for (let tx = 3; tx < width - 3; tx++) {
+    const xLo = Math.max(3, stats.minTx + 1);
+    const xHi = Math.min(width - 4, stats.maxTx - 1);
+    const yLo = Math.max(3, stats.minTy + 1);
+    const yHi = Math.min(height - 4, stats.maxTy - 1);
+    for (let ty = yLo; ty <= yHi; ty++) {
+      for (let tx = xLo; tx <= xHi; tx++) {
         const idx = ty * width + tx;
         if (!reachableNow[idx] || islandMask[idx]) continue;
         if (
@@ -1088,65 +1131,133 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
     }
     if (frontier.length === 0) break;
     let cur = frontier[nextInt(rng, 0, frontier.length - 1)];
-    for (let s = 0; s < 5; s++) {
-      carveOrganicEllipse(map, cur.tx, cur.ty, 1.45, 1.45, islandMask);
+    for (let s = 0; s < 4; s++) {
+      carveOrganicEllipse(map, cur.tx, cur.ty, 1.32, 1.32, islandMask);
       const [dx, dy] = CARDINAL_DIRS[nextInt(rng, 0, 3)];
       cur = {
-        tx: Math.max(3, Math.min(width - 4, cur.tx + dx)),
-        ty: Math.max(3, Math.min(height - 4, cur.ty + dy)),
+        tx: Math.max(xLo, Math.min(xHi, cur.tx + dx)),
+        ty: Math.max(yLo, Math.min(yHi, cur.ty + dy)),
       };
     }
   }
 
-  // Trim overly wide rooms with extra notched L-islands or perimeter cliff buttresses
-  for (let iter = 0; iter < 18; iter++) {
+  for (let iter = 0; iter < 90; iter++) {
     const stats = measureCarveRatios(map);
-    if (stats.bboxRatio <= 0.66) break;
+    if (stats.bboxRatio <= maxTargetBbox && stats.walkableBboxRatio <= maxTargetBbox) break;
     const prevCount = placedIslands.length;
-    tryStampIslands(prevCount + 1, 2, 5.2, 60);
+    tryStampIslands(prevCount + 1, 1, 4.8, 36);
     if (placedIslands.length > prevCount) continue;
 
-    // Fallback: jut a destructible cliff buttress inward from an exposed perimeter rock face
-    const fromTop = chance(rng, 0.5);
-    const bx = nextInt(rng, 5, width - 8);
-    const bw = nextInt(rng, 2, 3);
-    const bh = nextInt(rng, 2, 4);
-    const by0 = fromTop ? 2 : height - 2 - bh;
+    // Thicken an interior or perimeter rock face inward with a chunky 2x2 or 3x2 rock block
+    const bw = chance(rng, 0.5) ? 2 : 3;
+    const bh = bw === 2 && chance(rng, 0.5) ? 3 : 2;
+    const bx = nextInt(rng, Math.max(2, stats.minTx), Math.min(width - 3 - bw, stats.maxTx));
+    const by = nextInt(rng, Math.max(2, stats.minTy), Math.min(height - 3 - bh, stats.maxTy));
+    let touchesWall = false;
+    let floorReplaced = 0;
     let ok = true;
     for (let dy = 0; dy < bh && ok; dy++) {
       for (let dx = 0; dx < bw; dx++) {
         const tx = bx + dx;
-        const ty = by0 + dy;
-        if (Math.hypot(tx - spawnTx, ty - spawnTy) < 6.0 || Math.hypot(tx - exitTx, ty - exitTy) < 4.2) {
+        const ty = by + dy;
+        if (Math.hypot(tx - spawnTx, ty - spawnTy) < 5.3 || Math.hypot(tx - exitTx, ty - exitTy) < 3.2) {
           ok = false;
           break;
         }
+        if (isWalkableTile(map.tiles[ty * width + tx] as TileKind)) {
+          floorReplaced += 1;
+        }
+        if (
+          isWallTileAt(map, tx - 1, ty) ||
+          isWallTileAt(map, tx + 1, ty) ||
+          isWallTileAt(map, tx, ty - 1) ||
+          isWallTileAt(map, tx, ty + 1)
+        ) {
+          touchesWall = true;
+        }
       }
     }
-    if (!ok) continue;
+    if (!ok || !touchesWall || floorReplaced < 2) continue;
+
     const snapshot: Array<[number, number, TileKind]> = [];
     for (let dy = 0; dy < bh; dy++) {
       for (let dx = 0; dx < bw; dx++) {
         const tx = bx + dx;
-        const ty = by0 + dy;
+        const ty = by + dy;
         snapshot.push([tx, ty, map.tiles[ty * width + tx] as TileKind]);
         setTileAt(map, tx, ty, TileKind.WallDestructible, DEFAULT_DESTRUCTIBLE_WALL_HP);
       }
     }
-    if (measureCarveRatios(map).interiorRatio < 0.49) {
+    const nextStats = measureCarveRatios(map);
+    const keepConnected = verifyMapConnectivity(map) && countInteriorWallIslands(map, 4) >= minRequiredIslands;
+    if (!keepConnected || nextStats.walkableBboxRatio < minTargetBbox - 0.02) {
       for (const [tx, ty, prev] of snapshot) {
         setTileAt(map, tx, ty, prev);
       }
-      break;
+      continue;
+    }
+    // Also reject stamping if it disconnected a large playable pocket
+    const reachAfter = computeReachableMask(map);
+    let unreachableFloor = 0;
+    for (let ty = 1; ty < height - 1; ty++) {
+      const rowOff = ty * width;
+      for (let tx = 1; tx < width - 1; tx++) {
+        const idx = rowOff + tx;
+        if (!reachAfter[idx] && isWalkableTile(map.tiles[idx] as TileKind)) {
+          unreachableFloor += 1;
+        }
+      }
+    }
+    if (unreachableFloor > 8) {
+      for (const [tx, ty, prev] of snapshot) {
+        setTileAt(map, tx, ty, prev);
+      }
+    } else if (unreachableFloor > 0) {
+      ensureSingleWalkableComponent(map);
     }
   }
 
-  // Ensure spawn/exit breathing rooms survive any sculpting pass
-  clearCircularPlaza(map, spawnTx, spawnTy, 4.9);
-  clearCircularPlaza(map, exitTx, exitTy, 3.0);
+  // Final wall-sliver cleanup (keeping >= 4 chunky islands intact) + spawn/exit clearances + single BFS component
+  const preSliverTiles = map.tiles.slice();
+  const preSliverHp = map.tileHp.slice();
+  const preSliverMaxHp = map.tileMaxHp.slice();
+  thickenAndCleanWallSlivers(map, spawnTx, spawnTy, exitTx, exitTy, 1);
+  removeSingleTileWallSpecks(map);
+  if (countInteriorWallIslands(map, 4) < minRequiredIslands) {
+    map.tiles.set(preSliverTiles);
+    map.tileHp.set(preSliverHp);
+    map.tileMaxHp.set(preSliverMaxHp);
+    removeSingleTileWallSpecks(map);
+  }
+  clearCircularPlaza(map, spawnTx, spawnTy, 4.65);
+  clearCircularPlaza(map, exitTx, exitTy, 2.55);
   enforceOuterBedrock(map);
   ensureMapConnectivity(map);
   ensureSingleWalkableComponent(map);
+  // Final safety check in case plaza clearing merged a border-adjacent pillar
+  for (let a = 0; a < 120 && countInteriorWallIslands(map, 4) < minRequiredIslands; a++) {
+    const ax = nextInt(rng, 5, width - 8);
+    const ay = nextInt(rng, 5, height - 8);
+    if (Math.hypot(ax + 0.5 - spawnTx, ay + 0.5 - spawnTy) < 6.4) continue;
+    if (Math.hypot(ax + 0.5 - exitTx, ay + 0.5 - exitTy) < 4.4) continue;
+    if (placedIslands.some((c) => Math.hypot(ax + 0.5 - c.tx, ay + 0.5 - c.ty) < 5.0)) continue;
+    for (let dy = -1; dy <= 2; dy++) {
+      for (let dx = -1; dx <= 2; dx++) {
+        const tx = ax + dx;
+        const ty = ay + dy;
+        if (tx >= 2 && ty >= 2 && tx < width - 2 && ty < height - 2 && !islandMask[ty * width + tx]) {
+          setTileAt(map, tx, ty, TileKind.Floor);
+        }
+      }
+    }
+    const pillar = ISLAND_SHAPES[0];
+    if (canPlaceInteriorIsland(map, ax, ay, pillar, spawnTx, spawnTy, exitTx, exitTy, 1, placedIslands, 4.8)) {
+      const center = stampInteriorIsland(map, ax, ay, pillar, islandMask, DEFAULT_DESTRUCTIBLE_WALL_HP);
+      placedIslands.push(center);
+      placedClusters.push({ tx: Math.round(center.tx), ty: Math.round(center.ty) });
+      ensureSingleWalkableComponent(map);
+    }
+  }
 
   // Pre-select distinct enemy pocket anchors guarding carved islands and canyon flanks
   const preReachable = computeReachableMask(map);
@@ -1181,12 +1292,13 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
     9.0,
   ).sort((a, b) => a.tx - b.tx);
 
-  // Cluster 2-3 tile destructible CoverCrate barricades along island corners, doorways & sightlines
+  // Cluster 2-3 tile destructible CoverCrate barricades along chamber mouths, corners & enemy pockets
   const canPlaceBarricade = (
     ax: number,
     ay: number,
     shape: ReadonlyArray<readonly [number, number]>,
     minClusterDist: number,
+    requireFullRing: boolean,
   ): boolean => {
     if (placedClusters.some((c) => Math.hypot(ax - c.tx, ay - c.ty) < minClusterDist)) {
       return false;
@@ -1195,16 +1307,19 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
       const tx = ax + shape[i][0];
       const ty = ay + shape[i][1];
       if (tx < 3 || ty < 3 || tx >= width - 3 || ty >= height - 3) return false;
-      if (Math.hypot(tx - spawnTx, ty - spawnTy) < 5.6) return false;
-      if (Math.hypot(tx - exitTx, ty - exitTy) < 3.4) return false;
+      if (Math.hypot(tx - spawnTx, ty - spawnTy) < 5.2) return false;
+      if (Math.hypot(tx - exitTx, ty - exitTy) < 3.0) return false;
       if ((map.tiles[ty * width + tx] as TileKind) !== TileKind.Floor) return false;
-      // Keep a 1-tile open margin so barricades never plug corridors or stick awkwardly into walls
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          const nx = tx + dx;
-          const ny = ty + dy;
-          if ((map.tiles[ny * width + nx] as TileKind) !== TileKind.Floor) return false;
+      if (requireFullRing) {
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = tx + dx;
+            const ny = ty + dy;
+            if ((map.tiles[ny * width + nx] as TileKind) !== TileKind.Floor) return false;
+          }
         }
+      } else if (countWalkableNeighbors8(map, tx, ty) < 5) {
+        return false;
       }
     }
     return true;
@@ -1215,8 +1330,9 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
   let barricadesPlaced = 0;
   let barrelFocusedPlaced = 0;
   const anchorPoints = [...pocketCenters, ...placedIslands.map((p) => ({ tx: Math.round(p.tx), ty: Math.round(p.ty) }))];
-  for (let pass = 0; pass < 2 && barricadesPlaced < targetBarricades; pass++) {
-    const minDist = pass === 0 ? 4.4 : 3.6;
+  for (let pass = 0; pass < 3 && barricadesPlaced < targetBarricades; pass++) {
+    const minDist = pass === 0 ? 4.2 : pass === 1 ? 3.4 : 2.8;
+    const requireFullRing = pass < 2;
     for (let attempt = 0; attempt < 220 && barricadesPlaced < targetBarricades; attempt++) {
       const shape = BARRICADE_SHAPES[nextInt(rng, 0, BARRICADE_SHAPES.length - 1)];
       let ax: number;
@@ -1229,7 +1345,7 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
         ax = nextInt(rng, 4, width - 6);
         ay = nextInt(rng, 4, height - 6);
       }
-      if (!canPlaceBarricade(ax, ay, shape, minDist)) continue;
+      if (!canPlaceBarricade(ax, ay, shape, minDist, requireFullRing)) continue;
       let barrelCountInShape = 0;
       for (const [dx, dy] of shape) {
         if (isExplosiveBarrelCoord(ax + dx, ay + dy)) barrelCountInShape += 1;
@@ -1242,13 +1358,19 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
       for (const [dx, dy] of shape) {
         setTileAt(map, ax + dx, ay + dy, TileKind.CoverCrate, DEFAULT_COVER_CRATE_HP);
       }
+      if (!requireFullRing && !verifyMapConnectivity(map)) {
+        for (const [dx, dy] of shape) {
+          setTileAt(map, ax + dx, ay + dy, TileKind.Floor);
+        }
+        continue;
+      }
       placedClusters.push({ tx: ax, ty: ay });
       barricadesPlaced += 1;
       if (barrelCountInShape > 0) barrelFocusedPlaced += 1;
     }
   }
 
-  // Guarantee up to 2 explosive red barrel traps right beside distinct enemy pockets
+  // Guarantee at least 2 explosive red barrel traps tucked beside enemy pockets / chamber mouths
   let pocketBarrelsPlaced = 0;
   for (const center of pocketCenters) {
     if (pocketBarrelsPlaced >= 2) break;
@@ -1256,18 +1378,39 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
     for (let dy = -3; dy <= 3 && !placedBarrel; dy++) {
       for (let dx = -3; dx <= 3 && !placedBarrel; dx++) {
         const dist = Math.hypot(dx, dy);
-        if (dist < 1.5 || dist > 3.6) continue;
+        if (dist < 1.2 || dist > 3.8) continue;
         const bx = center.tx + dx;
         const by = center.ty + dy;
         if (bx < 3 || by < 3 || bx >= width - 3 || by >= height - 3) continue;
         if (!isExplosiveBarrelCoord(bx, by)) continue;
-        if (Math.hypot(bx - spawnTx, by - spawnTy) < 6.0) continue;
-        if (Math.hypot(bx - exitTx, by - exitTy) < 3.4) continue;
+        if (Math.hypot(bx - spawnTx, by - spawnTy) < 5.4) continue;
+        if (Math.hypot(bx - exitTx, by - exitTy) < 3.0) continue;
         if ((map.tiles[by * width + bx] as TileKind) !== TileKind.Floor) continue;
-        if (countWalkableNeighbors8(map, bx, by) < 8) continue;
+        if (countWalkableNeighbors8(map, bx, by) < 6) continue;
         setTileAt(map, bx, by, TileKind.CoverCrate, 40);
+        if (!verifyMapConnectivity(map)) {
+          setTileAt(map, bx, by, TileKind.Floor);
+          continue;
+        }
         placedBarrel = true;
         pocketBarrelsPlaced += 1;
+      }
+    }
+  }
+  if (pocketBarrelsPlaced === 0) {
+    barrelFallback: for (let ty = 3; ty < height - 3; ty++) {
+      for (let tx = 3; tx < width - 3; tx++) {
+        if (!isExplosiveBarrelCoord(tx, ty)) continue;
+        if (Math.hypot(tx - spawnTx, ty - spawnTy) < 5.4) continue;
+        if (Math.hypot(tx - exitTx, ty - exitTy) < 3.0) continue;
+        if ((map.tiles[ty * width + tx] as TileKind) !== TileKind.Floor) continue;
+        if (countWalkableNeighbors8(map, tx, ty) < 6) continue;
+        setTileAt(map, tx, ty, TileKind.CoverCrate, 40);
+        if (!verifyMapConnectivity(map)) {
+          setTileAt(map, tx, ty, TileKind.Floor);
+          continue;
+        }
+        break barrelFallback;
       }
     }
   }
@@ -1296,8 +1439,8 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
   }
 
   // Final guaranteed spawn/exit clearances + single connected BFS component pass
-  clearCircularPlaza(map, spawnTx, spawnTy, 4.9);
-  clearCircularPlaza(map, exitTx, exitTy, 2.6);
+  clearCircularPlaza(map, spawnTx, spawnTy, 4.65);
+  clearCircularPlaza(map, exitTx, exitTy, 2.55);
   enforceOuterBedrock(map);
   ensureMapConnectivity(map);
   ensureSingleWalkableComponent(map);

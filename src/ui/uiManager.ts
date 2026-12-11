@@ -13,10 +13,13 @@ import type {
   RenderSettings,
   RuntimeMetrics,
   SaveData,
+  ScreenMode,
   SimState,
   SkinId,
   UiNavActions,
 } from '../contracts/index.js';
+import { getOverworldNode } from '../data/index.js';
+import { formatActRoman } from '../sim/step.js';
 import {
   DEFAULT_CONTROLLER_SETTINGS,
   type GamepadGlyphSet,
@@ -87,6 +90,90 @@ export interface UiManagerCallbacks {
 
 const TOAST_DURATION_MS = 3000;
 const TOAST_FADE_MS = 220;
+
+export const SCREEN_TRANSITION_CLOSE_MS = 380;
+export const SCREEN_TRANSITION_HOLD_MS = 260;
+export const SCREEN_TRANSITION_OPEN_MS = 400;
+export const SCREEN_TRANSITION_TOTAL_MS =
+  SCREEN_TRANSITION_CLOSE_MS + SCREEN_TRANSITION_HOLD_MS + SCREEN_TRANSITION_OPEN_MS;
+
+export interface ScreenTransitionDescriptor {
+  title: string;
+  subtitle: string;
+  accent: 'bifrost' | 'emerald' | 'boss' | 'gold';
+}
+
+export interface LetterboxWipeOptions {
+  nowMs?: number;
+  startAt?: 'close' | 'hold';
+  onMidpointSwap?: () => void;
+}
+
+/**
+ * Formats the destination emblem title card shown during the centered dark beat
+ * of the 1.04s horizontal iris wipe transition (pure presentation helper).
+ */
+export function formatTransitionDescriptor(
+  targetMode: ScreenMode,
+  nodeId: string,
+  loopCount = 0,
+): ScreenTransitionDescriptor {
+  if (targetMode === 'hub') {
+    return {
+      title: 'THREE-ROCK OUTPOST',
+      subtitle: 'SAFE HAVEN · OUTPOST',
+      accent: 'gold',
+    };
+  }
+  if (targetMode === 'overworld') {
+    return {
+      title: 'BIFROST OVERWORLD',
+      subtitle: loopCount > 0 ? `THE NINE REALMS · LOOP ${loopCount}` : 'THE NINE REALMS',
+      accent: 'emerald',
+    };
+  }
+  const node = getOverworldNode(nodeId);
+  const actLabel = formatActRoman(node.act);
+  const loopSuffix = loopCount > 0 ? ` · LOOP ${loopCount}` : '';
+  if (node.nodeType === 'boss') {
+    return {
+      title: `${node.displayName} · ${actLabel}${loopSuffix}`,
+      subtitle: 'BOSS ARENA · ENGAGE',
+      accent: 'boss',
+    };
+  }
+  if (node.nodeType === 'training') {
+    return {
+      title: node.displayName,
+      subtitle: 'OUTPOST FIRING RANGE',
+      accent: 'emerald',
+    };
+  }
+  if (node.nodeType === 'shop') {
+    return {
+      title: node.displayName,
+      subtitle: `${actLabel} · SUPPLY OUTPOST`,
+      accent: 'gold',
+    };
+  }
+  if (node.nodeType === 'campfire') {
+    return {
+      title: node.displayName,
+      subtitle: `${actLabel} · HEARTHFIRE`,
+      accent: 'gold',
+    };
+  }
+  return {
+    title: `${node.displayName} · ${actLabel}${loopSuffix}`,
+    subtitle: node.nodeType === 'arena' ? 'COMBAT ARENA' : 'BIFROST DROP',
+    accent: 'bifrost',
+  };
+}
+
+function easeInOutCubic(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+}
 const NEUTRAL_UI_NAV: Readonly<UiNavActions> = {
   moveX: 0,
   moveY: 0,
@@ -114,7 +201,17 @@ export class UiManager {
   private readonly toastEl: HTMLElement;
   private readonly toastTextEl: HTMLElement;
   private readonly letterboxEl: HTMLElement;
-  private letterboxUntilMs = 0;
+  private readonly letterboxTop: HTMLElement;
+  private readonly letterboxBottom: HTMLElement;
+  private readonly letterboxSeam: HTMLElement;
+  private readonly letterboxCard: HTMLElement;
+  private readonly letterboxTitle: HTMLElement;
+  private readonly letterboxSub: HTMLElement;
+  private transitionActive = false;
+  private transitionStartMs = 0;
+  private transitionStartAt: 'close' | 'hold' = 'close';
+  private transitionSwapped = true;
+  private transitionOnSwap: (() => void) | null = null;
   private toastVisible = false;
   private toastFadeStartMs = 0;
   private toastHideAtMs = 0;
@@ -297,23 +394,167 @@ export class UiManager {
     this.toastEl.append(dot, this.toastTextEl);
     uiRoot.appendChild(this.toastEl);
 
-    // Pure presentation horizontal black letterbox iris wipe (~0.28s close/open, zero sim coupling)
+    // Pure presentation weighty iris wipe (380ms close -> 260ms destination title card -> 400ms open)
     this.letterboxEl = document.createElement('div');
     this.letterboxEl.className = 'kf-letterbox-wipe';
     this.letterboxEl.dataset.testid = 'letterbox-wipe';
     this.letterboxEl.style.display = 'none';
-    this.letterboxEl.innerHTML =
-      '<div class="kf-lb-blade top"></div><div class="kf-lb-seam"></div><div class="kf-lb-blade bottom"></div>';
+
+    this.letterboxTop = document.createElement('div');
+    this.letterboxTop.className = 'kf-lb-blade top';
+    this.letterboxBottom = document.createElement('div');
+    this.letterboxBottom.className = 'kf-lb-blade bottom';
+    this.letterboxSeam = document.createElement('div');
+    this.letterboxSeam.className = 'kf-lb-seam';
+
+    this.letterboxCard = document.createElement('div');
+    this.letterboxCard.className = 'kf-lb-title-card';
+    this.letterboxCard.dataset.testid = 'transition-title-card';
+    const emblem = document.createElement('div');
+    emblem.className = 'kf-lb-emblem';
+    emblem.innerHTML = '<span class="kf-lb-emblem-diamond"></span>';
+    const ruleRow = document.createElement('div');
+    ruleRow.className = 'kf-lb-rule-row';
+    const ruleL = document.createElement('span');
+    ruleL.className = 'kf-lb-rule';
+    const ruleR = document.createElement('span');
+    ruleR.className = 'kf-lb-rule';
+    this.letterboxTitle = document.createElement('div');
+    this.letterboxTitle.className = 'kf-lb-title';
+    ruleRow.append(ruleL, this.letterboxTitle, ruleR);
+    this.letterboxSub = document.createElement('div');
+    this.letterboxSub.className = 'kf-lb-subtitle';
+    this.letterboxCard.append(emblem, ruleRow, this.letterboxSub);
+
+    this.letterboxEl.append(this.letterboxTop, this.letterboxBottom, this.letterboxSeam, this.letterboxCard);
     uiRoot.appendChild(this.letterboxEl);
   }
 
-  public triggerLetterboxWipe(nowMs?: number): void {
-    const now = nowMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
+  public triggerLetterboxWipe(
+    descriptor?: ScreenTransitionDescriptor,
+    options: LetterboxWipeOptions = {},
+  ): void {
+    const now = options.nowMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    const startAt = options.startAt ?? 'close';
+    const accent = descriptor?.accent ?? 'bifrost';
+    this.letterboxEl.dataset.accent = accent;
+    this.letterboxTitle.textContent = descriptor?.title ?? '';
+    this.letterboxSub.textContent = descriptor?.subtitle ?? '';
     this.letterboxEl.style.display = 'block';
-    this.letterboxEl.classList.remove('active');
-    void this.letterboxEl.offsetWidth;
-    this.letterboxEl.classList.add('active');
-    this.letterboxUntilMs = now + 290;
+    this.transitionActive = true;
+    this.transitionStartMs = now;
+    this.transitionStartAt = startAt;
+    this.transitionOnSwap = options.onMidpointSwap ?? null;
+    this.transitionSwapped = !this.transitionOnSwap;
+    this.updateLetterboxWipe(now);
+  }
+
+  public isTransitionClosingOrHolding(nowMs?: number): boolean {
+    if (!this.transitionActive) return false;
+    const now = nowMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    const elapsed = Math.max(0, now - this.transitionStartMs);
+    const openStart =
+      this.transitionStartAt === 'hold'
+        ? SCREEN_TRANSITION_HOLD_MS
+        : SCREEN_TRANSITION_CLOSE_MS + SCREEN_TRANSITION_HOLD_MS;
+    return elapsed < openStart;
+  }
+
+  public hasPendingTransitionSwap(): boolean {
+    return this.transitionActive && !this.transitionSwapped;
+  }
+
+  public cancelPendingTransitionSwap(): void {
+    this.transitionOnSwap = null;
+    this.transitionSwapped = true;
+  }
+
+  public tickTransition(nowMs: number): void {
+    if (!this.transitionActive) return;
+    this.updateLetterboxWipe(nowMs);
+  }
+
+  private updateLetterboxWipe(nowMs: number): void {
+    const rawElapsed = Math.max(0, nowMs - this.transitionStartMs);
+    const effectiveElapsed =
+      this.transitionStartAt === 'hold' ? SCREEN_TRANSITION_CLOSE_MS + rawElapsed : rawElapsed;
+    const holdEnd = SCREEN_TRANSITION_CLOSE_MS + SCREEN_TRANSITION_HOLD_MS;
+
+    if (effectiveElapsed >= SCREEN_TRANSITION_TOTAL_MS) {
+      if (!this.transitionSwapped && this.transitionOnSwap) {
+        const swap = this.transitionOnSwap;
+        this.transitionOnSwap = null;
+        this.transitionSwapped = true;
+        swap();
+      }
+      this.transitionActive = false;
+      this.letterboxEl.style.display = 'none';
+      this.letterboxEl.dataset.phase = 'idle';
+      this.letterboxCard.style.opacity = '0';
+      return;
+    }
+
+    let closedFrac = 0;
+    let cardAlpha = 0;
+    let cardScale = 1;
+    let seamAlpha = 0;
+    let seamScaleX = 0.25;
+    let phase: 'close' | 'hold' | 'open' = 'close';
+
+    if (effectiveElapsed < SCREEN_TRANSITION_CLOSE_MS) {
+      phase = 'close';
+      const t = effectiveElapsed / SCREEN_TRANSITION_CLOSE_MS;
+      closedFrac = easeInOutCubic(t);
+      if (t > 0.62) {
+        const st = (t - 0.62) / 0.38;
+        seamAlpha = st * 0.92;
+        seamScaleX = 0.3 + st * 0.7;
+      }
+      if (t > 0.72) {
+        const ct = (t - 0.72) / 0.28;
+        cardAlpha = easeInOutCubic(ct);
+        cardScale = 0.96 + 0.04 * cardAlpha;
+      }
+    } else if (effectiveElapsed < holdEnd) {
+      phase = 'hold';
+      if (!this.transitionSwapped && this.transitionOnSwap) {
+        const swap = this.transitionOnSwap;
+        this.transitionOnSwap = null;
+        this.transitionSwapped = true;
+        swap();
+      }
+      closedFrac = 1;
+      cardAlpha = 1;
+      cardScale = 1;
+      seamAlpha = 0.52;
+      seamScaleX = 1;
+    } else {
+      phase = 'open';
+      if (!this.transitionSwapped && this.transitionOnSwap) {
+        const swap = this.transitionOnSwap;
+        this.transitionOnSwap = null;
+        this.transitionSwapped = true;
+        swap();
+      }
+      const t = (effectiveElapsed - holdEnd) / SCREEN_TRANSITION_OPEN_MS;
+      closedFrac = 1 - easeInOutCubic(t);
+      const cardOut = Math.max(0, 1 - t / 0.38);
+      cardAlpha = easeInOutCubic(cardOut);
+      cardScale = 1 + (1 - cardAlpha) * 0.03;
+      seamAlpha = Math.max(0, (1 - t / 0.34) * 0.82);
+      seamScaleX = 1 - t * 0.45;
+    }
+
+    const offsetPct = ((1 - closedFrac) * 102).toFixed(2);
+    this.letterboxEl.dataset.phase = phase;
+    this.letterboxTop.style.transform = `translate3d(0, -${offsetPct}%, 0)`;
+    this.letterboxBottom.style.transform = `translate3d(0, ${offsetPct}%, 0)`;
+    this.letterboxSeam.style.opacity = seamAlpha.toFixed(3);
+    this.letterboxSeam.style.transform = `translateY(-50%) scaleX(${Math.max(0.1, seamScaleX).toFixed(3)})`;
+    const hasTitle = (this.letterboxTitle.textContent ?? '').length > 0;
+    this.letterboxCard.style.display = hasTitle && cardAlpha > 0.01 ? 'flex' : 'none';
+    this.letterboxCard.style.opacity = cardAlpha.toFixed(3);
+    this.letterboxCard.style.transform = `translate3d(-50%, -50%, 0) scale(${cardScale.toFixed(3)})`;
   }
 
   public isPlaytestDrawerOpen(): boolean {
@@ -586,11 +827,9 @@ export class UiManager {
       }
     }
 
-    // 4b. Letterbox transition wipe completion cleanup
-    if (this.letterboxUntilMs > 0 && nowMs >= this.letterboxUntilMs) {
-      this.letterboxUntilMs = 0;
-      this.letterboxEl.classList.remove('active');
-      this.letterboxEl.style.display = 'none';
+    // 4b. Weighty iris transition wipe & centered destination title card progression
+    if (this.transitionActive) {
+      this.updateLetterboxWipe(nowMs);
     }
 
     // 5. Dev F9 Playtest Drawer telemetry

@@ -927,9 +927,9 @@ describe('Wave 4C — Track 3 Cleared Exit Hatch Prompt & Deliberate Descent', (
     vi.unstubAllGlobals();
   });
 
-  it('shows [E] DESCEND at 48px (<= 52px) and EXIT at 60px while still requiring deliberate [E] or 0.55s dwell', () => {
-    expect(EXIT_PROMPT_RADIUS).toBe(52);
-    expect(EXIT_INTERACT_RADIUS).toBe(52);
+  it('shows [E] DESCEND at 60px (<= 64px) and EXIT at 72px while still requiring deliberate [E] or 0.55s dwell', () => {
+    expect(EXIT_PROMPT_RADIUS).toBe(64);
+    expect(EXIT_INTERACT_RADIUS).toBe(64);
 
     const state = createInitialSimState(4310, 'britta');
     enterNode(state, 'act1_canyon');
@@ -939,12 +939,17 @@ describe('Wave 4C — Track 3 Cleared Exit Hatch Prompt & Deliberate Descent', (
     state.map.exitUnlocked = true;
     equipWeaponByUniqueId(state, 1001, 1);
 
-    // At 60px away: plain EXIT label
-    state.player.x = state.map.exitX - 60;
+    // At 72px away: plain EXIT label
+    state.player.x = state.map.exitX - 72;
     state.player.y = state.map.exitY;
     expect(getExitHatchPromptText(state, '[E]')).toBe('EXIT');
 
-    // At 48px away: generous [E] DESCEND prompt, no passive descent without [E]
+    // At 60px away: generous [E] DESCEND prompt, no passive descent without [E]
+    state.player.x = state.map.exitX - 60;
+    state.player.y = state.map.exitY;
+    expect(getExitHatchPromptText(state, '[E]')).toBe('[E] DESCEND');
+
+    // At 48px away: also inside prompt radius
     state.player.x = state.map.exitX - 48;
     state.player.y = state.map.exitY;
     expect(getExitHatchPromptText(state, '[E]')).toBe('[E] DESCEND');

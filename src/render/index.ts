@@ -31,13 +31,17 @@ export {
 
 export {
   MIN_RUSTED_CAR_MANHATTAN_TILES,
+  TARGET_PING_ENEMY_THRESHOLD,
+  TARGET_PING_QUIET_TICKS,
   WebGL2Renderer,
   collectBiomeFloorProps,
   computeEnemyHpFillWidth,
   computeRenderCamera,
+  computeTacticalTargetPings,
   getBossArenaBrazierCoords,
   lerpAngleShortest,
   type BiomeFloorProp,
+  type TacticalRadarPing,
   type ViewportRect,
   type RendererDataResolvers,
 } from './webglRenderer';
