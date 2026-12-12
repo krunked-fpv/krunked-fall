@@ -9015,13 +9015,64 @@ input[type='range'].kf-gp-focus {
   gap: 8px;
 }
 
+.kf-crt-summary-shell.has-unlocks {
+  height: min(668px, 94vh);
+  max-height: min(668px, 94vh);
+  overflow: visible;
+  padding-top: 6px;
+  gap: 14px;
+}
+
 .kf-crt-summary-shell .kf-unlock-reveal-strip {
+  position: relative;
+  z-index: 12;
   flex: 0 0 auto;
-  max-height: 82px;
+  margin-top: 4px;
+  margin-bottom: 2px;
+  max-height: none;
+  overflow: visible;
+  align-items: stretch;
+  flex-wrap: nowrap;
+  gap: 12px;
+}
+
+.kf-crt-summary-shell .kf-unlock-card {
+  position: relative;
+  z-index: 12;
+  flex: 1 1 260px;
+  min-width: 0;
+  max-width: 340px;
+  box-sizing: border-box;
+  overflow: visible;
+}
+
+.kf-crt-summary-shell .kf-unlock-banner {
+  padding: 4px 10px;
+  font-size: 11px;
+  line-height: 1.25;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kf-crt-summary-shell .kf-unlock-reveal-strip[data-unlock-count="4"] .kf-unlock-card {
+  flex: 1 1 220px;
+}
+
+.kf-crt-summary-shell .kf-unlock-reveal-strip[data-unlock-count="4"] .kf-unlock-banner {
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  padding: 4px 6px;
+}
+
+.kf-crt-summary-shell .kf-unlock-card-body {
+  padding: 7px 10px;
 }
 
 .kf-crt-summary-shell .kf-crt-bezel {
+  position: relative;
+  z-index: 4;
   flex: 1 1 0;
   min-height: 0;
   box-sizing: border-box;

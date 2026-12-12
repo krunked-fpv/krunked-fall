@@ -49,6 +49,7 @@ import {
   type BiomeArtFamily,
 } from '../assets/index';
 import { STRAGGLER_HUNT_THRESHOLD, STRAGGLER_QUIET_TICKS } from '../sim/ai';
+import { BEAM_WARMUP_TICKS, FLAME_LANE_WARMUP_TICKS } from '../sim/bosses';
 import { isTrainingNodeId } from '../sim/freezeStorm';
 import { EXIT_PROMPT_RADIUS, getExitHatchPromptText, getHubReturnHatchPromptText } from '../sim/step';
 import { isExplosiveBarrelCoord } from '../sim/tilemap';
@@ -4827,6 +4828,8 @@ export class WebGL2Renderer {
     // 1. Crisscrossing lingering molten flame hazard lanes
     for (let i = 0; i < bh.flameLanes.length; i++) {
       const fl = bh.flameLanes[i];
+      const elapsed = Math.max(0, fl.maxLifeTicks - fl.lifeTicks);
+      const isWarmup = elapsed <= FLAME_LANE_WARMUP_TICKS;
       const fade = Math.min(1, fl.lifeTicks / 24);
       const col = parseHexRgb(fl.color, [1.0, 0.42, 0.14]);
       const dx = fl.x1 - fl.x0;
@@ -4836,8 +4839,59 @@ export class WebGL2Renderer {
       const uy = dy / len;
       const nx = -uy;
       const ny = ux;
-      const flicker = 0.84 + 0.16 * Math.sin(timeSec * 22 + fl.id * 1.7);
       const w = fl.halfWidth * 2;
+
+      if (isWarmup) {
+        // Non-lethal warmup telegraph preview: translucent pulsing trench outline + marching center dashes
+        const warmupProg = Math.min(1, elapsed / Math.max(1, FLAME_LANE_WARMUP_TICKS));
+        const warnPulse = 0.42 + 0.58 * Math.abs(Math.sin(timeSec * 28 + fl.id * 1.1));
+        const rx = nx * fl.halfWidth;
+        const ry = ny * fl.halfWidth;
+
+        batch.setBlend('normal');
+        batch.drawLine(
+          whiteTex, wu, wv,
+          fl.x0, fl.y0, fl.x1, fl.y1,
+          w * 0.96,
+          col[0] * 0.75, col[1] * 0.28, col[2] * 0.22,
+          (0.12 + warmupProg * 0.14) * warnPulse,
+        );
+        // Crisp translucent outer boundary rails
+        const railAlpha = (0.42 + warmupProg * 0.34) * warnPulse;
+        const railR = Math.min(1, col[0] * 0.7 + 0.3);
+        const railG = Math.min(1, col[1] * 0.7 + 0.28);
+        const railB = Math.min(1, col[2] * 0.6 + 0.18);
+        batch.drawLine(whiteTex, wu, wv, fl.x0 + rx, fl.y0 + ry, fl.x1 + rx, fl.y1 + ry, 1.5, railR, railG, railB, railAlpha);
+        batch.drawLine(whiteTex, wu, wv, fl.x0 - rx, fl.y0 - ry, fl.x1 - rx, fl.y1 - ry, 1.5, railR, railG, railB, railAlpha);
+        batch.drawLine(whiteTex, wu, wv, fl.x0 + rx, fl.y0 + ry, fl.x0 - rx, fl.y0 - ry, 1.5, railR, railG, railB, railAlpha);
+        batch.drawLine(whiteTex, wu, wv, fl.x1 + rx, fl.y1 + ry, fl.x1 - rx, fl.y1 - ry, 1.5, railR, railG, railB, railAlpha);
+
+        // Soft pulsing telegraph core & marching dashes showing imminent ignition
+        batch.setBlend('additive');
+        batch.drawLine(
+          whiteTex, wu, wv,
+          fl.x0, fl.y0, fl.x1, fl.y1,
+          1.2 + warmupProg * (w * 0.24),
+          col[0], Math.min(1, col[1] * 0.72 + 0.14), col[2] * 0.32,
+          (0.16 + warmupProg * 0.22) * warnPulse,
+        );
+        const dashStride = 12;
+        const dashOff = (timeSec * 56 + fl.id * 4) % dashStride;
+        for (let d = dashOff; d < len - 3; d += dashStride) {
+          const dEnd = Math.min(len - 1, d + 6);
+          batch.drawLine(
+            whiteTex, wu, wv,
+            fl.x0 + ux * d, fl.y0 + uy * d,
+            fl.x0 + ux * dEnd, fl.y0 + uy * dEnd,
+            1.6, 1.0, 0.82, 0.42, (0.34 + warmupProg * 0.3) * warnPulse,
+          );
+        }
+        continue;
+      }
+
+      // Active lethal molten lane: snap to full HDR glow & dancing flames
+      const flicker = 0.84 + 0.16 * Math.sin(timeSec * 22 + fl.id * 1.7);
+      const igniteBoost = elapsed <= FLAME_LANE_WARMUP_TICKS + 5 ? 1.15 : 1.0;
 
       // Dark charred obsidian crust border
       batch.setBlend('normal');
@@ -4846,7 +4900,7 @@ export class WebGL2Renderer {
       batch.drawLine(whiteTex, wu, wv, fl.x0, fl.y0, fl.x1, fl.y1, w * 0.92, col[0] * 0.72, col[1] * 0.24, col[2] * 0.22, 0.74 * fade);
       // Vivid additive molten fissures & animated broken glowing ember core
       batch.setBlend('additive');
-      batch.drawLine(whiteTex, wu, wv, fl.x0, fl.y0, fl.x1, fl.y1, w * 0.56 * flicker, col[0], Math.min(1, col[1] * 0.78 + 0.14), col[2] * 0.36, 0.58 * fade);
+      batch.drawLine(whiteTex, wu, wv, fl.x0, fl.y0, fl.x1, fl.y1, w * 0.56 * flicker * igniteBoost, col[0], Math.min(1, col[1] * 0.78 + 0.14), col[2] * 0.36, Math.min(1, 0.58 * igniteBoost) * fade);
       const veinStep = 16;
       const veinOff = (timeSec * 32 + fl.id * 5) % veinStep;
       for (let d = veinOff; d < len - 6; d += veinStep) {
@@ -4921,13 +4975,11 @@ export class WebGL2Renderer {
 
     for (let i = 0; i < beams.length; i++) {
       const bm = beams[i];
+      const elapsed = Math.max(0, bm.maxLifeTicks - bm.lifeTicks);
+      const isWarmup = elapsed <= BEAM_WARMUP_TICKS;
       const fade = Math.min(1, bm.lifeTicks / 10);
       const end = this.raycastLaser(state, bm.originX, bm.originY, bm.angle, bm.length);
       const col = parseHexRgb(bm.color, bm.phase2 ? [1.0, 0.14, 0.38] : [1.0, 0.84, 0.16]);
-      const pulse = 0.88 + 0.12 * Math.sin(timeSec * 36 + bm.id);
-      const outerW = bm.halfWidth * 2.5 * pulse;
-      const midW = bm.halfWidth * 1.65 * pulse;
-      const coreW = Math.max(4, bm.halfWidth * 0.72);
       const dx = end.x - bm.originX;
       const dy = end.y - bm.originY;
       const len = Math.max(12, Math.hypot(dx, dy));
@@ -4935,6 +4987,62 @@ export class WebGL2Renderer {
       const uy = dy / len;
       const nx = -uy;
       const ny = ux;
+
+      if (isWarmup) {
+        // Distinct translucent pulsing sightline preview while beam charges up before turning lethal
+        const warmupProg = Math.min(1, elapsed / Math.max(1, BEAM_WARMUP_TICKS));
+        const warnPulse = 0.42 + 0.58 * Math.abs(Math.sin(timeSec * 34 + bm.id * 1.3));
+        const rx = nx * (bm.halfWidth * 0.85);
+        const ry = ny * (bm.halfWidth * 0.85);
+
+        batch.setBlend('normal');
+        batch.drawLine(
+          whiteTex, wu, wv,
+          bm.originX, bm.originY, end.x, end.y,
+          bm.halfWidth * 1.65,
+          col[0], col[1], col[2],
+          (0.10 + warmupProg * 0.14) * warnPulse,
+        );
+        // Subtle pulsing corridor rails
+        const railAlpha = (0.34 + warmupProg * 0.28) * warnPulse;
+        batch.drawLine(whiteTex, wu, wv, bm.originX + rx, bm.originY + ry, end.x + rx, end.y + ry, 1.2, col[0], Math.min(1, col[1] + 0.25), Math.min(1, col[2] + 0.2), railAlpha);
+        batch.drawLine(whiteTex, wu, wv, bm.originX - rx, bm.originY - ry, end.x - rx, end.y - ry, 1.2, col[0], Math.min(1, col[1] + 0.25), Math.min(1, col[2] + 0.2), railAlpha);
+
+        // Thin pulsing telegraph sightline & charging origin core
+        batch.setBlend('additive');
+        batch.drawLine(
+          whiteTex, wu, wv,
+          bm.originX, bm.originY, end.x, end.y,
+          1.4 + warmupProg * 1.8,
+          1.0, Math.min(1, col[1] + 0.35), Math.min(1, col[2] + 0.28),
+          (0.32 + warmupProg * 0.34) * warnPulse,
+        );
+        const dashStride = 16;
+        const dashOff = (timeSec * 90 + bm.id * 5) % dashStride;
+        for (let d = dashOff; d < len - 6; d += dashStride) {
+          const dEnd = Math.min(len - 2, d + 8);
+          batch.drawLine(
+            whiteTex, wu, wv,
+            bm.originX + ux * d, bm.originY + uy * d,
+            bm.originX + ux * dEnd, bm.originY + uy * dEnd,
+            1.6, 1.0, 0.96, 0.84, (0.38 + warmupProg * 0.32) * warnPulse,
+          );
+        }
+        batch.drawArcRibbon(
+          whiteTex, wu, wv,
+          bm.originX, bm.originY,
+          0, bm.halfWidth * (0.65 + warmupProg * 0.65),
+          0, Math.PI * 2, 14,
+          col[0], col[1], col[2], (0.36 + warmupProg * 0.34) * warnPulse,
+        );
+        continue;
+      }
+
+      // Active lethal sweeping beam: snap to full HDR multi-layer glow
+      const pulse = 0.88 + 0.12 * Math.sin(timeSec * 36 + bm.id);
+      const outerW = bm.halfWidth * 2.5 * pulse;
+      const midW = bm.halfWidth * 1.65 * pulse;
+      const coreW = Math.max(4, bm.halfWidth * 0.72);
 
       // Crisp dark ink edge contrast lining behind beam shaft
       batch.setBlend('normal');
@@ -6118,14 +6226,20 @@ export class WebGL2Renderer {
       const { flameLanes, strikes, beams } = state.bossHazards;
       for (let i = 0; i < flameLanes.length; i++) {
         const fl = flameLanes[i];
+        const elapsed = Math.max(0, fl.maxLifeTicks - fl.lifeTicks);
+        const isWarmup = elapsed <= FLAME_LANE_WARMUP_TICKS;
         const fade = Math.min(1, fl.lifeTicks / 24);
         const c = parseHexRgb(fl.color, [1.0, 0.42, 0.12]);
         for (let s = 0; s <= 3; s++) {
           const frac = s / 3;
           const lx = fl.x0 + (fl.x1 - fl.x0) * frac;
           const ly = fl.y0 + (fl.y1 - fl.y0) * frac;
-          batch.drawLight(lx, ly, 84, c[0], c[1] * 0.92, c[2] * 0.75, 0.66 * fade, 1.62, fl.id + s);
-          batch.drawLight(lx, ly, 30, 1.0, 0.72, 0.24, 0.54 * fade, 2.2, fl.id + s + 3);
+          if (isWarmup) {
+            batch.drawLight(lx, ly, 46, c[0], c[1] * 0.85, c[2] * 0.65, 0.18, 1.45, fl.id + s);
+          } else {
+            batch.drawLight(lx, ly, 84, c[0], c[1] * 0.92, c[2] * 0.75, 0.66 * fade, 1.62, fl.id + s);
+            batch.drawLight(lx, ly, 30, 1.0, 0.72, 0.24, 0.54 * fade, 2.2, fl.id + s + 3);
+          }
         }
       }
       for (let i = 0; i < strikes.length; i++) {
@@ -6134,11 +6248,22 @@ export class WebGL2Renderer {
       }
       for (let i = 0; i < beams.length; i++) {
         const bm = beams[i];
+        const elapsed = Math.max(0, bm.maxLifeTicks - bm.lifeTicks);
+        const isWarmup = elapsed <= BEAM_WARMUP_TICKS;
         const c = bm.phase2 ? ([1.0, 0.14, 0.38] as const) : ([1.0, 0.86, 0.22] as const);
         const end = this.raycastLaser(state, bm.originX, bm.originY, bm.angle, bm.length);
         const beamLen = Math.max(16, Math.hypot(end.x - bm.originX, end.y - bm.originY));
         const ux = (end.x - bm.originX) / beamLen;
         const uy = (end.y - bm.originY) / beamLen;
+        if (isWarmup) {
+          batch.drawLight(bm.originX, bm.originY, 56, c[0], c[1], c[2], 0.28, 1.5, bm.id);
+          for (let d = 68; d <= beamLen; d += 96) {
+            const bx = bm.originX + ux * d;
+            const by = bm.originY + uy * d;
+            batch.drawLight(bx, by, 44, c[0], c[1], c[2], 0.16, 1.4, bm.id + d * 0.01);
+          }
+          continue;
+        }
         for (let d = 0; d <= beamLen; d += 68) {
           const bx = bm.originX + ux * d;
           const by = bm.originY + uy * d;

@@ -531,4 +531,175 @@ describe('Playtest Swarm Sprint 3B — All 6 Two-Phase Bosses & Anti-Cheese Regr
       expect(h1).toBe(h2);
     }
   });
+
+  it('[Seed 31601] aborts Krunked P2 and Loki Body P2 blinks into recovery instead of untelegraphed warps when player rushes onto a locked late-windup mark', () => {
+    // 1. Krunked P2 blink slots 0 & 1
+    for (const slot of [0, 1] as const) {
+      const s = createInitialSimState(31601 + slot, 'britta');
+      enterNode(s, 'act3_shrine');
+      skipPortIn(s);
+      s.godMode = true;
+      const boss = s.enemies.find((e) => e.isBoss)!;
+      transitionBossToPhase2(s, boss);
+      for (let t = 0; t < 65 && (boss.aiState === 'phase_shift' || s.hitstopTicks > 0); t++) {
+        stepSim(s, createNeutralInput());
+      }
+
+      boss.aiState = 'chase';
+      boss.stateTimer = 0;
+      boss.bossPatternIndex = slot;
+      boss.attackCooldown = 1;
+
+      // Advance into late windup (progress >= 0.6, strictly past the 0.55 freeze threshold)
+      let lockedTarget: { x: number; y: number } | null = null;
+      for (let t = 0; t < 40; t++) {
+        stepSim(s, createNeutralInput());
+        if ((boss.aiState as string) === 'telegraph' && boss.bossTelegraph && boss.bossTelegraph.progress >= 0.6) {
+          lockedTarget = { x: boss.bossTelegraph.targetX, y: boss.bossTelegraph.targetY };
+          break;
+        }
+      }
+      expect(lockedTarget).not.toBeNull();
+
+      // Rush player directly onto the locked blink mark after late-windup tracking freezes
+      const bossBefore = { x: boss.x, y: boss.y };
+      s.player.x = lockedTarget!.x;
+      s.player.y = lockedTarget!.y;
+      s.player.prevX = lockedTarget!.x;
+      s.player.prevY = lockedTarget!.y;
+
+      let aborted = false;
+      for (let t = 0; t < 30; t++) {
+        const tgBefore = boss.bossTelegraph ? { ...boss.bossTelegraph } : null;
+        stepSim(s, createNeutralInput());
+        if ((boss.aiState as string) === 'telegraph' && boss.bossTelegraph && tgBefore) {
+          // Locked late-windup mark must never silently jump while still telegraphing
+          expect(Math.hypot(boss.bossTelegraph.targetX - lockedTarget!.x, boss.bossTelegraph.targetY - lockedTarget!.y)).toBeLessThan(1e-3);
+        } else {
+          aborted = true;
+          break;
+        }
+      }
+
+      expect(aborted).toBe(true);
+      // Boss stayed in place (no untelegraphed warp) and entered a short recovery beat
+      expect(Math.hypot(boss.x - bossBefore.x, boss.y - bossBefore.y)).toBeLessThan(12);
+      expect(Math.hypot(boss.x - s.player.x, boss.y - s.player.y)).toBeGreaterThanOrEqual(
+        boss.radius + s.player.radius + 20,
+      );
+      expect(boss.aiState).toBe('chase');
+      expect(boss.bossTelegraph).toBeNull();
+      expect(boss.stateTimer).toBeGreaterThan(0);
+    }
+
+    // 2. Loki's Body P2 bifrost_blink_barrage
+    const ls = createInitialSimState(31610, 'einar');
+    enterNode(ls, 'act2_losttemple');
+    skipPortIn(ls);
+    ls.godMode = true;
+    const lBoss = ls.enemies.find((e) => e.isBoss)!;
+    transitionBossToPhase2(ls, lBoss);
+    for (let t = 0; t < 65 && (lBoss.aiState === 'phase_shift' || ls.hitstopTicks > 0); t++) {
+      stepSim(ls, createNeutralInput());
+    }
+
+    const blinkIdx = getBossDef('loki_body').phase2Patterns.findIndex(
+      (pat) => pat.includes('blink') || pat.includes('bifrost'),
+    );
+    expect(blinkIdx).toBeGreaterThanOrEqual(0);
+    lBoss.aiState = 'chase';
+    lBoss.stateTimer = 0;
+    lBoss.bossPatternIndex = blinkIdx;
+    lBoss.attackCooldown = 1;
+
+    let lokiLocked: { x: number; y: number } | null = null;
+    for (let t = 0; t < 50; t++) {
+      stepSim(ls, createNeutralInput());
+      if ((lBoss.aiState as string) === 'telegraph' && lBoss.bossTelegraph && lBoss.bossTelegraph.progress >= 0.6) {
+        lokiLocked = { x: lBoss.bossTelegraph.targetX, y: lBoss.bossTelegraph.targetY };
+        break;
+      }
+    }
+    expect(lokiLocked).not.toBeNull();
+
+    const lokiBefore = { x: lBoss.x, y: lBoss.y };
+    ls.player.x = lokiLocked!.x;
+    ls.player.y = lokiLocked!.y;
+    ls.player.prevX = lokiLocked!.x;
+    ls.player.prevY = lokiLocked!.y;
+
+    let lokiAborted = false;
+    for (let t = 0; t < 35; t++) {
+      stepSim(ls, createNeutralInput());
+      if ((lBoss.aiState as string) === 'telegraph' && lBoss.bossTelegraph) {
+        expect(Math.hypot(lBoss.bossTelegraph.targetX - lokiLocked!.x, lBoss.bossTelegraph.targetY - lokiLocked!.y)).toBeLessThan(1e-3);
+      } else {
+        lokiAborted = true;
+        break;
+      }
+    }
+
+    expect(lokiAborted).toBe(true);
+    expect(Math.hypot(lBoss.x - lokiBefore.x, lBoss.y - lokiBefore.y)).toBeLessThan(12);
+    expect(Math.hypot(lBoss.x - ls.player.x, lBoss.y - ls.player.y)).toBeGreaterThanOrEqual(
+      lBoss.radius + ls.player.radius + 20,
+    );
+    expect(lBoss.aiState).toBe('chase');
+    expect(lBoss.bossTelegraph).toBeNull();
+    expect(lBoss.stateTimer).toBeGreaterThan(0);
+  });
+
+  it('[Seed 31620] clears victory hitstopTicks and residual boss-kill flags so Loop 1 advances crisply on tick 0', () => {
+    const s = createInitialSimState(31620, 'britta');
+    enterNode(s, 'act3_shrine');
+    skipPortIn(s);
+
+    const boss = s.enemies.find((e) => e.isBoss)!;
+    boss.bossPhase = 2;
+    boss.defId = 'boss_krunked_p2';
+    boss.hp = 1;
+
+    // Kill Corrupted Krunked with a heavy overkill melee crit (which requests hitstop before onBossDefeated)
+    applyDamageToEnemy(s, boss, 250, {
+      isMelee: true,
+      critChanceBonus: 1,
+      fromProjectile: true,
+      element: 'explosive',
+    });
+
+    expect(s.screenMode).toBe('victory');
+    expect(s.hitstopTicks).toBe(0);
+    expect(s.roomTransition).toBeNull();
+    expect(s.areaClearBeatTicks).toBe(0);
+    expect(s.exitDwellTicks).toBe(0);
+
+    // Even if residual hitstop or boss-kill transition flags are injected before starting Loop 1,
+    // startNextLoop must reset all of them cleanly so tick 0 of Loop 1 never stalls.
+    s.hitstopTicks = 6;
+    s.areaClearBeatTicks = 24;
+    s.exitDwellTicks = 18;
+    s.player.hitFlashTicks = 9;
+    s.player.bufferedInput = { fire: 5, ability: 4, power: 3, swap: 2 };
+    s.runStats.killerDefId = 'boss_krunked_p2';
+    s.runStats.killerBossId = 'krunked';
+    s.runStats.killerName = 'CORRUPTED KRUNKED';
+
+    startNextLoop(s);
+    expect(s.loopCount).toBe(1);
+    expect(s.screenMode).toBe('combat');
+    expect(s.hitstopTicks).toBe(0);
+    expect(s.activeBossId).toBeNull();
+    expect(s.areaClearBeatTicks).toBe(0);
+    expect(s.exitDwellTicks).toBe(0);
+    expect(s.player.hitFlashTicks).toBe(0);
+    expect(s.player.bufferedInput).toEqual({ fire: 0, ability: 0, power: 0, swap: 0 });
+    expect(s.runStats.killerBossId).toBeNull();
+    expect(s.runStats.killerDefId).toBeNull();
+
+    // First stepSim in Loop 1 must advance state.tick immediately (zero hitstop freeze on tick 0)
+    const tickBefore = s.tick;
+    stepSim(s, createNeutralInput());
+    expect(s.tick).toBe(tickBefore + 1);
+    expect(s.hitstopTicks).toBe(0);
+  });
 });

@@ -228,6 +228,31 @@ function pickSafeBossBlinkPos(
   return best;
 }
 
+function resolveLockedBlinkDestination(
+  state: SimState,
+  boss: EnemyState,
+  padTiles: number,
+  minSafeDist: number,
+): { x: number; y: number } | null {
+  const tg = boss.bossTelegraph;
+  if (!tg) return null;
+  const planned = resolveBlinkCandidate(state, boss, tg.targetX, tg.targetY, padTiles);
+  if (!planned) return null;
+  // Never silently snap far away from the telegraphed landing coordinate
+  if (Math.hypot(planned.x - tg.targetX, planned.y - tg.targetY) > 16) return null;
+  // Never telefrag the player if they rushed onto the locked mark during late windup
+  const p = state.player;
+  if (Math.hypot(planned.x - p.x, planned.y - p.y) < minSafeDist) return null;
+  return planned;
+}
+
+function abortBossBlinkIntoRecovery(boss: EnemyState): boolean {
+  boss.aiState = 'chase';
+  boss.stateTimer = boss.bossPhase === 2 ? 12 : 16;
+  boss.bossTelegraph = null;
+  return false;
+}
+
 function isBlinkBossPattern(boss: EnemyState, pattern: string): boolean {
   if (boss.bossId === 'krunked') {
     const slot = boss.bossPatternIndex % 3;
@@ -438,7 +463,7 @@ function executeKrunkedPattern(
   baseDmg: number,
   baseSpd: number,
   color: string,
-): void {
+): boolean {
   const p = state.player;
   const p2 = boss.bossPhase === 2;
   const phase: 1 | 2 = p2 ? 2 : 1;
@@ -453,22 +478,10 @@ function executeKrunkedPattern(
     const arenaMidY = state.map.height * state.map.tileSize * 0.44;
     if (p2) {
       const minSafe = boss.radius + p.radius + 58;
-      let dest: { x: number; y: number } | null = null;
-      if (boss.bossTelegraph) {
-        const planned = resolveBlinkCandidate(state, boss, boss.bossTelegraph.targetX, boss.bossTelegraph.targetY, 3.6);
-        if (planned && Math.hypot(planned.x - p.x, planned.y - p.y) >= minSafe) {
-          dest = planned;
-        }
-      }
+      const dest = resolveLockedBlinkDestination(state, boss, 3.6, minSafe);
       if (!dest) {
-        const blinkAngle = aimAngle + (boss.bossPatternIndex % 2 === 0 ? 1.35 : -1.35);
-        dest = pickSafeBossBlinkPos(
-          state,
-          boss,
-          arenaMidX + Math.cos(blinkAngle) * 140,
-          arenaMidY + Math.sin(blinkAngle) * 78,
-          4.2,
-        );
+        // Player rushed onto locked blink mark after late-windup freeze: abort cleanly instead of untelegraphed warp
+        return abortBossBlinkIntoRecovery(boss);
       }
       boss.x = dest.x;
       boss.y = dest.y;
@@ -503,7 +516,7 @@ function executeKrunkedPattern(
     boss.aiState = 'chase';
     boss.stateTimer = p2 ? 18 : 26;
     boss.bossTelegraph = null;
-    return;
+    return true;
   }
 
   if (slot === 1) {
@@ -512,22 +525,10 @@ function executeKrunkedPattern(
       const prevX = boss.x;
       const prevY = boss.y;
       const minSafe = boss.radius + p.radius + 58;
-      let dest: { x: number; y: number } | null = null;
-      if (boss.bossTelegraph) {
-        const planned = resolveBlinkCandidate(state, boss, boss.bossTelegraph.targetX, boss.bossTelegraph.targetY, 3.6);
-        if (planned && Math.hypot(planned.x - p.x, planned.y - p.y) >= minSafe) {
-          dest = planned;
-        }
-      }
+      const dest = resolveLockedBlinkDestination(state, boss, 3.6, minSafe);
       if (!dest) {
-        const side = (boss.bossPatternIndex % 2 === 0 ? 1 : -1) * 96;
-        dest = pickSafeBossBlinkPos(
-          state,
-          boss,
-          state.map.width * state.map.tileSize * 0.5 + side,
-          state.map.height * state.map.tileSize * 0.32,
-          4.0,
-        );
+        // Player rushed onto locked blink mark after late-windup freeze: abort cleanly instead of untelegraphed warp
+        return abortBossBlinkIntoRecovery(boss);
       }
       boss.x = dest.x;
       boss.y = dest.y;
@@ -546,7 +547,7 @@ function executeKrunkedPattern(
     boss.aiState = 'chase';
     boss.stateTimer = p2 ? 24 : 32;
     boss.bossTelegraph = null;
-    return;
+    return true;
   }
 
   // Slot 2: Red ground-reticle artillery salvo + flame corridor cross + thunder ring
@@ -566,6 +567,7 @@ function executeKrunkedPattern(
   boss.aiState = 'chase';
   boss.stateTimer = p2 ? 20 : 28;
   boss.bossTelegraph = null;
+  return true;
 }
 
 /**
@@ -984,6 +986,12 @@ export function onBossDefeated(state: SimState, boss: EnemyState): void {
     triggerHitstop(state, 4);
   } else {
     state.hitstopTicks = 0;
+    state.roomTransition = null;
+    state.exitDwellTicks = 0;
+    state.hubReturnDwellTicks = 0;
+    state.areaClearBeatTicks = 0;
+    state.combatQuietTicks = 0;
+    state.stageBannerTicks = 0;
   }
   addCameraTrauma(state, 0.95, 0, 1);
 
@@ -1141,7 +1149,7 @@ function executeBossPattern(
   boss: EnemyState,
   pattern: string,
   color: string,
-): void {
+): boolean {
   const p = state.player;
   const p2 = boss.bossPhase === 2;
   const loopDmgScale = getBossLoopDamageMult(state.loopCount);
@@ -1149,8 +1157,7 @@ function executeBossPattern(
   const baseSpd = getBossProjectileBaseSpeed(state.act, p2);
   let aimAngle = Math.atan2(p.y - boss.y, p.x - boss.x);
   if (boss.bossId === 'krunked') {
-    executeKrunkedPattern(state, boss, aimAngle, baseDmg, baseSpd, color);
-    return;
+    return executeKrunkedPattern(state, boss, aimAngle, baseDmg, baseSpd, color);
   }
   const kind = getPatternKind(pattern);
 
@@ -1182,7 +1189,7 @@ function executeBossPattern(
           fireBossProjectile(state, boss, chargeAngle + k * 0.28, baseSpd, baseDmg * 0.85, color, elemOpts);
         }
       }
-      return;
+      return true;
     }
 
     case 'cone': {
@@ -1199,7 +1206,7 @@ function executeBossPattern(
       boss.aiState = 'chase';
       boss.stateTimer = p2 ? 24 : 34;
       boss.bossTelegraph = null;
-      return;
+      return true;
     }
 
     case 'ring': {
@@ -1223,7 +1230,7 @@ function executeBossPattern(
       boss.aiState = 'chase';
       boss.stateTimer = p2 ? 26 : 38;
       boss.bossTelegraph = null;
-      return;
+      return true;
     }
 
     case 'aoe': {
@@ -1249,29 +1256,17 @@ function executeBossPattern(
       boss.aiState = 'chase';
       boss.stateTimer = p2 ? 24 : 36;
       boss.bossTelegraph = null;
-      return;
+      return true;
     }
 
     case 'beam': {
-      // Telegraphed Bifrost blink reposition for Loki's Body (honors locked telegraph target while enforcing anti-telefrag clearance)
+      // Telegraphed Bifrost blink reposition for Loki's Body: strictly honors locked telegraph mark;
+      // aborts into a brief recovery beat if player rushed onto the locked mark during late windup.
       if (pattern.includes('blink') || pattern.includes('bifrost')) {
         const minSafe = boss.radius + p.radius + 54;
-        let dest: { x: number; y: number } | null = null;
-        if (boss.bossTelegraph) {
-          const planned = resolveBlinkCandidate(state, boss, boss.bossTelegraph.targetX, boss.bossTelegraph.targetY, 3.2);
-          if (planned && Math.hypot(planned.x - p.x, planned.y - p.y) >= minSafe) {
-            dest = planned;
-          }
-        }
+        const dest = resolveLockedBlinkDestination(state, boss, 3.2, minSafe);
         if (!dest) {
-          const angle = nextRange(state, 0, Math.PI * 2);
-          dest = pickSafeBossBlinkPos(
-            state,
-            boss,
-            p.x + Math.cos(angle) * 145,
-            p.y + Math.sin(angle) * 145,
-            3.4,
-          );
+          return abortBossBlinkIntoRecovery(boss);
         }
         boss.x = dest.x;
         boss.y = dest.y;
@@ -1293,7 +1288,7 @@ function executeBossPattern(
       boss.aiState = 'chase';
       boss.stateTimer = p2 ? 22 : 34;
       boss.bossTelegraph = null;
-      return;
+      return true;
     }
 
     case 'summon': {
@@ -1339,7 +1334,7 @@ function executeBossPattern(
       boss.aiState = 'chase';
       boss.stateTimer = p2 ? 30 : 42;
       boss.bossTelegraph = null;
-      return;
+      return true;
     }
   }
 }
@@ -1498,11 +1493,13 @@ export function stepBossAI(state: SimState, boss: EnemyState): void {
       boss.bossTelegraph.y = boss.y;
       boss.bossTelegraph.progress = Math.max(0, Math.min(1, 1 - boss.stateTimer / windupTotal));
       if (isBlink) {
-        // Keep blink landing zone locked & telegraphed; only re-route early if player rushes onto it
+        // Keep blink landing zone strictly telegraphed: only allow re-marking during early windup
+        // (progress < 0.55) so the new mark still receives generous telegraph time; once locked in
+        // late windup, execution aborts into a brief recovery beat rather than teleporting untelegraphed.
         if (
-          boss.bossTelegraph.progress < 0.72 &&
+          boss.bossTelegraph.progress < 0.55 &&
           Math.hypot(p.x - boss.bossTelegraph.targetX, p.y - boss.bossTelegraph.targetY) <
-            boss.radius + p.radius + 92
+            boss.radius + p.radius + 72
         ) {
           const safeDest = pickSafeBossBlinkPos(
             state,
@@ -1523,9 +1520,11 @@ export function stepBossAI(state: SimState, boss: EnemyState): void {
 
     if (boss.stateTimer <= 0) {
       const patternKind = getPatternKind(pattern);
-      executeBossPattern(state, boss, pattern, color);
+      const executed = executeBossPattern(state, boss, pattern, color);
       boss.bossPatternIndex = (boss.bossPatternIndex + 1) % patterns.length;
-      if (patternKind !== 'charge' || isKrunked) {
+      if (!executed) {
+        boss.attackCooldown = isKrunked ? 16 : 22;
+      } else if (patternKind !== 'charge' || isKrunked) {
         boss.attackCooldown = isKrunked ? (p2 ? 28 : 40) : (p2 ? 46 : 62);
       }
     }

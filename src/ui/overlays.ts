@@ -2878,14 +2878,15 @@ export class Overlays {
       : '';
 
     const shell = document.createElement('div');
-    shell.className = `kf-crt-summary-shell ${mode}${isFreshOpen ? ' kf-entering' : ''}`;
+    shell.className = `kf-crt-summary-shell ${mode}${unlocks.length > 0 ? ' has-unlocks' : ''}${isFreshOpen ? ' kf-entering' : ''}`;
     shell.dataset.testid = isVictory ? 'victory-modal' : 'gameover-modal';
 
-    // 1. Individual Glowing Unlock Reveal Cards Strip (rendered above CRT chassis)
+    // 1. Individual Glowing Unlock Reveal Cards Strip (rendered above CRT chassis with clean clearance)
     if (unlocks.length > 0) {
       const strip = document.createElement('div');
       strip.className = 'kf-unlock-reveal-strip';
       strip.dataset.testid = 'run-unlock-strip';
+      strip.dataset.unlockCount = String(unlocks.length);
       unlocks.forEach((entry, idx) => {
         const card = document.createElement('div');
         card.className = `kf-unlock-card kind-${entry.kind}`;

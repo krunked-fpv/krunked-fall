@@ -569,6 +569,8 @@ export function drainSimEvents(state: SimState): SimEvent[] {
  */
 export function enterHub(state: SimState): SimState {
   const hubWorld = generateHubLayout();
+  state.hitstopTicks = 0;
+  state.lastKillHitstopTick = -999;
   state.combatDryTicks = 0;
   resetShieldDamageDebt(state);
   resetContactCooldowns(state);
@@ -615,7 +617,14 @@ export function enterHub(state: SimState): SimState {
   p.postDashBonusTicks = 0;
   p.counterattackTicks = 0;
   p.iframes = 0;
+  p.hitFlashTicks = 0;
+  p.dashVx = 0;
+  p.dashVy = 0;
   p.dashTicks = 0;
+  p.bufferedInput.fire = 0;
+  p.bufferedInput.ability = 0;
+  p.bufferedInput.power = 0;
+  p.bufferedInput.swap = 0;
   p.isInvisible = false;
   p.isInvulnerable = false;
   p.abilityCharges = p.abilityMaxCharges;
@@ -646,8 +655,14 @@ export function enterHub(state: SimState): SimState {
  * Transitions cleanly to the Bifrost Overworld Map screen.
  */
 export function enterOverworld(state: SimState): SimState {
+  state.hitstopTicks = 0;
+  state.lastKillHitstopTick = -999;
   state.combatDryTicks = 0;
   resetContactCooldowns(state);
+  state.player.bufferedInput.fire = 0;
+  state.player.bufferedInput.ability = 0;
+  state.player.bufferedInput.power = 0;
+  state.player.bufferedInput.swap = 0;
   state.screenMode = 'overworld';
   state.hubPanel = 'none';
   state.paused = false;
@@ -687,6 +702,8 @@ export function enterNode(state: SimState, nodeId: string): SimState {
   }
 
   const prevAct = state.act;
+  state.hitstopTicks = 0;
+  state.lastKillHitstopTick = -999;
   state.combatDryTicks = 0;
   resetShieldDamageDebt(state);
   resetContactCooldowns(state);
@@ -736,7 +753,14 @@ export function enterNode(state: SimState, nodeId: string): SimState {
   p.modDetach = null;
   p.postDashBonusTicks = 0;
   p.counterattackTicks = 0;
+  p.hitFlashTicks = 0;
+  p.dashVx = 0;
+  p.dashVy = 0;
   p.dashTicks = 0;
+  p.bufferedInput.fire = 0;
+  p.bufferedInput.ability = 0;
+  p.bufferedInput.power = 0;
+  p.bufferedInput.swap = 0;
   p.iframes = 30;
   p.isInvisible = false;
   p.isInvulnerable = false;
@@ -1281,7 +1305,22 @@ export function useCampfireAction(
 export function startNextLoop(state: SimState): SimState {
   state.loopCount += 1;
   state.hitstopTicks = 0;
+  state.lastKillHitstopTick = -999;
+  state.paused = false;
+  state.hubPanel = 'none';
+  state.activeBossId = null;
+  clearBossHazards(state);
+  state.lokiToast = null;
+  state.roomTransition = null;
+  state.exitDwellTicks = 0;
+  state.hubReturnDwellTicks = 0;
+  state.areaClearBeatTicks = 0;
+  state.combatQuietTicks = 0;
+  state.stageBannerTicks = 0;
   state.shopStockCache = null;
+  state.runStats.killerDefId = null;
+  state.runStats.killerName = null;
+  state.runStats.killerBossId = null;
   resetShieldDamageDebt(state);
   resetContactCooldowns(state);
   state.clearedNodeIds = ['act0_hub'];
@@ -1291,6 +1330,19 @@ export function startNextLoop(state: SimState): SimState {
   p.secondChanceUsed = false;
   p.postDashBonusTicks = 0;
   p.counterattackTicks = 0;
+  p.hitFlashTicks = 0;
+  p.speedBonusTicks = 0;
+  p.abilityActiveTicks = 0;
+  p.powerActiveTicks = 0;
+  p.abilityCooldown = 0;
+  p.abilityCharges = p.abilityMaxCharges;
+  p.dashVx = 0;
+  p.dashVy = 0;
+  p.dashTicks = 0;
+  p.bufferedInput.fire = 0;
+  p.bufferedInput.ability = 0;
+  p.bufferedInput.power = 0;
+  p.bufferedInput.swap = 0;
   p.hp = p.maxHp;
   p.shield = p.maxShield;
   for (let a = 1; a <= 5; a++) {
@@ -1299,6 +1351,7 @@ export function startNextLoop(state: SimState): SimState {
   }
 
   enterNode(state, 'act1_canyon');
+  state.hitstopTicks = 0;
   state.events.push({
     type: 'floating_text',
     x: p.x,
@@ -1707,6 +1760,7 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
       state.exitDwellTicks = 0;
       state.hubReturnDwellTicks = 0;
       if (dest === 'victory') {
+        state.hitstopTicks = 0;
         state.screenMode = 'victory';
       } else if (dest === 'hub') {
         enterHub(state);
