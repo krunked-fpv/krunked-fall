@@ -241,6 +241,7 @@ export function hashSimState(state: SimState): string {
     h = mixU32(h, pr.lifeTicks);
     h = mixU32(h, pr.bouncesLeft);
     h = mixU32(h, pr.pierceLeft);
+    h = mixByte(h, pr.selfDamageImmune ? 1 : 0);
     const hitIds = pr.hitEnemyIds;
     if (hitIds && hitIds.length > 0) {
       h = mixU32(h, hitIds.length);

@@ -31,6 +31,7 @@ import {
   type LokiCommentTrigger,
 } from '../data/index.js';
 import {
+  hasLineOfSight,
   resolveCircleVsTilemap,
   sweepProjectileVsTilemap,
   sweepSegmentVsCircle,
@@ -433,6 +434,7 @@ export interface EnemyDamageOpts {
   critChanceBonus?: number;
   forceCrit?: boolean;
   critMultOverride?: number;
+  preserveStealth?: boolean;
   burnTier?: number;
   freezeTier?: number;
   acidTier?: number;
@@ -489,11 +491,17 @@ export function applyDamageToEnemy(
   let isCrit = Boolean(opts.forceCrit);
   let critMult = opts.critMultOverride ?? 1.75;
 
-  if (p.outcastId === 'gustaf' && p.powerActiveTicks > 0 && p.isInvisible) {
+  if (
+    p.outcastId === 'gustaf' &&
+    p.powerActiveTicks > 0 &&
+    p.isInvisible &&
+    !opts.preserveStealth &&
+    (opts.fromProjectile || opts.isMelee)
+  ) {
     isCrit = true;
     const shadowSkill = getSkillEffectValue(state.skillRanks, 'shadow_strike_mult', 1);
     critMult = Math.max(4.0, 4.0 * (shadowSkill > 1 ? shadowSkill * 0.55 : 1));
-    p.isInvisible = false; // Shadow strike breaks stealth on huge hit
+    p.isInvisible = false; // Direct Shadow Execution weapon strike breaks stealth on huge crit
   } else if (!isCrit) {
     const baseCrit =
       0.05 +
@@ -1132,10 +1140,10 @@ export function triggerExplosion(
     pruneDeadEnemies(state);
   }
 
-  // Damage player if enemy blast or non-immune player self-blast
+  // Damage player if enemy blast or non-immune player self-blast (Ghost Walk phases through blast hazards)
   const p = state.player;
   const distP = Math.hypot(p.x - x, p.y - y);
-  if (distP <= radius + p.radius) {
+  if (!p.isInvisible && distP <= radius + p.radius) {
     if (owner === 'enemy') {
       const falloff = Math.max(0.4, 1 - distP / (radius + p.radius + 8));
       applyDamageToPlayer(state, damage * falloff, x, y, element === 'none' ? 'explosive' : element);
@@ -1174,6 +1182,44 @@ setBarrelDetonationHandler((state, x, y) => {
     { knockbackMult: 1.45, maxSelfDamage: EXPLOSIVE_BARREL_MAX_SELF_DAMAGE },
   );
 });
+
+function hasMeleeWallClearance(
+  map: SimState['map'],
+  playerX: number,
+  playerY: number,
+  slashX: number,
+  slashY: number,
+  enemyX: number,
+  enemyY: number,
+  enemyRadius: number,
+  ethereal: boolean,
+  teleported: boolean,
+): boolean {
+  const ox = teleported ? slashX : playerX;
+  const oy = teleported ? slashY : playerY;
+  if (ethereal) {
+    return sweepProjectileVsTilemap(map, ox, oy, enemyX, enemyY, 0, true) === null;
+  }
+  if (hasLineOfSight(map, ox, oy, enemyX, enemyY)) {
+    return true;
+  }
+  // Allow crisp wall-corner peek cleaves when an enemy's flank protrudes past a corner
+  const dx = enemyX - ox;
+  const dy = enemyY - oy;
+  const len = Math.hypot(dx, dy);
+  if (len > 1e-3) {
+    const rRim = Math.min(enemyRadius * 0.5, 4.5);
+    const perpX = (-dy / len) * rRim;
+    const perpY = (dx / len) * rRim;
+    if (
+      hasLineOfSight(map, ox, oy, enemyX + perpX, enemyY + perpY) ||
+      hasLineOfSight(map, ox, oy, enemyX - perpX, enemyY - perpY)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function normalizeAngleDiff(a: number, b: number): number {
   let diff = a - b;
@@ -1356,6 +1402,22 @@ export function stepProjectiles(state: SimState): void {
         const hit = sweepSegmentVsCircle(p.x, p.y, nx, ny, e.x, e.y, p.radius + e.radius);
         if (hit && hit.t <= maxEntityT + 1e-6) {
           if (p.isMelee) {
+            if (
+              !hasMeleeWallClearance(
+                state.map,
+                player.x,
+                player.y,
+                p.x,
+                p.y,
+                e.x,
+                e.y,
+                e.radius,
+                p.ethereal,
+                p.teleportOwner,
+              )
+            ) {
+              continue;
+            }
             const distFromPlayer = Math.hypot(e.x - player.x, e.y - player.y);
             if (distFromPlayer > player.radius + e.radius + 6) {
               const slashAngle = p.meleeAngle ?? Math.atan2(p.vy, p.vx);
@@ -1426,7 +1488,7 @@ export function stepProjectiles(state: SimState): void {
             blastDmg,
             p.ragnarokNova ? 'burn' : p.lightningTier > 0 ? 'lightning' : 'explosive',
             'player',
-            Boolean(activeStats?.selfDamageImmune),
+            Boolean(p.selfDamageImmune || activeStats?.selfDamageImmune),
           );
         }
 
@@ -1578,7 +1640,7 @@ export function stepProjectiles(state: SimState): void {
           p.damage * 0.8,
           p.ragnarokNova ? 'burn' : 'explosive',
           p.owner === 'player' ? 'player' : 'enemy',
-          Boolean(activeStats?.selfDamageImmune),
+          Boolean(p.selfDamageImmune || activeStats?.selfDamageImmune),
         );
       }
 
@@ -1594,8 +1656,19 @@ export function stepProjectiles(state: SimState): void {
         alive = false;
       }
     } else if (alive && !consumedByEntity) {
-      p.x = nx;
-      p.y = ny;
+      if (p.isMelee && !p.ethereal) {
+        const meleeStop = sweepProjectileVsTilemap(state.map, p.x, p.y, nx, ny, 0, false);
+        if (meleeStop) {
+          p.x = meleeStop.x + meleeStop.normalX * 1.5;
+          p.y = meleeStop.y + meleeStop.normalY * 1.5;
+        } else {
+          p.x = nx;
+          p.y = ny;
+        }
+      } else {
+        p.x = nx;
+        p.y = ny;
+      }
     }
 
     if (alive) {
@@ -2120,6 +2193,7 @@ export function stepPickups(state: SimState, input: InputFrame): void {
 
 export function checkPlayerLavaHazard(state: SimState): void {
   const p = state.player;
+  if (p.isInvisible) return;
   if (state.tick % 24 !== 0) return;
   const tx = Math.floor(p.x / state.map.tileSize);
   const ty = Math.floor(p.y / state.map.tileSize);

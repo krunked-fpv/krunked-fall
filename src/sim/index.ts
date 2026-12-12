@@ -46,6 +46,8 @@ export {
   thickenAndCleanWallSlivers,
   countInteriorWallIslands,
   findNearestWalkablePos,
+  computeBfsDistanceField,
+  sampleBfsDirection,
 } from './tilemap.js';
 
 export {

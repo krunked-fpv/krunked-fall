@@ -690,3 +690,185 @@ export function findNearestWalkablePos(
 
   return { x: map.spawnX, y: map.spawnY };
 }
+
+/**
+ * Computes a deterministic 4-neighbor BFS hop-distance field from `(goalTx, goalTy)`
+ * across all non-blocking mover tiles (`!isBlockingForMover(kind, false)`).
+ * Unreachable or solid tiles have distance `-1`.
+ */
+export function computeBfsDistanceField(
+  map: TileMapState,
+  goalTx: number,
+  goalTy: number,
+): Int16Array {
+  const { width, height, tiles, tileSize } = map;
+  const total = width * height;
+  const dist = new Int16Array(total);
+  dist.fill(-1);
+
+  let gx = Math.max(1, Math.min(width - 2, goalTx));
+  let gy = Math.max(1, Math.min(height - 2, goalTy));
+  if (isBlockingForMover(tiles[gy * width + gx] as TileKind, false)) {
+    const safe = findNearestWalkablePos(map, tileToWorldCenter(gx, tileSize), tileToWorldCenter(gy, tileSize));
+    gx = Math.max(1, Math.min(width - 2, worldToTile(safe.x, tileSize)));
+    gy = Math.max(1, Math.min(height - 2, worldToTile(safe.y, tileSize)));
+    if (isBlockingForMover(tiles[gy * width + gx] as TileKind, false)) {
+      return dist;
+    }
+  }
+
+  const queue = new Int32Array(total);
+  let head = 0;
+  let tail = 0;
+  const startIdx = gy * width + gx;
+  dist[startIdx] = 0;
+  queue[tail++] = startIdx;
+
+  while (head < tail) {
+    const cur = queue[head++];
+    const nextDist = dist[cur] + 1;
+    const cx = cur % width;
+    const cy = (cur - cx) / width;
+
+    if (cx > 1) {
+      const n = cur - 1;
+      if (dist[n] === -1 && !isBlockingForMover(tiles[n] as TileKind, false)) {
+        dist[n] = nextDist;
+        queue[tail++] = n;
+      }
+    }
+    if (cx < width - 2) {
+      const n = cur + 1;
+      if (dist[n] === -1 && !isBlockingForMover(tiles[n] as TileKind, false)) {
+        dist[n] = nextDist;
+        queue[tail++] = n;
+      }
+    }
+    if (cy > 1) {
+      const n = cur - width;
+      if (dist[n] === -1 && !isBlockingForMover(tiles[n] as TileKind, false)) {
+        dist[n] = nextDist;
+        queue[tail++] = n;
+      }
+    }
+    if (cy < height - 2) {
+      const n = cur + width;
+      if (dist[n] === -1 && !isBlockingForMover(tiles[n] as TileKind, false)) {
+        dist[n] = nextDist;
+        queue[tail++] = n;
+      }
+    }
+  }
+
+  return dist;
+}
+
+/**
+ * Samples a snag-free unit steering vector along a precomputed BFS distance field
+ * from `(fromX, fromY)` toward the lowest-distance open neighbor (allowing safe
+ * corner-cut diagonals only when both adjacent cardinal tiles are open).
+ */
+export function sampleBfsDirection(
+  map: TileMapState,
+  distField: Int16Array,
+  fromX: number,
+  fromY: number,
+): { dx: number; dy: number } | null {
+  const { width, height, tiles, tileSize } = map;
+  const tx = Math.max(1, Math.min(width - 2, worldToTile(fromX, tileSize)));
+  const ty = Math.max(1, Math.min(height - 2, worldToTile(fromY, tileSize)));
+  const curIdx = ty * width + tx;
+  const curDist = distField[curIdx];
+  if (curDist === 0) return null;
+
+  let bestTx = -1;
+  let bestTy = -1;
+  let bestDist = curDist >= 0 ? curDist : 32767;
+
+  // Cardinal neighbors first
+  const cardinals: readonly [number, number][] = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+  for (let i = 0; i < 4; i++) {
+    const nx = tx + cardinals[i][0];
+    const ny = ty + cardinals[i][1];
+    if (nx <= 0 || ny <= 0 || nx >= width - 1 || ny >= height - 1) continue;
+    const d = distField[ny * width + nx];
+    if (d >= 0 && d < bestDist) {
+      bestDist = d;
+      bestTx = nx;
+      bestTy = ny;
+    }
+  }
+
+  // Safe diagonal shortcuts (only when both orthogonal flank tiles are non-blocking)
+  const diagonals: readonly [number, number][] = [
+    [1, 1],
+    [1, -1],
+    [-1, 1],
+    [-1, -1],
+  ];
+  for (let i = 0; i < 4; i++) {
+    const ox = diagonals[i][0];
+    const oy = diagonals[i][1];
+    const nx = tx + ox;
+    const ny = ty + oy;
+    if (nx <= 0 || ny <= 0 || nx >= width - 1 || ny >= height - 1) continue;
+    if (
+      isBlockingForMover(tiles[ty * width + nx] as TileKind, false) ||
+      isBlockingForMover(tiles[ny * width + tx] as TileKind, false)
+    ) {
+      continue;
+    }
+    const d = distField[ny * width + nx];
+    if (d >= 0 && d < bestDist) {
+      bestDist = d;
+      bestTx = nx;
+      bestTy = ny;
+    }
+  }
+
+  if (bestTx < 0) return null;
+
+  // Center-align laterally within the current tile before entering a flanked cardinal
+  // doorway/corner so circular movers (radius 6..7.5 inside 16px tiles) never snag shoulders.
+  const curCenterX = tileToWorldCenter(tx, tileSize);
+  const curCenterY = tileToWorldCenter(ty, tileSize);
+  const stepDx = bestTx - tx;
+  const stepDy = bestTy - ty;
+  let targetX = tileToWorldCenter(bestTx, tileSize);
+  let targetY = tileToWorldCenter(bestTy, tileSize);
+
+  if (stepDx === 0 && stepDy !== 0) {
+    const offX = fromX - curCenterX;
+    const flankL = isBlockingForMover(getTileAt(map, bestTx - 1, bestTy), false);
+    const flankR = isBlockingForMover(getTileAt(map, bestTx + 1, bestTy), false);
+    if ((offX < -1.5 && flankL) || (offX > 1.5 && flankR)) {
+      targetX = curCenterX;
+      targetY = curCenterY;
+    } else if (Math.abs(offX) > 2.5 && (flankL || flankR)) {
+      targetX = curCenterX;
+      targetY = fromY + stepDy * 4;
+    }
+  } else if (stepDy === 0 && stepDx !== 0) {
+    const offY = fromY - curCenterY;
+    const flankU = isBlockingForMover(getTileAt(map, bestTx, bestTy - 1), false);
+    const flankD = isBlockingForMover(getTileAt(map, bestTx, bestTy + 1), false);
+    if ((offY < -1.5 && flankU) || (offY > 1.5 && flankD)) {
+      targetX = curCenterX;
+      targetY = curCenterY;
+    } else if (Math.abs(offY) > 2.5 && (flankU || flankD)) {
+      targetX = fromX + stepDx * 4;
+      targetY = curCenterY;
+    }
+  }
+
+  const dx = targetX - fromX;
+  const dy = targetY - fromY;
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-4) return null;
+  return { dx: dx / len, dy: dy / len };
+}

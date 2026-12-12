@@ -340,9 +340,11 @@ export function computeEffectiveWeaponStats(
     const tier2Floor =
       isMelee ? 68 : weaponDef.ammoType === 4 ? 64 : weaponDef.ammoType === 2 ? 62 : weaponDef.ammoType === 1 ? 58 : 60;
     const minDps = weaponDef.weaponTier === 1 ? tier1Floor : tier2Floor;
-    const baseDps = (tunedBaseDamage * baseProjAmount * baseBurstCount * 60) / tunedBaseCooldown;
+    const baseBurstCd = Math.max(1, weaponDef.burstCooldown || 4);
+    const baseCycleTicks = Math.max(tunedBaseCooldown, baseBurstCount * baseBurstCd);
+    const baseDps = (tunedBaseDamage * baseProjAmount * baseBurstCount * 60) / baseCycleTicks;
     if (baseDps < minDps) {
-      tunedBaseDamage = (minDps * tunedBaseCooldown) / (baseProjAmount * baseBurstCount * 60);
+      tunedBaseDamage = (minDps * baseCycleTicks) / (baseProjAmount * baseBurstCount * 60);
     }
   }
   const rawDamage = Math.max(1, tunedBaseDamage * damageMult);

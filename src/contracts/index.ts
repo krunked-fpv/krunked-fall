@@ -683,6 +683,7 @@ export interface ProjectileState {
   teleportOwner: boolean;
   goldDropBonus: boolean;
   ragnarokNova: boolean;
+  selfDamageImmune?: boolean;
   sourceDefId?: string;
   sourceBossId?: BossId;
   hitEnemyIds?: number[];

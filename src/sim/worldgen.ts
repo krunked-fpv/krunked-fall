@@ -260,11 +260,30 @@ function generateBossArena(rng: RngCarrier, node: BiomeNodeDef): GeneratedWorld 
     }
   }
 
-  // Scatter a few destructible crates
+  // Scatter a few destructible crates (strictly spacing explosive barrels away from spawn & clusters)
+  const bossSpawnTx = Math.floor(width / 2);
+  const bossSpawnTy = height - 5;
+  const bossPlacedBarrels: Array<{ tx: number; ty: number }> = [];
+  for (let ty = 1; ty < height - 1; ty++) {
+    for (let tx = 1; tx < width - 1; tx++) {
+      if ((map.tiles[ty * width + tx] as TileKind) === TileKind.CoverCrate && isExplosiveBarrelCoord(tx, ty)) {
+        bossPlacedBarrels.push({ tx, ty });
+      }
+    }
+  }
   for (let i = 0; i < 6; i++) {
     const cx = nextInt(rng, 7, width - 8);
     const cy = nextInt(rng, 7, height - 8);
     if (Math.abs(cx - width / 2) > 4) {
+      if (isExplosiveBarrelCoord(cx, cy)) {
+        if (
+          Math.hypot(cx - bossSpawnTx, cy - bossSpawnTy) < 6.5 ||
+          bossPlacedBarrels.some((b) => Math.hypot(cx - b.tx, cy - b.ty) < 4.8)
+        ) {
+          continue;
+        }
+        bossPlacedBarrels.push({ tx: cx, ty: cy });
+      }
       setTileAt(map, cx, cy, TileKind.CoverCrate, 30);
     }
   }
@@ -1294,6 +1313,21 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
   ).sort((a, b) => a.tx - b.tx);
 
   // Cluster 2-3 tile destructible CoverCrate barricades along chamber mouths, corners & enemy pockets
+  // Enforce strict explosive barrel spawn standoff (>= 6.5 tiles) and inter-barrel spacing (>= 4.8 tiles,
+  // strictly outside 72px chain-detonation reach) so tight rooms never spawn unfair multi-barrel traps.
+  const BARREL_SPAWN_MIN_TILES = 6.5;
+  const BARREL_MIN_SPACING_TILES = 4.8;
+  const placedBarrels: Array<{ tx: number; ty: number }> = [];
+  const isSafeBarrelTile = (tx: number, ty: number): boolean => {
+    if (Math.hypot(tx - spawnTx, ty - spawnTy) < BARREL_SPAWN_MIN_TILES) return false;
+    for (let i = 0; i < placedBarrels.length; i++) {
+      if (Math.hypot(tx - placedBarrels[i].tx, ty - placedBarrels[i].ty) < BARREL_MIN_SPACING_TILES) {
+        return false;
+      }
+    }
+    return true;
+  };
+
   const canPlaceBarricade = (
     ax: number,
     ay: number,
@@ -1304,6 +1338,7 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
     if (placedClusters.some((c) => Math.hypot(ax - c.tx, ay - c.ty) < minClusterDist)) {
       return false;
     }
+    let shapeBarrelCount = 0;
     for (let i = 0; i < shape.length; i++) {
       const tx = ax + shape[i][0];
       const ty = ay + shape[i][1];
@@ -1311,6 +1346,10 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
       if (Math.hypot(tx - spawnTx, ty - spawnTy) < 5.2) return false;
       if (Math.hypot(tx - exitTx, ty - exitTy) < 3.0) return false;
       if ((map.tiles[ty * width + tx] as TileKind) !== TileKind.Floor) return false;
+      if (isExplosiveBarrelCoord(tx, ty)) {
+        shapeBarrelCount += 1;
+        if (shapeBarrelCount > 1 || !isSafeBarrelTile(tx, ty)) return false;
+      }
       if (requireFullRing) {
         for (let dy = -1; dy <= 1; dy++) {
           for (let dx = -1; dx <= 1; dx++) {
@@ -1365,13 +1404,18 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
         }
         continue;
       }
+      for (const [dx, dy] of shape) {
+        if (isExplosiveBarrelCoord(ax + dx, ay + dy)) {
+          placedBarrels.push({ tx: ax + dx, ty: ay + dy });
+        }
+      }
       placedClusters.push({ tx: ax, ty: ay });
       barricadesPlaced += 1;
       if (barrelCountInShape > 0) barrelFocusedPlaced += 1;
     }
   }
 
-  // Guarantee at least 2 explosive red barrel traps tucked beside enemy pockets / chamber mouths
+  // Guarantee at least 2 well-spaced explosive red barrel traps tucked beside enemy pockets / chamber mouths
   let pocketBarrelsPlaced = 0;
   for (const center of pocketCenters) {
     if (pocketBarrelsPlaced >= 2) break;
@@ -1384,7 +1428,7 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
         const by = center.ty + dy;
         if (bx < 3 || by < 3 || bx >= width - 3 || by >= height - 3) continue;
         if (!isExplosiveBarrelCoord(bx, by)) continue;
-        if (Math.hypot(bx - spawnTx, by - spawnTy) < 5.4) continue;
+        if (!isSafeBarrelTile(bx, by)) continue;
         if (Math.hypot(bx - exitTx, by - exitTy) < 3.0) continue;
         if ((map.tiles[by * width + bx] as TileKind) !== TileKind.Floor) continue;
         if (countWalkableNeighbors8(map, bx, by) < 6) continue;
@@ -1393,16 +1437,17 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
           setTileAt(map, bx, by, TileKind.Floor);
           continue;
         }
+        placedBarrels.push({ tx: bx, ty: by });
         placedBarrel = true;
         pocketBarrelsPlaced += 1;
       }
     }
   }
-  if (pocketBarrelsPlaced === 0) {
+  if (placedBarrels.length === 0) {
     barrelFallback: for (let ty = 3; ty < height - 3; ty++) {
       for (let tx = 3; tx < width - 3; tx++) {
         if (!isExplosiveBarrelCoord(tx, ty)) continue;
-        if (Math.hypot(tx - spawnTx, ty - spawnTy) < 5.4) continue;
+        if (!isSafeBarrelTile(tx, ty)) continue;
         if (Math.hypot(tx - exitTx, ty - exitTy) < 3.0) continue;
         if ((map.tiles[ty * width + tx] as TileKind) !== TileKind.Floor) continue;
         if (countWalkableNeighbors8(map, tx, ty) < 6) continue;
@@ -1411,6 +1456,7 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
           setTileAt(map, tx, ty, TileKind.Floor);
           continue;
         }
+        placedBarrels.push({ tx, ty });
         break barrelFallback;
       }
     }

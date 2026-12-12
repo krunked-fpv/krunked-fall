@@ -19,7 +19,7 @@ import type {
   SimState,
 } from '../contracts/index.js';
 import { getOutcastDef } from '../data/index.js';
-import { resolveCircleVsTilemap } from './collision.js';
+import { hasLineOfSight, resolveCircleVsTilemap } from './collision.js';
 import {
   addCameraTrauma,
   applyDamageToEnemy,
@@ -29,7 +29,13 @@ import {
   triggerExplosion,
 } from './combat.js';
 import { getSkillEffectValue } from './modGraph.js';
-import { damageTilesInRadius, findNearestWalkablePos } from './tilemap.js';
+import {
+  computeBfsDistanceField,
+  damageTilesInRadius,
+  findNearestWalkablePos,
+  sampleBfsDirection,
+  worldToTile,
+} from './tilemap.js';
 
 export const INPUT_BUFFER_TICKS = 6;
 export const MAX_COMPANIONS = 16;
@@ -344,6 +350,7 @@ export function triggerOutcastPower(state: SimState, _input: InputFrame): boolea
             isMelee: true,
             forceCrit: true,
             critMultOverride: Math.max(4.0, strikeMult * 2.0),
+            preserveStealth: true,
           });
         }
       }
@@ -428,7 +435,7 @@ export function triggerOutcastPower(state: SimState, _input: InputFrame): boolea
         spawnCompanion(state, 'seedling', p.x + Math.cos(ang) * 20, p.y + Math.sin(ang) * 20, {
           angle: ang,
           radius: 8,
-          lifeTicks: 330,
+          lifeTicks: Math.round(330 * powerMult),
           damage: Math.round((14 + state.act * 3) * powerMult),
           fireCooldown: 14,
         });
@@ -490,6 +497,13 @@ export function stepOutcastAbilities(state: SimState, input: InputFrame): void {
       }
       if (p.outcastId === 'gustaf' && p.powerActiveTicks <= 0) {
         p.isInvisible = false;
+      }
+      if (p.outcastId === 'gunilla') {
+        const offhand = p.weapons[p.activeSlot === 0 ? 1 : 0];
+        if (offhand) {
+          offhand.burstRemaining = 0;
+          offhand.burstTicks = 0;
+        }
       }
     }
   }
@@ -596,6 +610,43 @@ function findNearestEnemy(state: SimState, x: number, y: number, maxRange: numbe
   return best;
 }
 
+function findNearestVisibleEnemy(state: SimState, x: number, y: number, maxRange: number) {
+  let best = null;
+  let bestDSq = maxRange * maxRange;
+  for (let i = 0; i < state.enemies.length; i++) {
+    const e = state.enemies[i];
+    if (e.hp <= 0 || e.aiState === 'phase_shift') continue;
+    const dSq = (e.x - x) * (e.x - x) + (e.y - y) * (e.y - y);
+    if (dSq < bestDSq && hasLineOfSight(state.map, x, y, e.x, e.y)) {
+      bestDSq = dSq;
+      best = e;
+    }
+  }
+  return best;
+}
+
+function findNearestVacuumablePickup(state: SimState, x: number, y: number) {
+  const p = state.player;
+  let best = null;
+  let bestDSq = Infinity;
+  for (let i = 0; i < state.pickups.length; i++) {
+    const pk = state.pickups[i];
+    const pkAmmoType = pk.kind === 'ammo' ? (pk.ammoType ?? 1) : 0;
+    const canVacuum =
+      pk.kind === 'gold' ||
+      pk.kind === 'xp' ||
+      (pk.kind === 'hp' && p.hp < p.maxHp) ||
+      (pk.kind === 'ammo' && pkAmmoType > 0 && p.ammo[pkAmmoType] < p.maxAmmo[pkAmmoType]);
+    if (!canVacuum) continue;
+    const dSq = (pk.x - x) * (pk.x - x) + (pk.y - y) * (pk.y - y);
+    if (dSq < bestDSq) {
+      bestDSq = dSq;
+      best = pk;
+    }
+  }
+  return best;
+}
+
 function fireCompanionShot(
   state: SimState,
   comp: CompanionState,
@@ -661,7 +712,7 @@ export function updateCompanions(state: SimState): void {
     switch (c.kind) {
       case 'turret': {
         if (c.fireCooldown > 0) c.fireCooldown -= 1;
-        const target = findNearestEnemy(state, c.x, c.y, 240);
+        const target = findNearestVisibleEnemy(state, c.x, c.y, 240);
         if (target) {
           c.angle = Math.atan2(target.y - c.y, target.x - c.x);
           if (c.fireCooldown <= 0) {
@@ -675,13 +726,16 @@ export function updateCompanions(state: SimState): void {
       }
 
       case 'gun_drone': {
+        const ts = state.map.tileSize;
+        const mapW = state.map.width * ts;
+        const mapH = state.map.height * ts;
         c.angle += 0.08;
         const desiredX = p.x + Math.cos(c.angle) * 24;
         const desiredY = p.y + Math.sin(c.angle) * 24;
-        c.x += (desiredX - c.x) * 0.25;
-        c.y += (desiredY - c.y) * 0.25;
+        c.x = Math.max(ts + 4, Math.min(mapW - ts - 4, c.x + (desiredX - c.x) * 0.25));
+        c.y = Math.max(ts + 4, Math.min(mapH - ts - 4, c.y + (desiredY - c.y) * 0.25));
         if (c.fireCooldown > 0) c.fireCooldown -= 1;
-        const target = findNearestEnemy(state, c.x, c.y, 220);
+        const target = findNearestVisibleEnemy(state, c.x, c.y, 220);
         if (target && c.fireCooldown <= 0) {
           const ang = Math.atan2(target.y - c.y, target.x - c.x);
           fireCompanionShot(state, c, ang, 9.0, '#4cc9f0');
@@ -691,16 +745,18 @@ export function updateCompanions(state: SimState): void {
       }
 
       case 'drill': {
-        // Wall-carving Drillnose chases nearest enemy or pickup, smashing interior walls!
+        // Wall-carving Drillnose chases nearest enemy or vacuumable pickup, smashing interior walls!
         const target = findNearestEnemy(state, c.x, c.y, 320);
-        let goalX = p.x + Math.cos(c.angle) * 60;
-        let goalY = p.y + Math.sin(c.angle) * 60;
+        const vacuumPickup = target ? null : findNearestVacuumablePickup(state, c.x, c.y);
+        const patrolAng = state.tick * 0.06 + c.id * 1.1;
+        let goalX = p.x + Math.cos(patrolAng) * 44;
+        let goalY = p.y + Math.sin(patrolAng) * 44;
         if (target) {
           goalX = target.x;
           goalY = target.y;
-        } else if (state.pickups.length > 0) {
-          goalX = state.pickups[0].x;
-          goalY = state.pickups[0].y;
+        } else if (vacuumPickup) {
+          goalX = vacuumPickup.x;
+          goalY = vacuumPickup.y;
         }
         const ang = Math.atan2(goalY - c.y, goalX - c.x);
         c.angle = ang;
@@ -792,9 +848,15 @@ export function updateCompanions(state: SimState): void {
       case 'doom_ball': {
         const isFrenzy = c.fireCooldown > 0;
         const orbitRadius = isFrenzy ? 48 : 38;
+        const ts = state.map.tileSize;
+        const pad = Math.min(c.radius * 0.5, 6);
+        const minX = ts + pad;
+        const maxX = (state.map.width - 1) * ts - pad;
+        const minY = ts + pad;
+        const maxY = (state.map.height - 1) * ts - pad;
         c.angle += isFrenzy ? 0.24 : 0.14;
-        c.x = p.x + Math.cos(c.angle) * orbitRadius;
-        c.y = p.y + Math.sin(c.angle) * orbitRadius;
+        c.x = Math.max(minX, Math.min(maxX, p.x + Math.cos(c.angle) * orbitRadius));
+        c.y = Math.max(minY, Math.min(maxY, p.y + Math.sin(c.angle) * orbitRadius));
 
         // Destroy destructible interior walls
         damageTilesInRadius(state, c.x, c.y, c.radius + 4, 80);
@@ -842,24 +904,43 @@ export function updateCompanions(state: SimState): void {
 
       case 'seedling': {
         if (c.fireCooldown > 0) c.fireCooldown -= 1;
-        const target = findNearestEnemy(state, c.x, c.y, 260);
-        const goalX = target ? target.x : p.x + Math.cos(c.id) * 24;
-        const goalY = target ? target.y : p.y + Math.sin(c.id) * 24;
+        const visibleTarget = findNearestVisibleEnemy(state, c.x, c.y, 260);
+        const moveTarget = visibleTarget ?? findNearestEnemy(state, c.x, c.y, 340);
+        const goalX = moveTarget ? moveTarget.x : p.x + Math.cos(c.id) * 24;
+        const goalY = moveTarget ? moveTarget.y : p.y + Math.sin(c.id) * 24;
         const dx = goalX - c.x;
         const dy = goalY - c.y;
         const dist = Math.hypot(dx, dy) || 1;
-        c.angle = Math.atan2(dy, dx);
+        c.angle = visibleTarget
+          ? Math.atan2(visibleTarget.y - c.y, visibleTarget.x - c.x)
+          : Math.atan2(dy, dx);
 
-        const desiredRange = target ? 46 : 22;
+        const desiredRange = visibleTarget ? 46 : moveTarget ? 30 : 22;
         if (dist > desiredRange) {
-          c.vx = (dx / dist) * 2.55;
-          c.vy = (dy / dist) * 2.55;
+          let moveDx = dx / dist;
+          let moveDy = dy / dist;
+          if (!visibleTarget && !hasLineOfSight(state.map, c.x, c.y, goalX, goalY)) {
+            const ts = state.map.tileSize;
+            const field = computeBfsDistanceField(
+              state.map,
+              worldToTile(goalX, ts),
+              worldToTile(goalY, ts),
+            );
+            const bfsDir = sampleBfsDirection(state.map, field, c.x, c.y);
+            if (bfsDir) {
+              moveDx = bfsDir.dx;
+              moveDy = bfsDir.dy;
+              c.angle = Math.atan2(moveDy, moveDx);
+            }
+          }
+          c.vx = moveDx * 2.55;
+          c.vy = moveDy * 2.55;
           const res = resolveCircleVsTilemap(state.map, c.x, c.y, c.vx, c.vy, c.radius, false);
           c.x = res.x;
           c.y = res.y;
         }
 
-        if (target && c.fireCooldown <= 0) {
+        if (visibleTarget && c.fireCooldown <= 0) {
           fireCompanionShot(state, c, c.angle, 7.2, '#52b788');
           const rateMult = getSkillEffectValue(state.skillRanks, 'seedling_firerate_mult', 1);
           c.fireCooldown = Math.max(10, Math.round(24 / rateMult));

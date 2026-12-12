@@ -27,7 +27,15 @@ import {
 import { stepBossAI } from './bosses.js';
 import { computeRunModifiers } from './modGraph.js';
 import { nextInt, nextRange, pick } from './rng.js';
-import { damageTilesInRadius, getTileAt, isBlockingForMover, worldToTile } from './tilemap.js';
+import {
+  computeBfsDistanceField,
+  damageTile,
+  damageTilesInRadius,
+  getTileAt,
+  isBlockingForMover,
+  sampleBfsDirection,
+  worldToTile,
+} from './tilemap.js';
 
 export const ENEMY_ALERT_LOS_RANGE = 192;
 export const ENEMY_SNIPER_ALERT_LOS_RANGE = 240;
@@ -273,6 +281,7 @@ export function stepEnemies(state: SimState): void {
   }
 
   const stragglerHunt = isStragglerHuntActive(state);
+  let stragglerDistField: Int16Array | null = null;
 
   for (let i = 0; i < state.enemies.length; i++) {
     const e = state.enemies[i];
@@ -825,6 +834,33 @@ export function stepEnemies(state: SimState): void {
       }
     }
 
+    // Straggler hunt BFS flow-field navigation: mobile stragglers (including fliers,
+    // which still collide with rock walls) lacking LOS route cleanly around carved walls.
+    if (
+      stragglerHunt &&
+      !p.isInvisible &&
+      e.aiState === 'chase' &&
+      moveSpeed > 0.05 &&
+      !hasLineOfSight(state.map, e.x, e.y, p.x, p.y)
+    ) {
+      if (!stragglerDistField) {
+        const ts = state.map.tileSize;
+        stragglerDistField = computeBfsDistanceField(
+          state.map,
+          worldToTile(p.x, ts),
+          worldToTile(p.y, ts),
+        );
+      }
+      const bfsDir = sampleBfsDirection(state.map, stragglerDistField, e.x, e.y);
+      if (bfsDir) {
+        const huntSpeed = Math.max(moveSpeed * 1.25, Math.min(2.2, moveSpeed + 0.35));
+        desiredVx = bfsDir.dx * huntSpeed;
+        desiredVy = bfsDir.dy * huntSpeed;
+        e.aimAngle = Math.atan2(desiredVy, desiredVx);
+        e.facing = desiredVx >= 0 ? 1 : -1;
+      }
+    }
+
     // Brief hit-stagger halts self-propulsion so knockback punches light mobs cleanly back
     if (isStaggered && e.aiState !== 'charge') {
       desiredVx = 0;
@@ -904,10 +940,10 @@ export function stepEnemies(state: SimState): void {
       } else if (
         stragglerHunt &&
         e.aiState === 'chase' &&
-        !isFlier &&
         moveSpeed > 0.05 &&
         (res.hitX || res.hitY)
       ) {
+        const preSlipMoved = Math.hypot(res.x - e.prevX, res.y - e.prevY);
         // Nudge hunting stragglers around protruding destructible rock walls instead of nose-pressing flat faces
         const ts = state.map.tileSize;
         const tx = worldToTile(e.x, ts);
@@ -916,22 +952,31 @@ export function stepEnemies(state: SimState): void {
         let slideY = 0;
         if (res.hitX && Math.abs(e.vy) < moveSpeed * 0.45) {
           const prefY = dy >= 0 ? 1 : -1;
-          const canPref = !isBlockingForMover(getTileAt(state.map, tx, ty + prefY), false);
+          const canPref = !isBlockingForMover(getTileAt(state.map, tx, ty + prefY), isFlier);
           const dirY = canPref ? prefY : -prefY;
           slideY = dirY * moveSpeed * 0.85;
         }
         if (res.hitY && Math.abs(e.vx) < moveSpeed * 0.45) {
           const prefX = dx >= 0 ? 1 : -1;
-          const canPref = !isBlockingForMover(getTileAt(state.map, tx + prefX, ty), false);
+          const canPref = !isBlockingForMover(getTileAt(state.map, tx + prefX, ty), isFlier);
           const dirX = canPref ? prefX : -prefX;
           slideX = dirX * moveSpeed * 0.85;
         }
         if (slideX !== 0 || slideY !== 0) {
-          const slip = resolveCircleVsTilemap(state.map, e.x, e.y, slideX, slideY, e.radius, false);
+          const slip = resolveCircleVsTilemap(state.map, e.x, e.y, slideX, slideY, e.radius, isFlier);
           e.x = slip.x;
           e.y = slip.y;
           e.vx = slip.vx;
           e.vy = slip.vy;
+        }
+        // If an oversized straggler (e.g. r >= 8) is still physically wedged by a destructible
+        // crate or 1-tile corner pinch while hunting, let it breach the blocking destructible tile.
+        if (
+          preSlipMoved < moveSpeed * 0.45 &&
+          res.hitTileX >= 0 &&
+          res.hitTileY >= 0
+        ) {
+          damageTile(state, res.hitTileX, res.hitTileY, 24);
         }
       }
     }

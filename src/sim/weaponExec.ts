@@ -214,10 +214,11 @@ function executeMeleeSlash(
     lifestealChance: stats.lifestealChance,
     knockbackMult: stats.knockbackMult,
     chainJump: stats.chainJump,
-    ethereal: true,
-    teleportOwner: false,
+    ethereal: stats.etherealShot,
+    teleportOwner: stats.teleportShot,
     goldDropBonus: stats.goldBullet,
     ragnarokNova: stats.ragnarokNova,
+    selfDamageImmune: stats.selfDamageImmune,
     color,
     spriteKey: 'proj_bullet',
   };
@@ -451,6 +452,7 @@ function fireSingleVolley(
         teleportOwner: stats.teleportShot,
         goldDropBonus: stats.goldBullet,
         ragnarokNova: stats.ragnarokNova,
+        selfDamageImmune: stats.selfDamageImmune,
         color: visuals.color,
         spriteKey: visuals.spriteKey,
       };
@@ -547,10 +549,11 @@ function executeEmergencyGunButtBash(
     lightningTier: 0,
     lifestealChance: 0,
     chainJump: false,
-    ethereal: true,
+    ethereal: false,
     teleportOwner: false,
     goldDropBonus: false,
     ragnarokNova: false,
+    selfDamageImmune: false,
     color: '#ffbe0b',
     spriteKey: 'proj_bullet',
   };
@@ -563,7 +566,7 @@ export function tryFireWeapon(
   aimAngle: number,
   aimWorldX: number,
   aimWorldY: number,
-  opts: { isOffhand?: boolean; freeAmmo?: boolean } = {},
+  opts: { isOffhand?: boolean; freeAmmo?: boolean; suppressDryBash?: boolean } = {},
 ): boolean {
   const p = state.player;
   if (weapon.cooldownTicks > 0 || weapon.overheatedLockTicks > 0 || weapon.burstRemaining > 0) {
@@ -580,7 +583,7 @@ export function tryFireWeapon(
   const isMagicLeafFree = p.outcastId === 'gunilla' && p.powerActiveTicks > 0;
   if (def.ammoType !== 0 && !opts.freeAmmo && !isMagicLeafFree) {
     if (p.ammo[def.ammoType] < stats.ammoCost) {
-      if (opts.isOffhand) {
+      if (opts.isOffhand || opts.suppressDryBash) {
         return false;
       }
       // Emergency Melee Gun-Butt Bash when completely dry (prevents ammo softlocks)
@@ -695,15 +698,36 @@ export function stepWeapons(
     if (wantsFire) {
       if (!firedBurstThisTick) {
         const activeDef = getWeaponDef(activeWeapon.uniqueId);
+        const isMagicLeafFree = p.outcastId === 'gunilla' && p.powerActiveTicks > 0;
+        let offhandLive = false;
+        if (isDualWielding && offhandWeapon && offhandWeapon.overheatedLockTicks <= 0) {
+          const offDef = getWeaponDef(offhandWeapon.uniqueId);
+          const offStats = computeEffectiveWeaponStats(offDef, offhandWeapon.mods, offhandWeapon.golden, state.skillRanks);
+          offhandLive =
+            offDef.ammoType === 0 ||
+            isMagicLeafFree ||
+            offhandWeapon.burstRemaining > 0 ||
+            p.ammo[offDef.ammoType] >= offStats.ammoCost;
+        }
         const canMirrorDualWield =
           activeDef.ammoType === 0 ||
-          (p.outcastId === 'gunilla' && p.powerActiveTicks > 0) ||
+          isMagicLeafFree ||
           p.ammo[activeDef.ammoType] >= activeStats.ammoCost;
-        if (tryFireWeapon(state, activeWeapon, p.aimAngle, input.aimWorldX, input.aimWorldY)) {
+        if (
+          tryFireWeapon(state, activeWeapon, p.aimAngle, input.aimWorldX, input.aimWorldY, {
+            suppressDryBash: offhandLive,
+          })
+        ) {
           p.bufferedInput.fire = 0;
-          // Gunilla Dual Wield: mirror burst if no offhand equipped and primary had ammo
+          // Gunilla Dual Wield: mirror burst if no offhand equipped and player can afford the mirror volley
           if (isDualWielding && !offhandWeapon && canMirrorDualWield) {
-            fireSingleVolley(state, activeWeapon, activeDef, activeStats, p.aimAngle + 0.06, input.aimWorldX, input.aimWorldY, true);
+            const mirrorFree = activeDef.ammoType === 0 || isMagicLeafFree;
+            if (mirrorFree || p.ammo[activeDef.ammoType] >= activeStats.ammoCost) {
+              if (!mirrorFree && !chance(state, activeStats.refundChance)) {
+                p.ammo[activeDef.ammoType] = Math.max(0, p.ammo[activeDef.ammoType] - activeStats.ammoCost);
+              }
+              fireSingleVolley(state, activeWeapon, activeDef, activeStats, p.aimAngle + 0.06, input.aimWorldX, input.aimWorldY, true);
+            }
           }
         }
       }
@@ -769,6 +793,9 @@ export function stepWeapons(
           isOffhand: true,
         });
       }
+    } else if (offhandWeapon.burstRemaining > 0) {
+      offhandWeapon.burstRemaining = 0;
+      offhandWeapon.burstTicks = 0;
     }
   }
 
