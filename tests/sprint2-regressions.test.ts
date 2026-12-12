@@ -519,6 +519,44 @@ describe('Playtest Swarm Sprint 2 — Yggdrasil Skill Tree & Run Modifier Regres
     expect(BOSS_FREEZE_THRESHOLD_TICKS / all10.freezeRateMult / 60).toBeGreaterThanOrEqual(20);
   });
 
+  it('stacks ordinary Run Modifier pairs multiplicatively and never lets an added modifier lower difficulty', () => {
+    // Audit blocker: additive stacking gave Ragnarok Tide + Mythic Hunt 1.95x HP instead of 2.16x.
+    const pair = computeRunModifiers(['mod_ragnarok_tide', 'mod_mythic_hunt']);
+    expect(pair.enemyHpMult).toBeCloseTo(1.35 * 1.6, 10);
+    expect(pair.enemySpeedMult).toBeCloseTo(1.0 * 1.1, 10);
+    expect(pair.freezeRateMult).toBeCloseTo(1.0 * 1.15, 10);
+    expect(pair.scoreMult).toBeCloseTo(1.25 * 1.5, 10);
+    expect(pair.dropQualityBonus).toBeCloseTo(0.25 + 0.55, 10);
+
+    const brutal = computeRunModifiers(['mod_valhalla_gauntlet', 'mod_shadow_of_krunked']);
+    expect(brutal.enemyHpMult).toBeCloseTo(1.85 * 2.0, 10);
+    expect(brutal.scoreMult).toBeCloseTo(2.0 * 2.5, 10);
+
+    const ids = [
+      'mod_ragnarok_tide',
+      'mod_berserker_frenzy',
+      'mod_fimbulwinter_surge',
+      'mod_mythic_hunt',
+      'mod_valhalla_gauntlet',
+      'mod_blizzard_rush',
+      'mod_iron_legion',
+      'mod_hyper_tempo',
+      'mod_greed_of_midgard',
+      'mod_shadow_of_krunked',
+    ];
+    for (const a of ids) {
+      const solo = computeRunModifiers([a]);
+      for (const b of ids) {
+        if (a === b) continue;
+        const stacked = computeRunModifiers([a, b]);
+        expect(stacked.enemyHpMult).toBeGreaterThanOrEqual(solo.enemyHpMult);
+        expect(stacked.enemySpeedMult).toBeGreaterThanOrEqual(solo.enemySpeedMult);
+        expect(stacked.freezeRateMult).toBeGreaterThanOrEqual(solo.freezeRateMult);
+        expect(stacked.scoreMult).toBeGreaterThanOrEqual(solo.scoreMult);
+      }
+    }
+  });
+
   it('preserves purchased Bazaar Valkyrie Heart and Sleipnir Charge upgrades across setPlayerOutcast', () => {
     const s = createInitialSimState(94002, 'britta');
     s.player.gold = 2000;

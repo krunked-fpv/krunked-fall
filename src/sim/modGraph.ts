@@ -116,59 +116,39 @@ export function getWeaponModLimit(skillRanks: Record<string, number>): number {
  * Aggregates all active Run Modifiers from the Run Modifier Stone.
  */
 export function computeRunModifiers(activeModifierIds: readonly string[]): RunModifierSummary {
-  let validCount = 0;
-  let hpBonusSum = 0;
-  let speedBonusSum = 0;
+  let enemyHpMult = 1;
+  let enemySpeedMult = 1;
   let dropQualityBonus = 0;
-  let freezeBonusSum = 0;
-  let scoreBonusSum = 0;
-
-  let singleSummary: RunModifierSummary | null = null;
+  let freezeRateMult = 1;
+  let scoreMult = 1;
 
   for (let i = 0; i < activeModifierIds.length; i++) {
     const mod = RUN_MODIFIER_BY_ID.get(activeModifierIds[i]);
     if (!mod) continue;
-    validCount += 1;
-    hpBonusSum += mod.enemyHpMult - 1;
-    speedBonusSum += mod.enemySpeedMult - 1;
+    enemyHpMult *= mod.enemyHpMult;
+    enemySpeedMult *= mod.enemySpeedMult;
     dropQualityBonus += mod.dropQualityBonus;
-    freezeBonusSum += mod.freezeRateMult - 1;
-    scoreBonusSum += mod.scoreMult - 1;
-    if (validCount === 1) {
-      singleSummary = {
-        enemyHpMult: mod.enemyHpMult,
-        enemySpeedMult: mod.enemySpeedMult,
-        dropQualityBonus: mod.dropQualityBonus,
-        freezeRateMult: mod.freezeRateMult,
-        scoreMult: mod.scoreMult,
-      };
-    }
+    freezeRateMult *= mod.freezeRateMult;
+    scoreMult *= mod.scoreMult;
   }
 
-  if (validCount === 0) {
-    return {
-      enemyHpMult: 1,
-      enemySpeedMult: 1,
-      dropQualityBonus: 0,
-      freezeRateMult: 1,
-      scoreMult: 1,
-    };
-  }
-  if (validCount === 1 && singleSummary) {
-    return singleSummary;
-  }
-
-  // Combine stacked Run Modifiers additively above 1.0 with survival-preserving caps
-  // so multi-modifier challenges stay intense without triggering 2s instant-freeze
-  // or 25x HP unwinnable softlocks.
+  // Stacked Run Modifiers compound multiplicatively, so adding a modifier never makes
+  // a run easier. Only extreme many-modifier stacks reach these ceilings, which prevent
+  // 25x-HP walls and 2s Fimbulwinter instant-freeze softlocks.
   return {
-    enemyHpMult: Math.max(1, Math.min(5.5, 1 + hpBonusSum)),
-    enemySpeedMult: Math.max(1, Math.min(1.85, 1 + speedBonusSum)),
+    enemyHpMult: Math.min(RUN_MOD_MAX_ENEMY_HP_MULT, enemyHpMult),
+    enemySpeedMult: Math.min(RUN_MOD_MAX_ENEMY_SPEED_MULT, enemySpeedMult),
     dropQualityBonus,
-    freezeRateMult: Math.max(1, Math.min(3.0, 1 + freezeBonusSum)),
-    scoreMult: Math.max(1, Math.min(12.0, Number((1 + scoreBonusSum * 1.35).toFixed(2)))),
+    freezeRateMult: Math.min(RUN_MOD_MAX_FREEZE_RATE_MULT, freezeRateMult),
+    scoreMult: Math.min(RUN_MOD_MAX_SCORE_MULT, scoreMult),
   };
 }
+
+/** Anti-softlock ceilings applied to the multiplicative product of stacked Run Modifiers. */
+export const RUN_MOD_MAX_ENEMY_HP_MULT = 5.5;
+export const RUN_MOD_MAX_ENEMY_SPEED_MULT = 1.85;
+export const RUN_MOD_MAX_FREEZE_RATE_MULT = 3.0;
+export const RUN_MOD_MAX_SCORE_MULT = 12.0;
 
 /**
  * Canonical melee classifier: true for dedicated `class === 1` melee weapons
