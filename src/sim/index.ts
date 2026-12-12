@@ -101,6 +101,9 @@ export {
   MAX_PICKUPS,
   FLOOR_INTERACT_RADIUS,
   MOD_DETACH_HOLD_TICKS,
+  BOSS_REFLECT_DAMAGE_RESIST,
+  BOSS_REFLECT_WINDOW_TICKS,
+  BOSS_REFLECT_WINDOW_HP_CAP_RATIO,
   reserveProjectileSlot,
   createEmptyStatus,
   addCameraTrauma,
@@ -152,6 +155,8 @@ export {
 } from './ai.js';
 
 export {
+  FLAME_LANE_WARMUP_TICKS,
+  BEAM_WARMUP_TICKS,
   createEmptyBossHazards,
   clearBossHazards,
   stepBossHazards,

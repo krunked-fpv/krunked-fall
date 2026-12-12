@@ -640,6 +640,8 @@ export interface EnemyState {
   bossPhase: 1 | 2;
   bossPatternIndex: number;
   bossTelegraph: BossTelegraph | null;
+  bossReflectWindowTick?: number;
+  bossReflectDamageInWindow?: number;
   animFrame: number;
   animTimer: number;
   tintColor: string;

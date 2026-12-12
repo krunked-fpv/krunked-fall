@@ -112,6 +112,9 @@ export const FLOOR_INTERACT_RADIUS = 24;
 export const MOD_DETACH_HOLD_TICKS = 27; // 0.45s at 60 Hz
 export const MELEE_DEFLECT_DAMAGE_MULT = 2.0;
 export const MELEE_DEFLECT_STAGGER_TICKS = 18;
+export const BOSS_REFLECT_DAMAGE_RESIST = 0.42;
+export const BOSS_REFLECT_WINDOW_TICKS = 30;
+export const BOSS_REFLECT_WINDOW_HP_CAP_RATIO = 0.045;
 export const TACTICAL_POST_DASH_MULT = 1.28;
 export const TACTICAL_FLANK_MULT = 1.25;
 const CHAIN_AGGRO_RANGE = 58;
@@ -481,8 +484,15 @@ export function applyDamageToEnemy(
     dmg *= 1.25;
   }
 
-  // Britta Metal Berserk damage amplification
-  if (p.outcastId === 'britta' && p.powerActiveTicks > 0) {
+  // Boss reflection resistance & rolling 0.5s salvo diminishing returns so point-blank
+  // melee reflection / Horn Shield volleys stay rewarding without sub-4s boss phase melts.
+  const isBossReflected = Boolean(enemy.isBoss && opts.isDeflected);
+  if (isBossReflected) {
+    dmg *= BOSS_REFLECT_DAMAGE_RESIST;
+  }
+
+  // Britta Metal Berserk damage amplification (skip on boss-reflected orbs to avoid multiplicative melt spikes)
+  if (p.outcastId === 'britta' && p.powerActiveTicks > 0 && !isBossReflected) {
     const berserkMult = getSkillEffectValue(state.skillRanks, 'berserk_damage_mult', 1.25);
     dmg *= berserkMult;
   }
@@ -492,6 +502,7 @@ export function applyDamageToEnemy(
   let critMult = opts.critMultOverride ?? 1.75;
 
   if (
+    !isBossReflected &&
     p.outcastId === 'gustaf' &&
     p.powerActiveTicks > 0 &&
     p.isInvisible &&
@@ -502,7 +513,7 @@ export function applyDamageToEnemy(
     const shadowSkill = getSkillEffectValue(state.skillRanks, 'shadow_strike_mult', 1);
     critMult = Math.max(4.0, 4.0 * (shadowSkill > 1 ? shadowSkill * 0.55 : 1));
     p.isInvisible = false; // Direct Shadow Execution weapon strike breaks stealth on huge crit
-  } else if (!isCrit) {
+  } else if (!isCrit && !isBossReflected) {
     const baseCrit =
       0.05 +
       (p.shopCritBonus ?? 0) +
@@ -546,7 +557,24 @@ export function applyDamageToEnemy(
     }
   }
 
-  const finalDamage = Math.max(1, Math.round(dmg - effectiveArmor));
+  let finalDamage = Math.max(1, Math.round(dmg - effectiveArmor));
+  if (isBossReflected) {
+    if (
+      enemy.bossReflectWindowTick === undefined ||
+      state.tick - enemy.bossReflectWindowTick >= BOSS_REFLECT_WINDOW_TICKS
+    ) {
+      enemy.bossReflectWindowTick = state.tick;
+      enemy.bossReflectDamageInWindow = 0;
+    }
+    const windowCap = Math.max(24, Math.round(enemy.maxHp * BOSS_REFLECT_WINDOW_HP_CAP_RATIO));
+    const used = enemy.bossReflectDamageInWindow ?? 0;
+    const diminish = 1 / (1 + (used / Math.max(1, windowCap)) * 2.5);
+    const perHitCap = Math.max(10, Math.round(enemy.maxHp * 0.022));
+    const remaining = Math.max(0, windowCap - used);
+    const scaled = Math.min(perHitCap, Math.max(2, Math.round(finalDamage * diminish)));
+    finalDamage = remaining > 0 ? Math.min(scaled, remaining) : 2;
+    enemy.bossReflectDamageInWindow = used + finalDamage;
+  }
   const prevHitFlash = enemy.hitFlashTicks;
   enemy.hp -= finalDamage;
   enemy.hitFlashTicks = 4;
@@ -579,9 +607,10 @@ export function applyDamageToEnemy(
     p.shotsHit += 1;
   }
 
-  // Build Power ultimate charge
+  // Build Power ultimate charge (keep boss-reflected orbs modest so deflecting a ring cannot loop ultimates)
   if (p.powerActiveTicks <= 0) {
-    const chargeGain = Math.max(1, finalDamage * 0.14);
+    const chargeMult = isBossReflected ? 0.04 : 0.14;
+    const chargeGain = Math.max(1, finalDamage * chargeMult);
     p.powerCharge = Math.min(p.powerChargeRequired, p.powerCharge + chargeGain);
   }
 
@@ -973,7 +1002,7 @@ export function applyDamageToPlayer(
   ) {
     return false;
   }
-  if (state.screenMode === 'hub') {
+  if (state.screenMode !== 'combat') {
     return false;
   }
 
@@ -1314,10 +1343,357 @@ function reflectEnemyProjectilesWithMelee(state: SimState): void {
   }
 }
 
-export function stepProjectiles(state: SimState): void {
-  const projs = state.projectiles;
+function stepSingleProjectile(state: SimState, p: ProjectileState): void {
   const enemies = state.enemies;
   const player = state.player;
+
+  p.prevX = p.x;
+  p.prevY = p.y;
+  p.lifeTicks -= 1;
+
+  if (p.lifeTicks <= 0) {
+    return;
+  }
+
+  // Heatseeking / homing steering
+  if (p.heatseekingRate > 0) {
+    let targetX: number | null = null;
+    let targetY: number | null = null;
+
+    if (p.owner === 'player') {
+      let bestDistSq = 280 * 280;
+      for (let j = 0; j < enemies.length; j++) {
+        const e = enemies[j];
+        if (e.hp <= 0 || e.aiState === 'phase_shift') continue;
+        const dSq = (e.x - p.x) * (e.x - p.x) + (e.y - p.y) * (e.y - p.y);
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          targetX = e.x;
+          targetY = e.y;
+        }
+      }
+    } else if (!player.isInvisible) {
+      targetX = player.x;
+      targetY = player.y;
+    }
+
+    if (targetX !== null && targetY !== null) {
+      const curSpeed = Math.hypot(p.vx, p.vy) || p.speed || 4;
+      const curAngle = Math.atan2(p.vy, p.vx);
+      const desiredAngle = Math.atan2(targetY - p.y, targetX - p.x);
+      let diff = desiredAngle - curAngle;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      const maxTurn = Math.min(0.32, p.heatseekingRate * 0.014);
+      const nextAngle = curAngle + Math.max(-maxTurn, Math.min(maxTurn, diff));
+      p.vx = Math.cos(nextAngle) * curSpeed;
+      p.vy = Math.sin(nextAngle) * curSpeed;
+    }
+  }
+
+  const nx = p.x + p.vx;
+  const ny = p.y + p.vy;
+
+  // 1. Continuous swept DDA tilemap intersection (zero wall tunneling at any speed)
+  const wallHit = p.isMelee
+    ? null
+    : sweepProjectileVsTilemap(state.map, p.x, p.y, nx, ny, p.radius, p.ethereal);
+  const maxEntityT = wallHit ? wallHit.t : 1.0;
+
+  let alive = true;
+  let consumedByEntity = false;
+
+  // 2. Continuous swept segment-vs-circle entity intersection
+  if (p.owner === 'player') {
+    // Melee cleave also damages destructible crates/walls along its reach
+    if (p.isMelee) {
+      damageTilesInRadius(state, nx, ny, Math.max(10, p.radius), Math.max(8, p.damage * 0.45));
+    }
+
+    // Collect all intersected enemies in parametric order along segment
+    const hits: Array<{ enemy: EnemyState; t: number; hx: number; hy: number }> = [];
+    for (let j = 0; j < enemies.length; j++) {
+      const e = enemies[j];
+      if (e.hp <= 0 || hasHitEnemy(p, e.id)) continue;
+      const hit = sweepSegmentVsCircle(p.x, p.y, nx, ny, e.x, e.y, p.radius + e.radius);
+      if (hit && hit.t <= maxEntityT + 1e-6) {
+        if (p.isMelee) {
+          if (
+            !hasMeleeWallClearance(
+              state.map,
+              player.x,
+              player.y,
+              p.x,
+              p.y,
+              e.x,
+              e.y,
+              e.radius,
+              p.ethereal,
+              p.teleportOwner,
+            )
+          ) {
+            continue;
+          }
+          const distFromPlayer = Math.hypot(e.x - player.x, e.y - player.y);
+          if (distFromPlayer > player.radius + e.radius + 6) {
+            const slashAngle = p.meleeAngle ?? Math.atan2(p.vy, p.vx);
+            const halfArc = (p.meleeArc ?? 1.7) * 0.5 + 0.35;
+            const angFromPlayer = Math.atan2(e.y - player.y, e.x - player.x);
+            if (Math.abs(normalizeAngleDiff(angFromPlayer, slashAngle)) > halfArc) {
+              continue;
+            }
+          }
+        }
+        hits.push({ enemy: e, t: hit.t, hx: hit.x, hy: hit.y });
+      }
+    }
+
+    if (hits.length > 1) {
+      hits.sort((a, b) => a.t - b.t);
+    }
+
+    const speedLen = Math.hypot(p.vx, p.vy) || 1;
+    const dirX = p.vx / speedLen;
+    const dirY = p.vy / speedLen;
+
+    for (let hIdx = 0; hIdx < hits.length; hIdx++) {
+      const h = hits[hIdx];
+      recordHitEnemy(p, h.enemy.id);
+
+      state.events.push({
+        type: 'projectile_hit',
+        x: h.hx,
+        y: h.hy,
+        normalX: -dirX,
+        normalY: -dirY,
+        color: p.color,
+        isWall: false,
+      });
+
+      const rangedKb = Math.max(1.5, Math.min(4.4, 1.35 + p.damage * 0.1));
+      applyDamageToEnemy(state, h.enemy, p.damage, {
+        dirX,
+        dirY,
+        knockback: (p.isDeflected ? 5.2 : p.isMelee ? 4.4 : rangedKb) * (p.knockbackMult ?? 1),
+        isMelee: p.isMelee,
+        isDeflected: p.isDeflected,
+        fromProjectile: true,
+        lifestealChance: p.lifestealChance,
+        burnTier: p.burnTier,
+        freezeTier: p.freezeTier,
+        acidTier: p.acidTier,
+        radioactiveTier: p.radioactiveTier,
+        lightningTier: p.lightningTier,
+        goldDropBonus: p.goldDropBonus,
+        weaponUniqueId: p.weaponUniqueId,
+      });
+
+      // Explosive or Ragnarok Nova impact detonation
+      if (p.explosiveTier > 0 || p.ragnarokNova) {
+        const blastR = (p.ragnarokNova ? 68 : 34 + p.explosiveTier * 12) * Math.min(1.6, Math.max(0.8, p.scale));
+        const blastDmg = p.ragnarokNova ? p.damage * 1.15 : p.damage * (0.55 + p.explosiveTier * 0.2);
+        const activeWep = player.weapons[player.activeSlot];
+        const activeStats = activeWep
+          ? computeEffectiveWeaponStats(getWeaponDef(activeWep.uniqueId), activeWep.mods, activeWep.golden, state.skillRanks)
+          : null;
+        triggerExplosion(
+          state,
+          h.hx,
+          h.hy,
+          blastR,
+          blastDmg,
+          p.ragnarokNova ? 'burn' : p.lightningTier > 0 ? 'lightning' : 'explosive',
+          'player',
+          Boolean(p.selfDamageImmune || activeStats?.selfDamageImmune),
+        );
+      }
+
+      // Chain-jump lightning/hunter redirection onto another nearby target
+      if (p.chainJump) {
+        let nextTarget: EnemyState | null = null;
+        let bestDSq = 145 * 145;
+        for (let k = 0; k < enemies.length; k++) {
+          const cand = enemies[k];
+          if (cand.hp <= 0 || hasHitEnemy(p, cand.id) || cand.id === h.enemy.id) continue;
+          const dSq = (cand.x - h.hx) * (cand.x - h.hx) + (cand.y - h.hy) * (cand.y - h.hy);
+          if (dSq < bestDSq) {
+            bestDSq = dSq;
+            nextTarget = cand;
+          }
+        }
+        if (nextTarget) {
+          const spd = Math.hypot(p.vx, p.vy) || p.speed || 8;
+          const ang = Math.atan2(nextTarget.y - h.hy, nextTarget.x - h.hx);
+          p.x = h.hx;
+          p.y = h.hy;
+          p.vx = Math.cos(ang) * spd;
+          p.vy = Math.sin(ang) * spd;
+          p.chainJump = false; // jump once cleanly per shot unless pierce remains
+          p.lifeTicks = Math.max(p.lifeTicks, 24);
+          consumedByEntity = true;
+          break;
+        }
+      }
+
+      if (p.pierceLeft > 0) {
+        p.pierceLeft -= 1;
+      } else {
+        alive = false;
+        p.lifeTicks = 0;
+        consumedByEntity = true;
+        break;
+      }
+    }
+  } else if (state.screenMode === 'combat') {
+    // Enemy or Frost Crystal projectile vs Player
+    const hitP = sweepSegmentVsCircle(p.x, p.y, nx, ny, player.x, player.y, p.radius + player.radius);
+    if (hitP && hitP.t <= maxEntityT + 1e-6) {
+      // Leifi Horn Shield reflects incoming enemy projectiles back!
+      if (player.outcastId === 'leifi' && player.abilityActiveTicks > 0) {
+        const reflectMult = getSkillEffectValue(state.skillRanks, 'horn_shield_reflect_mult', 1.75);
+        p.owner = 'player';
+        p.vx = -p.vx * 1.25;
+        p.vy = -p.vy * 1.25;
+        p.x = hitP.x + Math.sign(p.vx) * 2;
+        p.y = hitP.y + Math.sign(p.vy) * 2;
+        p.damage = Math.round(p.damage * reflectMult);
+        p.isDeflected = true;
+        p.lifeTicks = Math.max(p.lifeTicks, 60);
+        p.color = '#ff9f1c';
+        p.hitEnemyIds = undefined;
+        state.events.push({
+          type: 'projectile_deflected',
+          x: hitP.x,
+          y: hitP.y,
+          angle: Math.atan2(p.vy, p.vx),
+          byMelee: false,
+          color: '#ff9f1c',
+        });
+        state.events.push({
+          type: 'floating_text',
+          x: player.x,
+          y: player.y - 14,
+          text: 'REFLECT!',
+          color: '#ff9f1c',
+        });
+        consumedByEntity = true;
+      } else if (!player.isInvisible) {
+        // Fimbulwinter anti-camping frost crystals deal true environmental damage so
+        // mod_immunity_ice protects against Skadi & ice mobs without defeating Fimbulwinter.
+        const elem: ElementType =
+          p.owner === 'frost'
+            ? 'none'
+            : p.freezeTier > 0
+              ? 'freeze'
+              : p.burnTier > 0
+                ? 'burn'
+                : p.acidTier > 0
+                  ? 'acid'
+                  : p.radioactiveTier > 0
+                    ? 'radioactive'
+                    : p.explosiveTier > 0
+                      ? 'explosive'
+                      : 'none';
+        const killerInfo: DamageKillerInfo | undefined =
+          p.sourceBossId || p.sourceDefId
+            ? {
+                defId: p.sourceDefId,
+                bossId: p.sourceBossId,
+                name: p.sourceDefId ? getEnemyDef(p.sourceDefId).name : undefined,
+              }
+            : p.owner === 'frost'
+              ? { name: 'FIMBULWINTER CRYSTAL' }
+              : undefined;
+        applyDamageToPlayer(state, p.damage, p.x, p.y, elem, killerInfo);
+        if (p.explosiveTier > 0) {
+          triggerExplosion(state, hitP.x, hitP.y, 38, p.damage * 0.7, 'explosive', 'enemy', false);
+        }
+        state.events.push({
+          type: 'projectile_hit',
+          x: hitP.x,
+          y: hitP.y,
+          normalX: 0,
+          normalY: -1,
+          color: p.color,
+          isWall: false,
+        });
+        alive = false;
+        p.lifeTicks = 0;
+        consumedByEntity = true;
+      }
+    }
+  }
+
+  // 3. Wall impact / ricochet handling
+  if (alive && !consumedByEntity && wallHit) {
+    state.events.push({
+      type: 'projectile_hit',
+      x: wallHit.x,
+      y: wallHit.y,
+      normalX: wallHit.normalX,
+      normalY: wallHit.normalY,
+      color: p.color,
+      isWall: true,
+    });
+
+    // Damage destructible interior walls & crates (cover crates soak several enemy salvos cleanly)
+    const wallDmg =
+      p.explosiveTier > 0 || p.damageType === 1
+        ? Math.max(35, p.damage * 1.4)
+        : p.owner === 'enemy' || p.owner === 'frost'
+          ? Math.max(5, p.damage * 0.45)
+          : Math.max(8, p.damage * 0.65);
+    damageTile(state, wallHit.tileX, wallHit.tileY, wallDmg);
+
+    if (p.explosiveTier > 0 || p.ragnarokNova) {
+      const blastR = p.ragnarokNova ? 64 : 36 + p.explosiveTier * 12;
+      const activeWep = player.weapons[player.activeSlot];
+      const activeStats = activeWep
+        ? computeEffectiveWeaponStats(getWeaponDef(activeWep.uniqueId), activeWep.mods, activeWep.golden, state.skillRanks)
+        : null;
+      triggerExplosion(
+        state,
+        wallHit.x,
+        wallHit.y,
+        blastR,
+        p.damage * 0.8,
+        p.ragnarokNova ? 'burn' : 'explosive',
+        p.owner === 'player' ? 'player' : 'enemy',
+        Boolean(p.selfDamageImmune || activeStats?.selfDamageImmune),
+      );
+    }
+
+    if (p.bouncesLeft > 0) {
+      p.bouncesLeft -= 1;
+      // Reflect velocity across hit surface normal
+      const dot = p.vx * wallHit.normalX + p.vy * wallHit.normalY;
+      p.vx = p.vx - 2 * dot * wallHit.normalX;
+      p.vy = p.vy - 2 * dot * wallHit.normalY;
+      p.x = wallHit.x + wallHit.normalX * 1.5;
+      p.y = wallHit.y + wallHit.normalY * 1.5;
+    } else {
+      alive = false;
+      p.lifeTicks = 0;
+    }
+  } else if (alive && !consumedByEntity) {
+    if (p.isMelee && !p.ethereal) {
+      const meleeStop = sweepProjectileVsTilemap(state.map, p.x, p.y, nx, ny, 0, false);
+      if (meleeStop) {
+        p.x = meleeStop.x + meleeStop.normalX * 1.5;
+        p.y = meleeStop.y + meleeStop.normalY * 1.5;
+      } else {
+        p.x = nx;
+        p.y = ny;
+      }
+    } else {
+      p.x = nx;
+      p.y = ny;
+    }
+  }
+}
+
+export function stepProjectiles(state: SimState): void {
+  const projs = state.projectiles;
 
   // Enforce hard upper bound to guarantee bounded memory & frame time
   if (projs.length > MAX_PROJECTILES) {
@@ -1327,356 +1703,32 @@ export function stepProjectiles(state: SimState): void {
   // Reflect incoming enemy/frost projectiles during active melee swing arcs before player hit tests
   reflectEnemyProjectilesWithMelee(state);
 
-  let writeIdx = 0;
-
-  for (let i = 0; i < projs.length; i++) {
+  const initialLen = projs.length;
+  // Pass 1: Step player projectiles first (favor-the-player same-tick tie-break so boss
+  // kills / Phase 2 transitions clear enemy projectiles before same-tick trade hits can land).
+  for (let i = 0; i < initialLen; i++) {
     const p = projs[i];
-    p.prevX = p.x;
-    p.prevY = p.y;
-    p.lifeTicks -= 1;
-
-    if (p.lifeTicks <= 0) {
-      continue;
-    }
-
-    // Heatseeking / homing steering
-    if (p.heatseekingRate > 0) {
-      let targetX: number | null = null;
-      let targetY: number | null = null;
-
-      if (p.owner === 'player') {
-        let bestDistSq = 280 * 280;
-        for (let j = 0; j < enemies.length; j++) {
-          const e = enemies[j];
-          if (e.hp <= 0 || e.aiState === 'phase_shift') continue;
-          const dSq = (e.x - p.x) * (e.x - p.x) + (e.y - p.y) * (e.y - p.y);
-          if (dSq < bestDistSq) {
-            bestDistSq = dSq;
-            targetX = e.x;
-            targetY = e.y;
-          }
-        }
-      } else if (!player.isInvisible) {
-        targetX = player.x;
-        targetY = player.y;
-      }
-
-      if (targetX !== null && targetY !== null) {
-        const curSpeed = Math.hypot(p.vx, p.vy) || p.speed || 4;
-        const curAngle = Math.atan2(p.vy, p.vx);
-        const desiredAngle = Math.atan2(targetY - p.y, targetX - p.x);
-        let diff = desiredAngle - curAngle;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
-        const maxTurn = Math.min(0.32, p.heatseekingRate * 0.014);
-        const nextAngle = curAngle + Math.max(-maxTurn, Math.min(maxTurn, diff));
-        p.vx = Math.cos(nextAngle) * curSpeed;
-        p.vy = Math.sin(nextAngle) * curSpeed;
-      }
-    }
-
-    const nx = p.x + p.vx;
-    const ny = p.y + p.vy;
-
-    // 1. Continuous swept DDA tilemap intersection (zero wall tunneling at any speed)
-    const wallHit = p.isMelee
-      ? null
-      : sweepProjectileVsTilemap(state.map, p.x, p.y, nx, ny, p.radius, p.ethereal);
-    const maxEntityT = wallHit ? wallHit.t : 1.0;
-
-    let alive = true;
-    let consumedByEntity = false;
-
-    // 2. Continuous swept segment-vs-circle entity intersection
     if (p.owner === 'player') {
-      // Melee cleave also damages destructible crates/walls along its reach
-      if (p.isMelee) {
-        damageTilesInRadius(state, nx, ny, Math.max(10, p.radius), Math.max(8, p.damage * 0.45));
-      }
-
-      // Collect all intersected enemies in parametric order along segment
-      const hits: Array<{ enemy: EnemyState; t: number; hx: number; hy: number }> = [];
-      for (let j = 0; j < enemies.length; j++) {
-        const e = enemies[j];
-        if (e.hp <= 0 || hasHitEnemy(p, e.id)) continue;
-        const hit = sweepSegmentVsCircle(p.x, p.y, nx, ny, e.x, e.y, p.radius + e.radius);
-        if (hit && hit.t <= maxEntityT + 1e-6) {
-          if (p.isMelee) {
-            if (
-              !hasMeleeWallClearance(
-                state.map,
-                player.x,
-                player.y,
-                p.x,
-                p.y,
-                e.x,
-                e.y,
-                e.radius,
-                p.ethereal,
-                p.teleportOwner,
-              )
-            ) {
-              continue;
-            }
-            const distFromPlayer = Math.hypot(e.x - player.x, e.y - player.y);
-            if (distFromPlayer > player.radius + e.radius + 6) {
-              const slashAngle = p.meleeAngle ?? Math.atan2(p.vy, p.vx);
-              const halfArc = (p.meleeArc ?? 1.7) * 0.5 + 0.35;
-              const angFromPlayer = Math.atan2(e.y - player.y, e.x - player.x);
-              if (Math.abs(normalizeAngleDiff(angFromPlayer, slashAngle)) > halfArc) {
-                continue;
-              }
-            }
-          }
-          hits.push({ enemy: e, t: hit.t, hx: hit.x, hy: hit.y });
-        }
-      }
-
-      if (hits.length > 1) {
-        hits.sort((a, b) => a.t - b.t);
-      }
-
-      const speedLen = Math.hypot(p.vx, p.vy) || 1;
-      const dirX = p.vx / speedLen;
-      const dirY = p.vy / speedLen;
-
-      for (let hIdx = 0; hIdx < hits.length; hIdx++) {
-        const h = hits[hIdx];
-        recordHitEnemy(p, h.enemy.id);
-
-        state.events.push({
-          type: 'projectile_hit',
-          x: h.hx,
-          y: h.hy,
-          normalX: -dirX,
-          normalY: -dirY,
-          color: p.color,
-          isWall: false,
-        });
-
-        const rangedKb = Math.max(1.5, Math.min(4.4, 1.35 + p.damage * 0.1));
-        applyDamageToEnemy(state, h.enemy, p.damage, {
-          dirX,
-          dirY,
-          knockback: (p.isDeflected ? 5.2 : p.isMelee ? 4.4 : rangedKb) * (p.knockbackMult ?? 1),
-          isMelee: p.isMelee,
-          isDeflected: p.isDeflected,
-          fromProjectile: true,
-          lifestealChance: p.lifestealChance,
-          burnTier: p.burnTier,
-          freezeTier: p.freezeTier,
-          acidTier: p.acidTier,
-          radioactiveTier: p.radioactiveTier,
-          lightningTier: p.lightningTier,
-          goldDropBonus: p.goldDropBonus,
-          weaponUniqueId: p.weaponUniqueId,
-        });
-
-        // Explosive or Ragnarok Nova impact detonation
-        if (p.explosiveTier > 0 || p.ragnarokNova) {
-          const blastR = (p.ragnarokNova ? 68 : 34 + p.explosiveTier * 12) * Math.min(1.6, Math.max(0.8, p.scale));
-          const blastDmg = p.ragnarokNova ? p.damage * 1.15 : p.damage * (0.55 + p.explosiveTier * 0.2);
-          const activeWep = player.weapons[player.activeSlot];
-          const activeStats = activeWep
-            ? computeEffectiveWeaponStats(getWeaponDef(activeWep.uniqueId), activeWep.mods, activeWep.golden, state.skillRanks)
-            : null;
-          triggerExplosion(
-            state,
-            h.hx,
-            h.hy,
-            blastR,
-            blastDmg,
-            p.ragnarokNova ? 'burn' : p.lightningTier > 0 ? 'lightning' : 'explosive',
-            'player',
-            Boolean(p.selfDamageImmune || activeStats?.selfDamageImmune),
-          );
-        }
-
-        // Chain-jump lightning/hunter redirection onto another nearby target
-        if (p.chainJump) {
-          let nextTarget: EnemyState | null = null;
-          let bestDSq = 145 * 145;
-          for (let k = 0; k < enemies.length; k++) {
-            const cand = enemies[k];
-            if (cand.hp <= 0 || hasHitEnemy(p, cand.id) || cand.id === h.enemy.id) continue;
-            const dSq = (cand.x - h.hx) * (cand.x - h.hx) + (cand.y - h.hy) * (cand.y - h.hy);
-            if (dSq < bestDSq) {
-              bestDSq = dSq;
-              nextTarget = cand;
-            }
-          }
-          if (nextTarget) {
-            const spd = Math.hypot(p.vx, p.vy) || p.speed || 8;
-            const ang = Math.atan2(nextTarget.y - h.hy, nextTarget.x - h.hx);
-            p.x = h.hx;
-            p.y = h.hy;
-            p.vx = Math.cos(ang) * spd;
-            p.vy = Math.sin(ang) * spd;
-            p.chainJump = false; // jump once cleanly per shot unless pierce remains
-            p.lifeTicks = Math.max(p.lifeTicks, 24);
-            consumedByEntity = true;
-            break;
-          }
-        }
-
-        if (p.pierceLeft > 0) {
-          p.pierceLeft -= 1;
-        } else {
-          alive = false;
-          consumedByEntity = true;
-          break;
-        }
-      }
-    } else {
-      // Enemy or Frost Crystal projectile vs Player
-      const hitP = sweepSegmentVsCircle(p.x, p.y, nx, ny, player.x, player.y, p.radius + player.radius);
-      if (hitP && hitP.t <= maxEntityT + 1e-6) {
-        // Leifi Horn Shield reflects incoming enemy projectiles back!
-        if (player.outcastId === 'leifi' && player.abilityActiveTicks > 0) {
-          const reflectMult = getSkillEffectValue(state.skillRanks, 'horn_shield_reflect_mult', 1.75);
-          p.owner = 'player';
-          p.vx = -p.vx * 1.25;
-          p.vy = -p.vy * 1.25;
-          p.x = hitP.x + Math.sign(p.vx) * 2;
-          p.y = hitP.y + Math.sign(p.vy) * 2;
-          p.damage = Math.round(p.damage * reflectMult);
-          p.lifeTicks = Math.max(p.lifeTicks, 60);
-          p.color = '#ff9f1c';
-          p.hitEnemyIds = undefined;
-          state.events.push({
-            type: 'projectile_deflected',
-            x: hitP.x,
-            y: hitP.y,
-            angle: Math.atan2(p.vy, p.vx),
-            byMelee: false,
-            color: '#ff9f1c',
-          });
-          state.events.push({
-            type: 'floating_text',
-            x: player.x,
-            y: player.y - 14,
-            text: 'REFLECT!',
-            color: '#ff9f1c',
-          });
-          consumedByEntity = true;
-        } else if (!player.isInvisible) {
-          // Fimbulwinter anti-camping frost crystals deal true environmental damage so
-          // mod_immunity_ice protects against Skadi & ice mobs without defeating Fimbulwinter.
-          const elem: ElementType =
-            p.owner === 'frost'
-              ? 'none'
-              : p.freezeTier > 0
-                ? 'freeze'
-                : p.burnTier > 0
-                  ? 'burn'
-                  : p.acidTier > 0
-                    ? 'acid'
-                    : p.radioactiveTier > 0
-                      ? 'radioactive'
-                      : p.explosiveTier > 0
-                        ? 'explosive'
-                        : 'none';
-          const killerInfo: DamageKillerInfo | undefined =
-            p.sourceBossId || p.sourceDefId
-              ? {
-                  defId: p.sourceDefId,
-                  bossId: p.sourceBossId,
-                  name: p.sourceDefId ? getEnemyDef(p.sourceDefId).name : undefined,
-                }
-              : p.owner === 'frost'
-                ? { name: 'FIMBULWINTER CRYSTAL' }
-                : undefined;
-          applyDamageToPlayer(state, p.damage, p.x, p.y, elem, killerInfo);
-          if (p.explosiveTier > 0) {
-            triggerExplosion(state, hitP.x, hitP.y, 38, p.damage * 0.7, 'explosive', 'enemy', false);
-          }
-          state.events.push({
-            type: 'projectile_hit',
-            x: hitP.x,
-            y: hitP.y,
-            normalX: 0,
-            normalY: -1,
-            color: p.color,
-            isWall: false,
-          });
-          alive = false;
-          consumedByEntity = true;
-        }
-      }
-    }
-
-    // 3. Wall impact / ricochet handling
-    if (alive && !consumedByEntity && wallHit) {
-      state.events.push({
-        type: 'projectile_hit',
-        x: wallHit.x,
-        y: wallHit.y,
-        normalX: wallHit.normalX,
-        normalY: wallHit.normalY,
-        color: p.color,
-        isWall: true,
-      });
-
-      // Damage destructible interior walls & crates (cover crates soak several enemy salvos cleanly)
-      const wallDmg =
-        p.explosiveTier > 0 || p.damageType === 1
-          ? Math.max(35, p.damage * 1.4)
-          : p.owner === 'enemy' || p.owner === 'frost'
-            ? Math.max(5, p.damage * 0.45)
-            : Math.max(8, p.damage * 0.65);
-      damageTile(state, wallHit.tileX, wallHit.tileY, wallDmg);
-
-      if (p.explosiveTier > 0 || p.ragnarokNova) {
-        const blastR = p.ragnarokNova ? 64 : 36 + p.explosiveTier * 12;
-        const activeWep = player.weapons[player.activeSlot];
-        const activeStats = activeWep
-          ? computeEffectiveWeaponStats(getWeaponDef(activeWep.uniqueId), activeWep.mods, activeWep.golden, state.skillRanks)
-          : null;
-        triggerExplosion(
-          state,
-          wallHit.x,
-          wallHit.y,
-          blastR,
-          p.damage * 0.8,
-          p.ragnarokNova ? 'burn' : 'explosive',
-          p.owner === 'player' ? 'player' : 'enemy',
-          Boolean(p.selfDamageImmune || activeStats?.selfDamageImmune),
-        );
-      }
-
-      if (p.bouncesLeft > 0) {
-        p.bouncesLeft -= 1;
-        // Reflect velocity across hit surface normal
-        const dot = p.vx * wallHit.normalX + p.vy * wallHit.normalY;
-        p.vx = p.vx - 2 * dot * wallHit.normalX;
-        p.vy = p.vy - 2 * dot * wallHit.normalY;
-        p.x = wallHit.x + wallHit.normalX * 1.5;
-        p.y = wallHit.y + wallHit.normalY * 1.5;
-      } else {
-        alive = false;
-      }
-    } else if (alive && !consumedByEntity) {
-      if (p.isMelee && !p.ethereal) {
-        const meleeStop = sweepProjectileVsTilemap(state.map, p.x, p.y, nx, ny, 0, false);
-        if (meleeStop) {
-          p.x = meleeStop.x + meleeStop.normalX * 1.5;
-          p.y = meleeStop.y + meleeStop.normalY * 1.5;
-        } else {
-          p.x = nx;
-          p.y = ny;
-        }
-      } else {
-        p.x = nx;
-        p.y = ny;
-      }
-    }
-
-    if (alive) {
-      projs[writeIdx++] = p;
+      stepSingleProjectile(state, p);
     }
   }
 
-  projs.length = writeIdx;
+  // Pass 2: Step remaining enemy & frost projectiles (any cleared mid-step already have lifeTicks = 0).
+  for (let i = 0; i < initialLen; i++) {
+    const p = projs[i];
+    if (p.owner !== 'player') {
+      stepSingleProjectile(state, p);
+    }
+  }
+
+  // Compact active `state.projectiles` in-place so consumed killing bullets and cleared shots never linger.
+  let compactIdx = 0;
+  for (let k = 0; k < state.projectiles.length; k++) {
+    if (state.projectiles[k].lifeTicks > 0) {
+      state.projectiles[compactIdx++] = state.projectiles[k];
+    }
+  }
+  state.projectiles.length = compactIdx;
   pruneDeadEnemies(state);
 }
 

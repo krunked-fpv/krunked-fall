@@ -1280,6 +1280,7 @@ export function useCampfireAction(
  */
 export function startNextLoop(state: SimState): SimState {
   state.loopCount += 1;
+  state.hitstopTicks = 0;
   state.shopStockCache = null;
   resetShieldDamageDebt(state);
   resetContactCooldowns(state);
@@ -1867,6 +1868,11 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
   // 9. Swept Projectile Physics & Collisions
   stepProjectiles(state);
 
+  if (state.screenMode !== 'combat' && state.screenMode !== 'hub') {
+    updateCamera(state, input);
+    return state;
+  }
+
   if (p.damageDealt > prevDamageDealt || p.hp < prevPlayerHp || state.enemies.length < prevEnemyCount) {
     state.combatQuietTicks = 0;
   }
@@ -1875,6 +1881,11 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
   stepEnemies(state);
   stepBossHazards(state);
   stepStatusEffects(state);
+
+  if (state.screenMode !== 'combat' && state.screenMode !== 'hub') {
+    updateCamera(state, input);
+    return state;
+  }
 
   if (p.damageDealt > prevDamageDealt || p.hp < prevPlayerHp || state.enemies.length < prevEnemyCount) {
     state.combatQuietTicks = 0;

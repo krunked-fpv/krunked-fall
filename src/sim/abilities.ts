@@ -821,7 +821,7 @@ export function updateCompanions(state: SimState): void {
         }
         for (let j = 0; j < state.enemies.length; j++) {
           const e = state.enemies[j];
-          if (e.hp <= 0) continue;
+          if (e.hp <= 0 || e.aiState === 'phase_shift') continue;
           const dx = c.x - e.x;
           const dy = c.y - e.y;
           const dist = Math.hypot(dx, dy);
@@ -829,6 +829,14 @@ export function updateCompanions(state: SimState): void {
             const pullStrength = e.isBoss ? 0.25 : 1.55;
             e.vx += (dx / dist) * pullStrength;
             e.vy += (dy / dist) * pullStrength;
+            if (e.isBoss && e.aiState !== 'charge') {
+              const bVel = Math.hypot(e.vx, e.vy);
+              if (bVel > 3.2) {
+                const s = 3.2 / bVel;
+                e.vx *= s;
+                e.vy *= s;
+              }
+            }
           }
           if (c.fireCooldown <= 0 && dist <= c.radius + e.radius) {
             if (!e.isBoss) {
