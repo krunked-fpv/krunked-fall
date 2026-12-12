@@ -12,7 +12,7 @@ import type {
   SimState,
 } from '../contracts/index.js';
 import { getOverworldNode } from '../data/index.js';
-import { MAX_PROJECTILES, emitLokiComment } from './combat.js';
+import { emitLokiComment, reserveProjectileSlot } from './combat.js';
 import { computeRunModifiers } from './modGraph.js';
 import { nextRange } from './rng.js';
 import { findNearestWalkablePos } from './tilemap.js';
@@ -208,7 +208,7 @@ export function stepFreezeStorm(state: SimState): void {
     if (cr.fireCooldown > 0) {
       cr.fireCooldown -= 1;
     } else if (!p.isInvisible) {
-      if (state.projectiles.length < MAX_PROJECTILES) {
+      if (reserveProjectileSlot(state, 'enemy')) {
         const angle = Math.atan2(p.y - cr.y, p.x - cr.x);
         const speed = 5.0 + fs.intensity * 1.6;
         const proj: ProjectileState = {

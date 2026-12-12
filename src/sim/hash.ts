@@ -185,6 +185,8 @@ export function hashSimState(state: SimState): string {
   h = mixFloat(h, p.shopAmmoCapBonus ?? 0);
   h = mixFloat(h, p.shieldDamageDebt ?? 0);
   h = mixByte(h, p.secondChanceUsed ? 1 : 0);
+  h = mixU32(h, p.counterattackTicks ?? 0);
+  h = mixU32(h, p.mooseMuscleClears ?? 0);
   if (p.modDetach) {
     h = mixByte(h, 1);
     h = mixString(h, p.modDetach.targetKind);

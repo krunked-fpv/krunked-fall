@@ -59,6 +59,7 @@ import {
   stepStatusEffects,
 } from './combat.js';
 import {
+  DEFAULT_FREEZE_THRESHOLD_TICKS,
   createInitialFreezeStormState,
   resetFreezeStorm,
   stepFreezeStorm,
@@ -468,6 +469,8 @@ export function createInitialSimState(
     shopAmmoCapBonus: 0,
     shieldDamageDebt: 0,
     secondChanceUsed: false,
+    counterattackTicks: 0,
+    mooseMuscleClears: 0,
   };
 
   const state: SimState = {
@@ -583,7 +586,10 @@ export function enterHub(state: SimState): SimState {
   state.pickups = [];
   state.companions = [];
   state.shopOffers = [];
-  resetFreezeStorm(state);
+  const loopFreezeThreshold = Math.round(
+    DEFAULT_FREEZE_THRESHOLD_TICKS * (1 + Math.min(3, Math.max(0, state.loopCount)) * 0.15),
+  );
+  resetFreezeStorm(state, loopFreezeThreshold);
 
   const p = state.player;
   p.x = hubWorld.map.spawnX;
@@ -607,6 +613,7 @@ export function enterHub(state: SimState): SimState {
   state.combatQuietTicks = 0;
   state.areaClearBeatTicks = 0;
   p.postDashBonusTicks = 0;
+  p.counterattackTicks = 0;
   p.iframes = 0;
   p.dashTicks = 0;
   p.isInvisible = false;
@@ -655,6 +662,7 @@ export function enterOverworld(state: SimState): SimState {
   state.combatQuietTicks = 0;
   state.areaClearBeatTicks = 0;
   state.player.postDashBonusTicks = 0;
+  state.player.counterattackTicks = 0;
   state.player.modDetach = null;
   state.projectiles.length = 0;
   state.companions.length = 0;
@@ -705,7 +713,10 @@ export function enterNode(state: SimState, nodeId: string): SimState {
   state.companions = [];
   state.hubInteractables = [];
   state.shopOffers = [];
-  resetFreezeStorm(state);
+  const loopFreezeThreshold = Math.round(
+    DEFAULT_FREEZE_THRESHOLD_TICKS * (1 + Math.min(3, Math.max(0, state.loopCount)) * 0.15),
+  );
+  resetFreezeStorm(state, loopFreezeThreshold);
 
   if (!state.unlockedNodeIds.includes(node.id)) {
     state.unlockedNodeIds.push(node.id);
@@ -724,6 +735,7 @@ export function enterNode(state: SimState, nodeId: string): SimState {
   p.prevAimAngle = p.aimAngle;
   p.modDetach = null;
   p.postDashBonusTicks = 0;
+  p.counterattackTicks = 0;
   p.dashTicks = 0;
   p.iframes = 30;
   p.isInvisible = false;
@@ -864,19 +876,25 @@ export function setPlayerOutcast(
   const p = state.player;
   const hpBonus = getSkillEffectValue(state.skillRanks, 'max_hp_add', 0);
   const powerCostMult = getSkillEffectValue(state.skillRanks, 'power_cost_mult', 1);
+  const upgradeBuys = getShopUpgradeBuys(state);
 
   p.outcastId = outcast.id;
   if (skinId) p.skinId = skinId;
 
-  p.maxHp = outcast.maxHp + hpBonus + (p.level - 1) * 5;
+  p.maxHp = outcast.maxHp + hpBonus + (p.level - 1) * 5 + upgradeBuys.maxHp * 25;
   p.hp = p.maxHp;
-  p.abilityMaxCharges = outcast.abilityMaxCharges;
-  p.abilityCharges = outcast.abilityMaxCharges;
+  p.abilityMaxCharges = Math.min(
+    SHOP_MAX_DASH_CHARGES,
+    outcast.abilityMaxCharges + upgradeBuys.dash,
+  );
+  p.abilityCharges = p.abilityMaxCharges;
   p.abilityCooldown = 0;
   p.abilityActiveTicks = 0;
   p.powerChargeRequired = Math.max(30, Math.round(outcast.powerChargeRequired * powerCostMult));
   p.powerActiveTicks = 0;
   p.dashTicks = 0;
+  p.counterattackTicks = 0;
+  p.mooseMuscleClears = 0;
   p.isInvisible = false;
   p.isInvulnerable = false;
 
@@ -1269,6 +1287,9 @@ export function startNextLoop(state: SimState): SimState {
   state.unlockedNodeIds = ['act0_hub', 'act0_weaponshop', 'act0_easytraining', 'act1_canyon'];
 
   const p = state.player;
+  p.secondChanceUsed = false;
+  p.postDashBonusTicks = 0;
+  p.counterattackTicks = 0;
   p.hp = p.maxHp;
   p.shield = p.maxShield;
   for (let a = 1; a <= 5; a++) {
@@ -1702,6 +1723,9 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
   if (p.iframes > 0) p.iframes -= 1;
   if (p.hitFlashTicks > 0) p.hitFlashTicks -= 1;
   if (p.speedBonusTicks > 0) p.speedBonusTicks -= 1;
+  if ((p.counterattackTicks ?? 0) > 0) {
+    p.counterattackTicks = (p.counterattackTicks ?? 1) - 1;
+  }
   if ((p.postDashBonusTicks ?? 0) > 0 && p.dashTicks === 0) {
     p.postDashBonusTicks = (p.postDashBonusTicks ?? 1) - 1;
   }
@@ -1750,18 +1774,25 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
   // 6. Player Movement + Sliding Tilemap Collision
   const outcast = getOutcastDef(p.outcastId);
   const skillSpeedMult = getSkillEffectValue(state.skillRanks, 'move_speed_mult', 1);
-  let moveSpeed = outcast.moveSpeed * skillSpeedMult * activeStats.speedMult;
+  const mooseSpeedMult =
+    p.outcastId === 'leifi' ? 1 + (p.mooseMuscleClears ?? 0) * 0.05 : 1;
+  let moveSpeed = outcast.moveSpeed * skillSpeedMult * mooseSpeedMult * activeStats.speedMult;
 
   if (p.outcastId === 'leifi' && p.abilityActiveTicks > 0 && p.powerActiveTicks <= 0) {
     moveSpeed *= 0.78; // Horn Shield moves steadier while invulnerable
   } else if (p.outcastId === 'leifi' && p.powerActiveTicks > 0) {
     moveSpeed *= 1.65; // Trample Charge high-speed stampede
   } else if (p.speedBonusTicks > 0) {
-    const overdriveBonus =
+    const speedSurge =
       p.outcastId === 'stellan'
         ? getSkillEffectValue(state.skillRanks, 'overdrive_speed_mult', 1.15)
-        : 1.28;
-    moveSpeed *= overdriveBonus;
+        : p.outcastId === 'gustaf' && p.isInvisible
+          ? Math.min(
+              1.95,
+              1.28 * (1 + (getSkillEffectValue(state.skillRanks, 'ghost_walk_bonus', 1) - 1) * 0.65),
+            )
+          : 1.28;
+    moveSpeed *= speedSurge;
   }
 
   if (p.dashTicks > 0) {
@@ -1940,20 +1971,29 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
       state.runStats.roomsCleared += 1;
       markNodeCleared(state, state.currentNodeId);
 
-      // Leifi Moose Muscle skill permanently rewards room clears
+      // Leifi Moose Muscle skill permanently rewards room clears (+10 Max HP & +5% speed per clear)
       if (p.outcastId === 'leifi') {
         const stacks = getSkillEffectValue(state.skillRanks, 'moose_muscle_stacks', 0);
         if (stacks > 0) {
           const hpGain = Math.round(10 * stacks);
           p.maxHp += hpGain;
           p.hp = Math.min(p.maxHp, p.hp + hpGain);
+          p.mooseMuscleClears = Math.min(10, (p.mooseMuscleClears ?? 0) + stacks);
         }
       }
 
       // Guarantee every cleared combat/arena node offers at least 1 loose weapon/mod for swapping,
+      // awards a modest clear bounty so fast builds never starve at Midgard Bazaar,
       // and celebrate cleared training grounds with a bonus reward weapon chest beside the exit.
       const clearedNode = getOverworldNode(state.currentNodeId);
       const isTrainingClear = clearedNode.nodeType === 'training';
+      if (!isTrainingClear && clearedNode.act >= 1) {
+        const goldMult = getSkillEffectValue(state.skillRanks, 'gold_gain_mult', 1);
+        const clearBounty = Math.round((45 + clearedNode.act * 20) * goldMult);
+        p.gold += clearBounty;
+        state.runStats.goldCollected = (state.runStats.goldCollected ?? 0) + clearBounty;
+        state.runStats.score += clearBounty * 2;
+      }
       if (isTrainingClear) {
         const rewardSpot = findNearestWalkablePos(state.map, state.map.exitX - 36, state.map.exitY);
         spawnPickup(state, 'chest_weapon', rewardSpot.x, rewardSpot.y);

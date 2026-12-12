@@ -21,11 +21,11 @@ import type {
 import { getOutcastDef } from '../data/index.js';
 import { resolveCircleVsTilemap } from './collision.js';
 import {
-  MAX_PROJECTILES,
   addCameraTrauma,
   applyDamageToEnemy,
   collectPickupNow,
   pruneDeadEnemies,
+  reserveProjectileSlot,
   triggerExplosion,
 } from './combat.js';
 import { getSkillEffectValue } from './modGraph.js';
@@ -162,11 +162,12 @@ export function triggerOutcastAbility(state: SimState, input: InputFrame): boole
 
     case 'einar': {
       // Turretmouth: autonomous tracking turret companion (+ optional Drill March / Dash Mine)
-      const durMult = getSkillEffectValue(state.skillRanks, 'turret_duration_mult', 1);
+      const turretEnduranceRank = state.skillRanks['einar_turret_endurance'] ?? 0;
+      const turretLifeTicks = 360 + turretEnduranceRank * 240; // +4.0s per rank
       spawnCompanion(state, 'turret', p.x + Math.cos(p.aimAngle) * 14, p.y + Math.sin(p.aimAngle) * 14, {
         angle: p.aimAngle,
         radius: 8,
-        lifeTicks: Math.round(360 * durMult),
+        lifeTicks: turretLifeTicks,
         damage: Math.round(11 + state.act * 2.5),
         fireCooldown: 16,
       });
@@ -602,7 +603,7 @@ function fireCompanionShot(
   speed: number,
   color: string,
 ): void {
-  if (state.projectiles.length >= MAX_PROJECTILES) return;
+  if (!reserveProjectileSlot(state, 'player')) return;
   const proj: ProjectileState = {
     id: state.nextEntityId++,
     owner: 'player',
@@ -665,8 +666,9 @@ export function updateCompanions(state: SimState): void {
           c.angle = Math.atan2(target.y - c.y, target.x - c.x);
           if (c.fireCooldown <= 0) {
             fireCompanionShot(state, c, c.angle, 8.5, '#fee440');
-            const durRank = getSkillEffectValue(state.skillRanks, 'turret_duration_mult', 1);
-            c.fireCooldown = Math.max(12, Math.round(22 / durRank));
+            const turretEnduranceRank = state.skillRanks['einar_turret_endurance'] ?? 0;
+            const fireRateMult = 1 + turretEnduranceRank * 0.15;
+            c.fireCooldown = Math.max(11, Math.round(22 / fireRateMult));
           }
         }
         break;

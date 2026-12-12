@@ -18,10 +18,10 @@ import { getEnemyDef, getOverworldNode } from '../data/index.js';
 import { hasLineOfSight, resolveCircleVsTilemap } from './collision.js';
 import {
   MAX_ENEMIES,
-  MAX_PROJECTILES,
   applyDamageToPlayer,
   createEnemyState,
   pruneDeadEnemies,
+  reserveProjectileSlot,
   triggerExplosion,
 } from './combat.js';
 import { stepBossAI } from './bosses.js';
@@ -191,7 +191,7 @@ function fireEnemyShot(
     radioactiveTier?: number;
   } = {},
 ): void {
-  if (state.projectiles.length >= MAX_PROJECTILES) return;
+  if (!reserveProjectileSlot(state, 'enemy')) return;
   const proj: ProjectileState = {
     id: state.nextEntityId++,
     owner: 'enemy',

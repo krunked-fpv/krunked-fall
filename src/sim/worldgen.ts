@@ -1649,21 +1649,13 @@ function getEffectiveShopAct(state: SimState): number {
 function pickShopWeaponForAct(state: SimState, shopAct: number): number {
   const runMods = computeRunModifiers(state.activeModifiers);
   const connoisseur = getSkillEffectValue(state.skillRanks, 'loot_quality_bonus', 0);
-  const qualityShift = runMods.dropQualityBonus + connoisseur + state.loopCount * 0.5;
+  const bonusQuality = runMods.dropQualityBonus + connoisseur;
+  const qualityShift = bonusQuality + state.loopCount * 0.5;
+  const loopTierFloorBoost = Math.min(3, state.loopCount);
 
-  const minTier = Math.max(
-    1,
-    Math.min(
-      5,
-      shopAct === 0
-        ? 1
-        : shopAct === 1
-          ? 1
-          : shopAct === 2
-            ? 2
-            : 4 + (state.loopCount > 0 ? 1 : 0),
-    ),
-  );
+  const baseMinTier =
+    shopAct === 0 ? 1 : shopAct === 1 ? 1 : shopAct === 2 ? 2 : 4;
+  const minTier = Math.max(1, Math.min(5, baseMinTier + loopTierFloorBoost));
   const maxTier = Math.max(
     minTier,
     Math.min(
@@ -1674,20 +1666,44 @@ function pickShopWeaponForAct(state: SimState, shopAct: number): number {
     ),
   );
   const pool = WEAPONS.filter((w) => w.weaponTier >= minTier && w.weaponTier <= maxTier);
-  const chosen = pool.length > 0 ? pick(state, pool) : pick(state, WEAPONS);
+  let chosen = pool.length > 0 ? pick(state, pool) : pick(state, WEAPONS);
+  if (bonusQuality > 0 && chance(state, Math.min(0.95, bonusQuality * 1.5))) {
+    const elevatedPool = WEAPONS.filter(
+      (w) => w.weaponTier >= minTier && w.weaponTier <= Math.min(6, maxTier + 1),
+    );
+    if (elevatedPool.length > 0) {
+      const candidate = pick(state, elevatedPool);
+      if (candidate.weaponTier >= chosen.weaponTier) {
+        chosen = candidate;
+      }
+    }
+  }
   return chosen.uniqueId;
 }
 
 function pickShopModForAct(state: SimState, shopAct: number): string {
   const runMods = computeRunModifiers(state.activeModifiers);
   const connoisseur = getSkillEffectValue(state.skillRanks, 'loot_quality_bonus', 0);
+  const bonusQuality = runMods.dropQualityBonus + connoisseur;
   const minTier = shopAct >= 2 || state.loopCount > 0 ? 2 : 1;
   const maxTier =
-    shopAct >= 2 || state.loopCount > 0 || runMods.dropQualityBonus + connoisseur >= 0.3
+    shopAct >= 2 || state.loopCount > 0 || bonusQuality >= 0.3
       ? 3
       : 2;
   const pool = MODS.filter((m) => m.tier >= minTier && m.tier <= maxTier);
-  return (pool.length > 0 ? pick(state, pool) : pick(state, MODS)).id;
+  let chosen = pool.length > 0 ? pick(state, pool) : pick(state, MODS);
+  if (bonusQuality > 0 && chance(state, Math.min(0.9, bonusQuality * 1.4))) {
+    const elevatedPool = MODS.filter(
+      (m) => m.tier >= minTier && m.tier <= Math.min(3, maxTier + 1),
+    );
+    if (elevatedPool.length > 0) {
+      const candidate = pick(state, elevatedPool);
+      if (candidate.tier >= chosen.tier) {
+        chosen = candidate;
+      }
+    }
+  }
+  return chosen.id;
 }
 
 /**
@@ -1767,9 +1783,69 @@ export function generateShopOffers(
     });
   }
 
-  // 2. Center Stall: 3 run-upgrade cards (scaled by campaign Act & prior purchases)
+  // 2. Center Stall: 3 run-upgrade cards (scaled by campaign Act & prior purchases).
+  // Never leave the Center Stall completely dead once permanent caps are reached:
+  // prefer unmaxed permanent boons, then offer active Bazaar Forge / Resupply services.
   const p = state.player;
+  const ammoCapMaxed = (p.shopAmmoCapBonus ?? 0) >= SHOP_MAX_AMMO_CAP_BONUS - 1e-6;
+  const critMaxed = (p.shopCritBonus ?? 0) >= SHOP_MAX_CRIT_BONUS - 1e-6;
   const thirdRoll = nextInt(state, 0, 1);
+
+  const activeWep = p.weapons[p.activeSlot];
+  let thirdOffer: ShopOffer;
+  if (!ammoCapMaxed && (critMaxed || thirdRoll === 0)) {
+    thirdOffer = {
+      id: 'shop_upg_ammo_cap',
+      kind: 'upgrade_ammo_cap',
+      stall: 'upgrades',
+      name: 'WARBAND BANDOLIER',
+      description: 'Expand all ammo capacities by +30% and refill every reserve.',
+      price: 135 + shopAct * 45 + upgradeCounts.ammoCap * 45,
+      purchased: false,
+    };
+  } else if (!critMaxed) {
+    thirdOffer = {
+      id: 'shop_upg_power',
+      kind: 'upgrade_power',
+      stall: 'upgrades',
+      name: 'BERSERKER CORE',
+      description: 'Gain +10% critical strike chance and charge Power to 100%.',
+      price: 175 + shopAct * 60 + upgradeCounts.power * 55,
+      purchased: false,
+    };
+  } else if (activeWep && !activeWep.golden) {
+    const activeDef = getWeaponDef(activeWep.uniqueId);
+    thirdOffer = {
+      id: 'shop_upg_golden_forge',
+      kind: 'golden_upgrade',
+      stall: 'upgrades',
+      name: 'GILDED FORGE',
+      description: `Upgrade ${activeDef.name} to Golden (+35% DMG, +15% Fire Rate, -20% Heat).`,
+      price: Math.max(220, Math.min(480, (activeDef.goldenCost || 5) * 45)),
+      purchased: false,
+    };
+  } else if (p.hp < p.maxHp) {
+    thirdOffer = {
+      id: 'shop_upg_field_repair',
+      kind: 'heal',
+      stall: 'upgrades',
+      name: 'VALKYRIE SALVE',
+      description: 'Restore vitality to 100% Max HP immediately.',
+      price: 110 + shopAct * 30,
+      purchased: false,
+    };
+  } else {
+    thirdOffer = {
+      id: 'shop_upg_ammo_crate',
+      kind: 'ammo',
+      stall: 'upgrades',
+      name: 'VALHALLA AMMO CRATE',
+      description: 'Replenish all ranged ammunition reserves to 100%.',
+      price: 100 + shopAct * 25,
+      purchased: false,
+    };
+  }
+
   offers.push(
     {
       id: 'shop_upg_max_hp',
@@ -1789,25 +1865,7 @@ export function generateShopOffers(
       price: 185 + shopAct * 65 + upgradeCounts.dash * 60,
       purchased: p.abilityMaxCharges >= SHOP_MAX_DASH_CHARGES,
     },
-    thirdRoll === 0
-      ? {
-          id: 'shop_upg_ammo_cap',
-          kind: 'upgrade_ammo_cap',
-          stall: 'upgrades',
-          name: 'WARBAND BANDOLIER',
-          description: 'Expand all ammo capacities by +30% and refill every reserve.',
-          price: 135 + shopAct * 45 + upgradeCounts.ammoCap * 45,
-          purchased: (p.shopAmmoCapBonus ?? 0) >= SHOP_MAX_AMMO_CAP_BONUS - 1e-6,
-        }
-      : {
-          id: 'shop_upg_power',
-          kind: 'upgrade_power',
-          stall: 'upgrades',
-          name: 'BERSERKER CORE',
-          description: 'Gain +10% critical strike chance and charge Power to 100%.',
-          price: 175 + shopAct * 60 + upgradeCounts.power * 55,
-          purchased: (p.shopCritBonus ?? 0) >= SHOP_MAX_CRIT_BONUS - 1e-6,
-        },
+    thirdOffer,
   );
 
   // 3. Right Stall: 3 unique loose weapon mods (scaled by campaign Act, prefer distinct categories)

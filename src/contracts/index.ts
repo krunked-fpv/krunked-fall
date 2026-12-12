@@ -222,6 +222,7 @@ export interface ModStatDelta {
   meleeAutoAttack?: boolean;
   selfDamageImmune?: boolean;
   elementImmune?: ElementType;
+  elementImmunes?: ElementType[];
   knockbackMult?: number;
   goldBullet?: boolean;
   teleportShot?: boolean;
@@ -606,6 +607,8 @@ export interface PlayerState {
   shopAmmoCapBonus?: number;
   shieldDamageDebt?: number;
   secondChanceUsed?: boolean;
+  counterattackTicks?: number;
+  mooseMuscleClears?: number;
 }
 
 export interface EnemyState {

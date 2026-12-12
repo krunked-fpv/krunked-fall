@@ -56,8 +56,57 @@ import {
 import { onBossDefeated, transitionBossToPhase2 } from './bosses.js';
 
 export const MAX_PROJECTILES = 300;
+export const MAX_PLAYER_RANGED_PROJECTILES = 210;
 export const MAX_ENEMIES = 64;
 export const MAX_PICKUPS = 96;
+
+/**
+ * Reserves a bounded slot in `state.projectiles` (strictly `<= MAX_PROJECTILES`)
+ * so high-volume player bullet spam never starves enemy/boss/Fimbulwinter shots
+ * or critical player melee slashes / emergency gun-butt bashes.
+ */
+export function reserveProjectileSlot(
+  state: SimState,
+  priority: 'critical' | 'enemy' | 'player',
+): boolean {
+  const projs = state.projectiles;
+  if (priority === 'critical' || priority === 'enemy') {
+    if (projs.length < MAX_PROJECTILES) return true;
+    const evictIdx = projs.findIndex((pr) => pr.owner === 'player' && !pr.isMelee);
+    if (evictIdx >= 0) {
+      projs.splice(evictIdx, 1);
+      return true;
+    }
+    return false;
+  }
+
+  // priority === 'player': cap non-melee player bullets at MAX_PLAYER_RANGED_PROJECTILES
+  // (recycling oldest player bullet) so >= 90 slots stay open for enemy/boss/frost shots.
+  let playerRangedCount = 0;
+  let oldestPlayerIdx = -1;
+  for (let i = 0; i < projs.length; i++) {
+    const pr = projs[i];
+    if (pr.owner === 'player' && !pr.isMelee) {
+      if (oldestPlayerIdx < 0) oldestPlayerIdx = i;
+      playerRangedCount += 1;
+    }
+  }
+  if (playerRangedCount >= MAX_PLAYER_RANGED_PROJECTILES) {
+    if (oldestPlayerIdx >= 0) {
+      projs.splice(oldestPlayerIdx, 1);
+      return true;
+    }
+    return false;
+  }
+  if (projs.length < MAX_PROJECTILES) {
+    return true;
+  }
+  if (oldestPlayerIdx >= 0) {
+    projs.splice(oldestPlayerIdx, 1);
+    return true;
+  }
+  return false;
+}
 export const FLOOR_INTERACT_RADIUS = 24;
 export const MOD_DETACH_HOLD_TICKS = 27; // 0.45s at 60 Hz
 export const MELEE_DEFLECT_DAMAGE_MULT = 2.0;
@@ -291,15 +340,35 @@ export function pickRandomWeaponForNode(state: SimState): number {
   const runMods = computeRunModifiers(state.activeModifiers);
   const connoisseur = getSkillEffectValue(state.skillRanks, 'loot_quality_bonus', 0);
   const qualityShift = runMods.dropQualityBonus + connoisseur + state.loopCount * 0.4;
+  const loopTierFloorBoost = Math.min(3, state.loopCount);
 
   const baseTier = Math.max(1, Math.min(6, Math.ceil((node.difficultyTier || 1) * 0.6)));
   const maxTier = Math.max(baseTier, Math.min(6, Math.round(baseTier + 1 + qualityShift * 2)));
-  const minTier = Math.max(1, Math.min(maxTier, Math.floor(baseTier - 0.5 + qualityShift)));
+  const minTier = Math.max(
+    1,
+    Math.min(maxTier, Math.floor(baseTier - 0.5 + qualityShift) + loopTierFloorBoost),
+  );
 
   const pool = WEAPONS.filter(
     (w) => w.weaponTier >= minTier && w.weaponTier <= maxTier,
   );
-  const chosen = pool.length > 0 ? pick(state, pool) : pick(state, WEAPONS);
+  let chosen = pool.length > 0 ? pick(state, pool) : pick(state, WEAPONS);
+
+  // Continuous loot quality advantage roll so Connoisseur Rank 1 (+15%) and drop quality
+  // bonuses measurably elevate weapon tier distribution across every Act.
+  const bonusQuality = runMods.dropQualityBonus + connoisseur;
+  if (bonusQuality > 0 && chance(state, Math.min(0.95, bonusQuality * 1.5))) {
+    const elevatedMax = Math.min(6, maxTier + 1);
+    const elevatedPool = WEAPONS.filter(
+      (w) => w.weaponTier >= minTier && w.weaponTier <= elevatedMax,
+    );
+    if (elevatedPool.length > 0) {
+      const candidate = pick(state, elevatedPool);
+      if (candidate.weaponTier >= chosen.weaponTier) {
+        chosen = candidate;
+      }
+    }
+  }
   return chosen.uniqueId;
 }
 
@@ -307,14 +376,25 @@ export function pickRandomModForNode(state: SimState): string {
   const node = getOverworldNode(state.currentNodeId);
   const runMods = computeRunModifiers(state.activeModifiers);
   const connoisseur = getSkillEffectValue(state.skillRanks, 'loot_quality_bonus', 0);
+  const bonusQuality = runMods.dropQualityBonus + connoisseur;
   const maxTier =
-    node.act >= 3 || state.loopCount > 0 || runMods.dropQualityBonus + connoisseur >= 0.45
+    node.act >= 3 || state.loopCount > 0 || bonusQuality >= 0.45
       ? 3
       : node.act >= 2
         ? 3
         : 2;
   const pool = MODS.filter((m) => m.tier <= maxTier);
-  return (pool.length > 0 ? pick(state, pool) : pick(state, MODS)).id;
+  let chosen = pool.length > 0 ? pick(state, pool) : pick(state, MODS);
+  if (bonusQuality > 0 && chance(state, Math.min(0.9, bonusQuality * 1.4))) {
+    const elevatedPool = MODS.filter((m) => m.tier <= Math.min(3, maxTier + 1));
+    if (elevatedPool.length > 0) {
+      const candidate = pick(state, elevatedPool);
+      if (candidate.tier >= chosen.tier) {
+        chosen = candidate;
+      }
+    }
+  }
+  return chosen.id;
 }
 
 export function grantPlayerXp(state: SimState, amount: number): void {
@@ -510,7 +590,7 @@ export function applyDamageToEnemy(
     });
   }
   if (p.outcastId === 'britta' && p.powerActiveTicks > 0) {
-    const healOnHit = getSkillEffectValue(state.skillRanks, 'berserk_heal_on_hit', 2);
+    const healOnHit = getSkillEffectValue(state.skillRanks, 'berserk_heal_on_hit', 0);
     if (healOnHit > 0 && chance(state, 0.35)) {
       p.hp = Math.min(p.maxHp, p.hp + healOnHit);
     }
@@ -933,11 +1013,14 @@ export function applyDamageToPlayer(
   p.vx += (dx / len) * 3.2;
   p.vy += (dy / len) * 3.2;
 
-  // Stellan Counterattack skill reduces active weapon cooldown when hit
-  if (p.outcastId === 'stellan' && activeWeapon) {
+  // Stellan Counterattack skill reduces weapon cooldowns by 30%/50% for 4 seconds when hit
+  if (p.outcastId === 'stellan') {
     const cdr = getSkillEffectValue(state.skillRanks, 'counterattack_cdr', 0);
     if (cdr > 0) {
-      activeWeapon.cooldownTicks = Math.floor(activeWeapon.cooldownTicks * (1 - cdr));
+      p.counterattackTicks = 240;
+      if (activeWeapon) {
+        activeWeapon.cooldownTicks = Math.floor(activeWeapon.cooldownTicks * (1 - cdr));
+      }
     }
   }
 
@@ -1059,9 +1142,9 @@ export function triggerExplosion(
     } else if (!selfDamageImmune) {
       const selfResist = getSkillEffectValue(state.skillRanks, 'self_damage_resist', 0);
       if (selfResist < 1) {
-        const rawSelfDmg = damage * 0.3 * (1 - selfResist);
         const cap = opts.maxSelfDamage ?? 22;
-        const selfDmg = Math.min(cap, Math.floor(p.maxHp * 0.25), Math.round(rawSelfDmg));
+        const baseSelfDmg = Math.min(cap, Math.floor(p.maxHp * 0.25), Math.round(damage * 0.3));
+        const selfDmg = Math.round(baseSelfDmg * (1 - selfResist));
         if (selfDmg >= 1) {
           applyDamageToPlayer(state, selfDmg, x, y, 'explosive');
         }
@@ -1986,14 +2069,26 @@ export function stepPickups(state: SimState, input: InputFrame): void {
       (pk.kind === 'hp' && p.hp < p.maxHp) ||
       (pk.kind === 'ammo' && pkAmmoType > 0 && p.ammo[pkAmmoType] < p.maxAmmo[pkAmmoType]);
 
-    // Magnet pull toward player for needed consumable/currency pickups (leave full HP/ammo waiting on floor)
+    // Magnet pull toward player for needed consumable/currency pickups (leave full HP/ammo waiting on floor).
+    // Once a combat room is cleared, sweep loose gold & XP across the entire room so fast clears never forfeit currency.
+    const isRoomClearCurrencySweep =
+      state.screenMode === 'combat' &&
+      state.map.exitUnlocked &&
+      state.enemies.length === 0 &&
+      (pk.kind === 'gold' || pk.kind === 'xp');
     const isUrgentAmmo =
       pk.kind === 'ammo' &&
       pkAmmoType > 0 &&
       p.ammo[pkAmmoType] < Math.max(10, p.maxAmmo[pkAmmoType] * 0.25);
-    const effectiveMagnetRadius = isUrgentAmmo ? magnetRadius * 2.1 : magnetRadius;
+    const effectiveMagnetRadius = isRoomClearCurrencySweep
+      ? 2400
+      : isUrgentAmmo
+        ? magnetRadius * 2.1
+        : magnetRadius;
     if (canAutoCollect && dist < effectiveMagnetRadius && dist > 1) {
-      const pull = Math.min(6.2, 1.8 + (1 - dist / effectiveMagnetRadius) * 4.4);
+      const pull = isRoomClearCurrencySweep
+        ? 8.5
+        : Math.min(6.2, 1.8 + (1 - dist / effectiveMagnetRadius) * 4.4);
       pk.x += (dx / dist) * pull;
       pk.y += (dy / dist) * pull;
     }

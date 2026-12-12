@@ -116,29 +116,70 @@ export function getWeaponModLimit(skillRanks: Record<string, number>): number {
  * Aggregates all active Run Modifiers from the Run Modifier Stone.
  */
 export function computeRunModifiers(activeModifierIds: readonly string[]): RunModifierSummary {
-  let enemyHpMult = 1;
-  let enemySpeedMult = 1;
+  let validCount = 0;
+  let hpBonusSum = 0;
+  let speedBonusSum = 0;
   let dropQualityBonus = 0;
-  let freezeRateMult = 1;
-  let scoreMult = 1;
+  let freezeBonusSum = 0;
+  let scoreBonusSum = 0;
+
+  let singleSummary: RunModifierSummary | null = null;
 
   for (let i = 0; i < activeModifierIds.length; i++) {
     const mod = RUN_MODIFIER_BY_ID.get(activeModifierIds[i]);
     if (!mod) continue;
-    enemyHpMult *= mod.enemyHpMult;
-    enemySpeedMult *= mod.enemySpeedMult;
+    validCount += 1;
+    hpBonusSum += mod.enemyHpMult - 1;
+    speedBonusSum += mod.enemySpeedMult - 1;
     dropQualityBonus += mod.dropQualityBonus;
-    freezeRateMult *= mod.freezeRateMult;
-    scoreMult *= mod.scoreMult;
+    freezeBonusSum += mod.freezeRateMult - 1;
+    scoreBonusSum += mod.scoreMult - 1;
+    if (validCount === 1) {
+      singleSummary = {
+        enemyHpMult: mod.enemyHpMult,
+        enemySpeedMult: mod.enemySpeedMult,
+        dropQualityBonus: mod.dropQualityBonus,
+        freezeRateMult: mod.freezeRateMult,
+        scoreMult: mod.scoreMult,
+      };
+    }
   }
 
+  if (validCount === 0) {
+    return {
+      enemyHpMult: 1,
+      enemySpeedMult: 1,
+      dropQualityBonus: 0,
+      freezeRateMult: 1,
+      scoreMult: 1,
+    };
+  }
+  if (validCount === 1 && singleSummary) {
+    return singleSummary;
+  }
+
+  // Combine stacked Run Modifiers additively above 1.0 with survival-preserving caps
+  // so multi-modifier challenges stay intense without triggering 2s instant-freeze
+  // or 25x HP unwinnable softlocks.
   return {
-    enemyHpMult,
-    enemySpeedMult,
+    enemyHpMult: Math.max(1, Math.min(5.5, 1 + hpBonusSum)),
+    enemySpeedMult: Math.max(1, Math.min(1.85, 1 + speedBonusSum)),
     dropQualityBonus,
-    freezeRateMult,
-    scoreMult,
+    freezeRateMult: Math.max(1, Math.min(3.0, 1 + freezeBonusSum)),
+    scoreMult: Math.max(1, Math.min(12.0, Number((1 + scoreBonusSum * 1.35).toFixed(2)))),
   };
+}
+
+/**
+ * Canonical melee classifier: true for dedicated `class === 1` melee weapons
+ * (and legacy zero-ammo low-speed melee defs), never misclassifying ranged
+ * `class === 0` armor-piercing firearms (`damageType === 3`, e.g. Anti-Tank Rifle
+ * #1023 & Unmaker #1046) as short-range melee slashes.
+ */
+export function isMeleeWeaponDef(
+  weaponDef: Pick<WeaponDef, 'class' | 'ammoType' | 'projectileSpeed'>,
+): boolean {
+  return weaponDef.class === 1 || (weaponDef.ammoType === 0 && weaponDef.projectileSpeed <= 3);
 }
 
 /**
@@ -153,7 +194,7 @@ export function computeEffectiveWeaponStats(
   golden = false,
   skillRanks: Record<string, number> = {},
 ): EffectiveWeaponStats {
-  const isMelee = weaponDef.class === 1 || weaponDef.damageType === 3;
+  const isMelee = isMeleeWeaponDef(weaponDef);
 
   let cooldownMult = 1;
   let burstCountAdd = 0;
@@ -241,6 +282,14 @@ export function computeEffectiveWeaponStats(
     if (d.elementImmune && !elementImmunities.includes(d.elementImmune)) {
       elementImmunities.push(d.elementImmune);
     }
+    if (d.elementImmunes) {
+      for (let ei = 0; ei < d.elementImmunes.length; ei++) {
+        const el = d.elementImmunes[ei];
+        if (!elementImmunities.includes(el)) {
+          elementImmunities.push(el);
+        }
+      }
+    }
     if (d.goldBullet) goldBullet = true;
     if (d.teleportShot) teleportShot = true;
     if (d.etherealShot) etherealShot = true;
@@ -262,6 +311,9 @@ export function computeEffectiveWeaponStats(
 
   // Yggdrasil Skill Tree bonuses
   const skillCooldownMult = getSkillEffectValue(skillRanks, 'weapon_cooldown_mult', 1);
+  const gunNutMult = getSkillEffectValue(skillRanks, 'ammo_drop_mult', 1);
+  const gunNutReloadMult =
+    gunNutMult > 1 ? Math.max(0.82, 1 - (gunNutMult - 1) * 0.24) : 1;
   const skillSpreadMult = getSkillEffectValue(skillRanks, 'weapon_spread_mult', 1);
   const skillCritAdd = getSkillEffectValue(skillRanks, 'crit_chance_add', 0);
   const skillSelfResist = getSkillEffectValue(skillRanks, 'self_damage_resist', 0);
@@ -269,7 +321,7 @@ export function computeEffectiveWeaponStats(
     selfDamageImmune = true;
   }
 
-  cooldownMult *= skillCooldownMult;
+  cooldownMult *= skillCooldownMult * gunNutReloadMult;
   // Prevent runaway multiplicative cooldown stacking (e.g. 4x crazy reloader)
   cooldownMult = Math.max(0.38, cooldownMult);
   projectileSpreadMult *= skillSpreadMult;
@@ -363,11 +415,22 @@ export function computeEffectiveWeaponStats(
   const burstCount = Math.max(1, Math.min(12, baseBurstCount + burstCountAdd));
   const burstCooldown = Math.max(1, Math.round((weaponDef.burstCooldown || 4) * Math.min(1, cooldownMult)));
 
-  const baseOverheatPerShot =
+  const effectiveCycleTicks = Math.max(cooldown, burstCount * burstCooldown);
+  const rawBaseOverheatPerShot =
     weaponDef.overheat > 0
       ? (weaponDef.overheat / Math.max(1, weaponDef.overheatFactor || 1)) * 0.45
       : 0;
-  const overheatPerShot = Math.max(0, baseOverheatPerShot * overheatMult);
+  // Cap per-shot base heat against the weapon's effective burst cycle so rapid-fire
+  // and burst-modded weapons sustain >= ~140 ticks of continuous fire before a 70-tick
+  // lockout (avoiding 50-90% overheat freezes) while still overheating cleanly under
+  // sustained fire or Overloader stacking.
+  const maxRateBaseOverheat = (0.0098 * effectiveCycleTicks) / burstCount;
+  const maxBurstBaseOverheat = 0.42 / burstCount;
+  const baseOverheatPerShot =
+    rawBaseOverheatPerShot > 0
+      ? Math.min(rawBaseOverheatPerShot, maxRateBaseOverheat, maxBurstBaseOverheat)
+      : 0;
+  const overheatPerShot = Math.max(0, Math.min(0.65, baseOverheatPerShot * overheatMult));
 
   const rawDefAmmoCost = Math.max(1, weaponDef.ammoCost);
   let tunedBaseAmmoCost =
@@ -607,7 +670,11 @@ export function computeModAttachPreview(
     if (d.meleeExtraAttack) highlights.push('EXTRA SLASH');
     if (d.meleeAutoAttack) highlights.push('AUTO MELEE');
     if (d.selfDamageImmune) highlights.push('BLAST IMMUNE');
-    if (d.elementImmune) highlights.push(`${d.elementImmune.toUpperCase()} IMMUNE`);
+    if (d.elementImmunes && d.elementImmunes.length > 1) {
+      highlights.push('ALL ELEMENT IMMUNE');
+    } else if (d.elementImmune) {
+      highlights.push(`${d.elementImmune.toUpperCase()} IMMUNE`);
+    }
     if (d.armorAdd) highlights.push(`+${d.armorAdd} ARMOR`);
     if (d.shieldAdd) highlights.push(`+${d.shieldAdd} SHIELD`);
     if (d.speedMult && d.speedMult !== 1) {

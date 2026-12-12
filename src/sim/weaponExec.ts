@@ -15,11 +15,12 @@ import type {
   WeaponInstance,
 } from '../contracts/index.js';
 import { getWeaponDef, weaponReflectsProjectiles } from '../data/index.js';
-import { sweepProjectileVsTilemap } from './collision.js';
-import { MAX_PROJECTILES, addCameraTrauma } from './combat.js';
+import { sweepProjectileVsTilemap, sweepSegmentVsCircle } from './collision.js';
+import { addCameraTrauma, reserveProjectileSlot } from './combat.js';
 import {
   computeEffectiveWeaponStats,
   getSkillEffectValue,
+  isMeleeWeaponDef,
   type EffectiveWeaponStats,
 } from './modGraph.js';
 import { chance, nextRange } from './rng.js';
@@ -179,7 +180,7 @@ function executeMeleeSlash(
     color,
   });
 
-  if (state.projectiles.length >= MAX_PROJECTILES) return;
+  if (!reserveProjectileSlot(state, 'critical')) return;
   const proj: ProjectileState = {
     id: state.nextEntityId++,
     owner: 'player',
@@ -259,10 +260,7 @@ function fireSingleVolley(
   }
 
   // Wall-safe muzzle offset computation
-  const isMelee =
-    def.class === 1 ||
-    def.damageType === 3 ||
-    (def.ammoType === 0 && def.projectileSpeed <= 3);
+  const isMelee = isMeleeWeaponDef(def);
   const rawOffset = isMelee
     ? Math.max(12, Math.min(26, (def.projectileOffset || 24) * 0.52))
     : Math.max(8, Math.min(26, def.projectileOffset || 14));
@@ -313,10 +311,23 @@ function fireSingleVolley(
 
   if (isMelee) {
     const canReflect = weaponReflectsProjectiles(def);
+    let slashOriginX = muzzleX;
+    let slashOriginY = muzzleY;
+    if (stats.teleportShot) {
+      const dx = aimWorldX - p.x;
+      const dy = aimWorldY - p.y;
+      const d = Math.hypot(dx, dy);
+      const clampedDist = Math.min(220, d);
+      const tx = d > 1 ? p.x + (dx / d) * clampedDist : muzzleX;
+      const ty = d > 1 ? p.y + (dy / d) * clampedDist : muzzleY;
+      const safe = findNearestWalkablePos(state.map, tx, ty);
+      slashOriginX = safe.x;
+      slashOriginY = safe.y;
+    }
     executeMeleeSlash(
       state,
-      muzzleX,
-      muzzleY,
+      slashOriginX,
+      slashOriginY,
       aimAngle,
       stats.damage,
       stats.projectileScale,
@@ -328,8 +339,8 @@ function fireSingleVolley(
     if (stats.meleeExtraAttack) {
       executeMeleeSlash(
         state,
-        muzzleX + cosA * 6,
-        muzzleY + sinA * 6,
+        slashOriginX + cosA * 6,
+        slashOriginY + sinA * 6,
         aimAngle + 0.25,
         stats.damage * 0.7,
         stats.projectileScale * 0.9,
@@ -343,6 +354,7 @@ function fireSingleVolley(
   } else {
     const count = stats.projectileAmount;
     const spreadRad = stats.projectileSpread * DEG_TO_RAD;
+    const projRadius = Math.max(2.5, Math.min(12, 3.8 * stats.projectileScale));
 
     // Teleporter mod warps shot origin near aimed world cursor within 220px
     let spawnBaseX = muzzleX;
@@ -357,13 +369,40 @@ function fireSingleVolley(
       const safe = findNearestWalkablePos(state.map, tx, ty);
       spawnBaseX = safe.x;
       spawnBaseY = safe.y;
+    } else {
+      // Point-blank barrel sweep: if a living enemy overlaps the segment from player
+      // center to muzzle tip, clamp spawn origin back to player-side contact so
+      // close-range shots never spawn behind touching enemies and whiff.
+      let minBarrelT = 1;
+      for (let ei = 0; ei < state.enemies.length; ei++) {
+        const enemy = state.enemies[ei];
+        if (enemy.hp <= 0 || enemy.aiState === 'phase_shift') continue;
+        const dotForward = (enemy.x - p.x) * cosA + (enemy.y - p.y) * sinA;
+        if (dotForward < -enemy.radius * 0.35) continue;
+        const barrelHit = sweepSegmentVsCircle(
+          p.x,
+          p.y,
+          spawnBaseX,
+          spawnBaseY,
+          enemy.x,
+          enemy.y,
+          projRadius + enemy.radius,
+        );
+        if (barrelHit && barrelHit.t < minBarrelT) {
+          minBarrelT = barrelHit.t;
+        }
+      }
+      if (minBarrelT < 1) {
+        const pullT = Math.max(0, minBarrelT);
+        spawnBaseX = p.x + (spawnBaseX - p.x) * pullT;
+        spawnBaseY = p.y + (spawnBaseY - p.y) * pullT;
+      }
     }
 
-    const projRadius = Math.max(2.5, Math.min(12, 3.8 * stats.projectileScale));
     const explosiveTier = stats.explosiveTier + (hasInnateExplosivePayload(def) ? 1 : 0);
 
     for (let i = 0; i < count; i++) {
-      if (state.projectiles.length >= MAX_PROJECTILES) break;
+      if (!reserveProjectileSlot(state, 'player')) break;
 
       let angleOffset = 0;
       if (def.spreadType === 1 && count > 1) {
@@ -475,7 +514,7 @@ function executeEmergencyGunButtBash(
     color: '#ffbe0b',
   });
 
-  if (state.projectiles.length >= MAX_PROJECTILES) return;
+  if (!reserveProjectileSlot(state, 'critical')) return;
   const proj: ProjectileState = {
     id: state.nextEntityId++,
     owner: 'player',
@@ -574,13 +613,19 @@ export function tryFireWeapon(
     }
   }
 
-  // Outcast fire-rate bonuses (Britta Metal Berserk, Gunilla Dual Wield Bullet Storm)
+  // Outcast fire-rate bonuses (Britta Metal Berserk, Gunilla Dual Wield, Stellan Counterattack)
   let outcastCdr = 1;
   if (p.outcastId === 'britta' && p.powerActiveTicks > 0) {
     outcastCdr *= 0.55;
   }
   if (p.outcastId === 'gunilla' && p.abilityActiveTicks > 0) {
     outcastCdr *= getSkillEffectValue(state.skillRanks, 'dual_wield_cooldown_mult', 0.92);
+  }
+  if (p.outcastId === 'stellan' && (p.counterattackTicks ?? 0) > 0) {
+    const counterCdr = getSkillEffectValue(state.skillRanks, 'counterattack_cdr', 0);
+    if (counterCdr > 0) {
+      outcastCdr *= Math.max(0.35, 1 - counterCdr);
+    }
   }
 
   weapon.cooldownTicks = Math.max(1, Math.round(stats.cooldown * windupMult * outcastCdr));
@@ -604,34 +649,68 @@ export function stepWeapons(
   const isDualWielding = p.outcastId === 'gunilla' && p.abilityActiveTicks > 0;
   const wantsFire = input.firePrimary || p.bufferedInput.fire > 0;
 
+  const consumeBurstFollowupAmmo = (
+    weapon: WeaponInstance,
+    def: WeaponDef,
+    stats: EffectiveWeaponStats,
+  ): boolean => {
+    if (def.ammoType === 0) return true;
+    if (p.outcastId === 'gunilla' && p.powerActiveTicks > 0) return true;
+    // Native burst shots are covered by the weapon's designed trigger-pull ammoCost;
+    // mod-added extra burst rounds pay fair per-volley ammo and stop cleanly when dry.
+    const nativeBurst = Math.max(1, Math.min(12, def.burstCount));
+    const shotIndexInBurst = stats.burstCount - weapon.burstRemaining;
+    if (shotIndexInBurst < nativeBurst) return true;
+    const perBurstCost = Math.max(1, Math.round(stats.ammoCost / nativeBurst));
+    if (p.ammo[def.ammoType] < perBurstCost) {
+      weapon.burstRemaining = 0;
+      return false;
+    }
+    if (!chance(state, stats.refundChance)) {
+      p.ammo[def.ammoType] = Math.max(0, p.ammo[def.ammoType] - perBurstCost);
+    }
+    return true;
+  };
+
   if (activeWeapon) {
     updateWeaponTimers(state, activeWeapon, wantsFire, input.reloadOrVentPressed);
 
     // Continue queued burst shots
+    let firedBurstThisTick = false;
     if (activeWeapon.burstRemaining > 0 && activeWeapon.burstTicks <= 0 && activeWeapon.overheatedLockTicks <= 0) {
       const def = getWeaponDef(activeWeapon.uniqueId);
       const stats = computeEffectiveWeaponStats(def, activeWeapon.mods, activeWeapon.golden, state.skillRanks);
-      activeWeapon.burstRemaining -= 1;
-      activeWeapon.burstTicks = stats.burstCooldown;
-      fireSingleVolley(state, activeWeapon, def, stats, p.aimAngle, input.aimWorldX, input.aimWorldY, false);
+      if (consumeBurstFollowupAmmo(activeWeapon, def, stats)) {
+        activeWeapon.burstRemaining -= 1;
+        activeWeapon.burstTicks = stats.burstCooldown;
+        fireSingleVolley(state, activeWeapon, def, stats, p.aimAngle, input.aimWorldX, input.aimWorldY, false);
+        firedBurstThisTick = true;
+        if (activeWeapon.burstRemaining === 0 && activeWeapon.cooldownTicks < stats.burstCooldown) {
+          activeWeapon.cooldownTicks = stats.burstCooldown;
+        }
+      }
     }
 
     // Trigger primary attack
     if (wantsFire) {
-      const activeDef = getWeaponDef(activeWeapon.uniqueId);
-      const canMirrorDualWield =
-        activeDef.ammoType === 0 ||
-        (p.outcastId === 'gunilla' && p.powerActiveTicks > 0) ||
-        p.ammo[activeDef.ammoType] >= activeStats.ammoCost;
-      if (tryFireWeapon(state, activeWeapon, p.aimAngle, input.aimWorldX, input.aimWorldY)) {
-        p.bufferedInput.fire = 0;
-        // Gunilla Dual Wield: mirror burst if no offhand equipped and primary had ammo
-        if (isDualWielding && !offhandWeapon && canMirrorDualWield) {
-          fireSingleVolley(state, activeWeapon, activeDef, activeStats, p.aimAngle + 0.06, input.aimWorldX, input.aimWorldY, true);
+      if (!firedBurstThisTick) {
+        const activeDef = getWeaponDef(activeWeapon.uniqueId);
+        const canMirrorDualWield =
+          activeDef.ammoType === 0 ||
+          (p.outcastId === 'gunilla' && p.powerActiveTicks > 0) ||
+          p.ammo[activeDef.ammoType] >= activeStats.ammoCost;
+        if (tryFireWeapon(state, activeWeapon, p.aimAngle, input.aimWorldX, input.aimWorldY)) {
+          p.bufferedInput.fire = 0;
+          // Gunilla Dual Wield: mirror burst if no offhand equipped and primary had ammo
+          if (isDualWielding && !offhandWeapon && canMirrorDualWield) {
+            fireSingleVolley(state, activeWeapon, activeDef, activeStats, p.aimAngle + 0.06, input.aimWorldX, input.aimWorldY, true);
+          }
         }
       }
-    } else if (activeStats.meleeAutoAttack && activeWeapon.cooldownTicks <= 0) {
-      // Automatic Melee Rig: swings automatically when an enemy enters close range
+    } else if (!firedBurstThisTick && activeStats.meleeAutoAttack && activeWeapon.cooldownTicks <= 0) {
+      // Automatic Melee Rig: swings automatically when an enemy enters close range.
+      // On melee weapons swings the weapon; on ranged weapons fires a zero-ammo servo blade cleave
+      // so equipping Auto Melee on a gun never wastes ranged ammo without player input.
       let nearest: { x: number; y: number } | null = null;
       let bestDSq = 58 * 58;
       for (let i = 0; i < state.enemies.length; i++) {
@@ -644,8 +723,26 @@ export function stepWeapons(
         }
       }
       if (nearest) {
+        const activeDef = getWeaponDef(activeWeapon.uniqueId);
+        const activeIsMelee = isMeleeWeaponDef(activeDef);
         const autoAngle = Math.atan2(nearest.y - p.y, nearest.x - p.x);
-        tryFireWeapon(state, activeWeapon, autoAngle, nearest.x, nearest.y);
+        if (activeIsMelee) {
+          tryFireWeapon(state, activeWeapon, autoAngle, nearest.x, nearest.y);
+        } else {
+          activeWeapon.cooldownTicks = Math.max(16, Math.min(24, Math.round(activeStats.cooldown)));
+          executeMeleeSlash(
+            state,
+            p.x + Math.cos(autoAngle) * 16,
+            p.y + Math.sin(autoAngle) * 16,
+            autoAngle,
+            Math.max(14, activeStats.damage * 0.65),
+            0.8,
+            activeStats,
+            activeDef.uniqueId,
+            '#f77f00',
+            false,
+          );
+        }
       }
     }
   }
@@ -653,14 +750,21 @@ export function stepWeapons(
   if (offhandWeapon) {
     updateWeaponTimers(state, offhandWeapon, isDualWielding && wantsFire, input.reloadOrVentPressed);
     if (isDualWielding) {
+      let offhandBurstFiredThisTick = false;
       if (offhandWeapon.burstRemaining > 0 && offhandWeapon.burstTicks <= 0 && offhandWeapon.overheatedLockTicks <= 0) {
         const def = getWeaponDef(offhandWeapon.uniqueId);
         const stats = computeEffectiveWeaponStats(def, offhandWeapon.mods, offhandWeapon.golden, state.skillRanks);
-        offhandWeapon.burstRemaining -= 1;
-        offhandWeapon.burstTicks = stats.burstCooldown;
-        fireSingleVolley(state, offhandWeapon, def, stats, p.aimAngle, input.aimWorldX, input.aimWorldY, true);
+        if (consumeBurstFollowupAmmo(offhandWeapon, def, stats)) {
+          offhandWeapon.burstRemaining -= 1;
+          offhandWeapon.burstTicks = stats.burstCooldown;
+          fireSingleVolley(state, offhandWeapon, def, stats, p.aimAngle, input.aimWorldX, input.aimWorldY, true);
+          offhandBurstFiredThisTick = true;
+          if (offhandWeapon.burstRemaining === 0 && offhandWeapon.cooldownTicks < stats.burstCooldown) {
+            offhandWeapon.cooldownTicks = stats.burstCooldown;
+          }
+        }
       }
-      if (wantsFire) {
+      if (wantsFire && !offhandBurstFiredThisTick) {
         tryFireWeapon(state, offhandWeapon, p.aimAngle, input.aimWorldX, input.aimWorldY, {
           isOffhand: true,
         });

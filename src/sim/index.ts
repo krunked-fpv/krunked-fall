@@ -60,6 +60,7 @@ export {
 
 export {
   BASE_WEAPON_MOD_LIMIT,
+  isMeleeWeaponDef,
   getSkillEffectValue,
   getWeaponModLimit,
   computeRunModifiers,
@@ -93,10 +94,12 @@ export {
 
 export {
   MAX_PROJECTILES,
+  MAX_PLAYER_RANGED_PROJECTILES,
   MAX_ENEMIES,
   MAX_PICKUPS,
   FLOOR_INTERACT_RADIUS,
   MOD_DETACH_HOLD_TICKS,
+  reserveProjectileSlot,
   createEmptyStatus,
   addCameraTrauma,
   triggerHitstop,

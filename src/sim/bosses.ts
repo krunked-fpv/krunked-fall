@@ -17,14 +17,15 @@ import { getBossDef, getWeaponDef } from '../data/index.js';
 import { resolveCircleVsTilemap } from './collision.js';
 import {
   MAX_ENEMIES,
-  MAX_PROJECTILES,
   addCameraTrauma,
   applyDamageToPlayer,
   createEnemyState,
   emitLokiComment,
+  grantPlayerXp,
   markNodeCleared,
   pickRandomModForNode,
   pickRandomWeaponForNode,
+  reserveProjectileSlot,
   spawnPickup,
   triggerExplosion,
   triggerHitstop,
@@ -131,6 +132,14 @@ function pickSafeBossBlinkPos(
   return best;
 }
 
+function getBossLoopDamageMult(loopCount: number): number {
+  return 1 + Math.min(4, Math.max(0, loopCount)) * 0.15;
+}
+
+function getBossFreezeThreshold(loopCount: number): number {
+  return Math.round(BOSS_FREEZE_THRESHOLD_TICKS * (1 + Math.min(3, Math.max(0, loopCount)) * 0.15));
+}
+
 function getBossProjectileBaseSpeed(act: number, phase2: boolean): number {
   if (act <= 1) return phase2 ? 4.4 : 3.7;
   if (act === 2) return phase2 ? 4.8 : 4.1;
@@ -153,6 +162,7 @@ function spawnKrunkedFlameLane(
   if (bh.flameLanes.length >= MAX_BOSS_FLAME_LANES) {
     bh.flameLanes.shift();
   }
+  const dmgScale = getBossLoopDamageMult(state.loopCount);
   bh.flameLanes.push({
     id: state.nextEntityId++,
     x0: a.x,
@@ -162,7 +172,7 @@ function spawnKrunkedFlameLane(
     halfWidth: phase === 2 ? 8 : 7,
     lifeTicks,
     maxLifeTicks: lifeTicks,
-    damage: phase === 2 ? 16 : 12,
+    damage: Math.round((phase === 2 ? 16 : 12) * dmgScale),
     color,
   });
   state.events.push({
@@ -207,6 +217,7 @@ function spawnKrunkedArtilleryCluster(
     if (bh.strikes.length >= MAX_BOSS_ARTILLERY_STRIKES) {
       bh.strikes.shift();
     }
+    const strikeDmg = Math.round((phase === 2 ? 26 : 20) * getBossLoopDamageMult(state.loopCount));
     bh.strikes.push({
       id: state.nextEntityId++,
       x: clamped.x,
@@ -214,7 +225,7 @@ function spawnKrunkedArtilleryCluster(
       radius,
       ticksLeft: delayTicks,
       maxTicks: delayTicks,
-      damage: phase === 2 ? 26 : 20,
+      damage: strikeDmg,
       color,
     });
     state.events.push({
@@ -251,6 +262,7 @@ function spawnKrunkedSweepingBeam(
     if (bh.beams.length >= MAX_BOSS_SWEEPING_BEAMS) {
       bh.beams.shift();
     }
+    const beamDmg = Math.round((phase === 2 ? 24 : 18) * getBossLoopDamageMult(state.loopCount));
     bh.beams.push({
       id: state.nextEntityId++,
       originX: boss.x,
@@ -261,7 +273,7 @@ function spawnKrunkedSweepingBeam(
       halfWidth,
       lifeTicks,
       maxLifeTicks: lifeTicks,
-      damage: phase === 2 ? 24 : 18,
+      damage: beamDmg,
       color,
       phase2: phase === 2,
     });
@@ -516,7 +528,7 @@ function fireBossProjectile(
     bouncesLeft?: number;
   } = {},
 ): void {
-  if (state.projectiles.length >= MAX_PROJECTILES) return;
+  if (!reserveProjectileSlot(state, 'enemy')) return;
   const proj: ProjectileState = {
     id: state.nextEntityId++,
     owner: 'enemy',
@@ -596,7 +608,7 @@ export function spawnBossById(state: SimState, bossId: BossId): EnemyState {
   state.enemies.push(boss);
   state.activeBossId = bossId;
   state.map.exitUnlocked = false;
-  resetFreezeStorm(state, BOSS_FREEZE_THRESHOLD_TICKS);
+  resetFreezeStorm(state, getBossFreezeThreshold(state.loopCount));
   if (state.screenMode !== 'combat') {
     state.screenMode = 'combat';
   }
@@ -661,7 +673,7 @@ export function transitionBossToPhase2(state: SimState, boss: EnemyState): void 
   // Clear incoming enemy projectiles, prior boss hazards, and reset Phase 2 Fimbulwinter window
   state.projectiles = state.projectiles.filter((pr) => pr.owner === 'player');
   clearBossHazards(state);
-  resetFreezeStorm(state, BOSS_FREEZE_THRESHOLD_TICKS);
+  resetFreezeStorm(state, getBossFreezeThreshold(state.loopCount));
 
   if (boss.bossId === 'krunked') {
     const midX = state.map.width * state.map.tileSize * 0.5;
@@ -879,6 +891,14 @@ export function onBossDefeated(state: SimState, boss: EnemyState): void {
   spawnPickup(state, 'hp', boss.x + 10, boss.y + 22, { value: 35, vx: 0.9, vy: 1.8 });
 
   if (bossId === 'krunked') {
+    // Credit Krunked's victory bounty immediately so entering Loop Mode preserves gold & XP
+    // even though Victory CRT opens right after Corrupted Krunked falls.
+    const finaleGold = goldCount * (18 + bossDef.act * 9);
+    const finaleXp = xpCount * (18 + bossDef.act * 8);
+    state.player.gold += finaleGold;
+    state.runStats.goldCollected = (state.runStats.goldCollected ?? 0) + finaleGold;
+    state.runStats.score += finaleGold * 2;
+    grantPlayerXp(state, finaleXp);
     emitLokiComment(state, 'krunked_defeat');
     state.screenMode = 'victory';
   } else {
@@ -941,7 +961,8 @@ function executeBossPattern(
 ): void {
   const p = state.player;
   const p2 = boss.bossPhase === 2;
-  const baseDmg = p2 ? 22 + (state.act * 3) : 16 + (state.act * 2);
+  const loopDmgScale = getBossLoopDamageMult(state.loopCount);
+  const baseDmg = Math.round((p2 ? 22 + state.act * 3 : 16 + state.act * 2) * loopDmgScale);
   const baseSpd = getBossProjectileBaseSpeed(state.act, p2);
   let aimAngle = Math.atan2(p.y - boss.y, p.x - boss.x);
   if (boss.bossId === 'krunked') {
@@ -1254,7 +1275,7 @@ export function stepBossAI(state: SimState, boss: EnemyState): void {
 
     // Contact collision with player during charge
     if (Math.hypot(p.x - boss.x, p.y - boss.y) <= boss.radius + p.radius) {
-      applyDamageToPlayer(state, p2 ? 32 : 24, boss.x, boss.y, 'none', {
+      applyDamageToPlayer(state, Math.round((p2 ? 32 : 24) * getBossLoopDamageMult(state.loopCount)), boss.x, boss.y, 'none', {
         defId: boss.defId,
         bossId: boss.bossId,
         name: p2 ? bossDef.phase2Name : bossDef.phase1Name,
@@ -1327,7 +1348,7 @@ export function stepBossAI(state: SimState, boss: EnemyState): void {
 
   // Contact damage
   if (Math.hypot(p.x - boss.x, p.y - boss.y) <= boss.radius + p.radius) {
-    applyDamageToPlayer(state, p2 ? 28 : 20, boss.x, boss.y, 'none', {
+    applyDamageToPlayer(state, Math.round((p2 ? 28 : 20) * getBossLoopDamageMult(state.loopCount)), boss.x, boss.y, 'none', {
       defId: boss.defId,
       bossId: boss.bossId,
       name: p2 ? bossDef.phase2Name : bossDef.phase1Name,
