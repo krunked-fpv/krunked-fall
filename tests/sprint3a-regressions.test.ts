@@ -26,6 +26,7 @@ import {
   enterNode,
   equipWeaponByUniqueId,
   generateNodeMap,
+  hasLineOfSight,
   hashSimState,
   isExplosiveBarrelTile,
   isMeleeWeaponDef,
@@ -606,6 +607,53 @@ describe('Playtest Swarm Sprint 3A — All 8 Outcasts Ability, Physics & Barrel 
       expect(a.hash, `${nodeId}#${seed} deterministic replay`).toBe(b.hash);
       for (const id of a.mobileIds) {
         expect(a.reached.has(id), `${nodeId}#${seed} mobile straggler ${id} stayed trapped`).toBe(true);
+      }
+    }
+  });
+
+  it('[Seeds 91293, 91512, 91804, 91877] prevents 1-tile doorway flocking deadlocks and wide r>=9 corner-pinch oscillations during straggler hunt', () => {
+    const cases: Array<[string, number]> = [
+      ['act2_wildcity', 91293],
+      ['act3_lavaland', 91512],
+      ['act1_keep', 91804],
+      ['act2_mushroomcave', 91877],
+    ];
+
+    for (const [nodeId, seed] of cases) {
+      const runOnce = () => {
+        const s = createInitialSimState(seed, 'britta', 'original');
+        s.godMode = true;
+        enterNode(s, nodeId);
+        s.roomTransition = null;
+        s.enemies.sort(
+          (a, b) =>
+            Math.hypot(b.x - s.player.x, b.y - s.player.y) -
+            Math.hypot(a.x - s.player.x, a.y - s.player.y),
+        );
+        s.enemies = s.enemies.slice(0, Math.min(3, s.enemies.length));
+        const mobileIds = s.enemies
+          .filter((e) => getEnemyDef(e.defId).speed > 0.05)
+          .map((e) => e.id);
+        const engaged = new Set<number>();
+
+        for (let t = 0; t < 720; t++) {
+          stepSim(s, createNeutralInput());
+          drainSimEvents(s);
+          for (const e of s.enemies) {
+            const d = Math.hypot(e.x - s.player.x, e.y - s.player.y);
+            if (d < 160 || (d < 260 && hasLineOfSight(s.map, e.x, e.y, s.player.x, s.player.y))) {
+              engaged.add(e.id);
+            }
+          }
+        }
+        return { mobileIds, engaged, hash: hashSimState(s) };
+      };
+
+      const a = runOnce();
+      const b = runOnce();
+      expect(a.hash, `${nodeId}#${seed} deterministic replay`).toBe(b.hash);
+      for (const id of a.mobileIds) {
+        expect(a.engaged.has(id), `${nodeId}#${seed} mobile straggler ${id} deadlocked or snagged`).toBe(true);
       }
     }
   });

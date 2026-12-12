@@ -926,7 +926,7 @@ export function updateCompanions(state: SimState): void {
               worldToTile(goalX, ts),
               worldToTile(goalY, ts),
             );
-            const bfsDir = sampleBfsDirection(state.map, field, c.x, c.y);
+            const bfsDir = sampleBfsDirection(state.map, field, c.x, c.y, c.radius);
             if (bfsDir) {
               moveDx = bfsDir.dx;
               moveDy = bfsDir.dy;

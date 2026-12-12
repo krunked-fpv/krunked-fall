@@ -773,6 +773,7 @@ export function sampleBfsDirection(
   distField: Int16Array,
   fromX: number,
   fromY: number,
+  radius = 6,
 ): { dx: number; dy: number } | null {
   const { width, height, tiles, tileSize } = map;
   const tx = Math.max(1, Math.min(width - 2, worldToTile(fromX, tileSize)));
@@ -833,36 +834,54 @@ export function sampleBfsDirection(
 
   if (bestTx < 0) return null;
 
-  // Center-align laterally within the current tile before entering a flanked cardinal
-  // doorway/corner so circular movers (radius 6..7.5 inside 16px tiles) never snag shoulders.
+  // Center-align laterally within the current tile (and offset away from single-flank walls
+  // for wider r >= 8 movers) before entering a flanked cardinal doorway/corner so circular
+  // movers never snag shoulders or ping-pong on corners.
   const curCenterX = tileToWorldCenter(tx, tileSize);
   const curCenterY = tileToWorldCenter(ty, tileSize);
   const stepDx = bestTx - tx;
   const stepDy = bestTy - ty;
   let targetX = tileToWorldCenter(bestTx, tileSize);
   let targetY = tileToWorldCenter(bestTy, tileSize);
+  const extraClearance = Math.max(0, radius - tileSize * 0.5 + 1.5);
 
   if (stepDx === 0 && stepDy !== 0) {
-    const offX = fromX - curCenterX;
     const flankL = isBlockingForMover(getTileAt(map, bestTx - 1, bestTy), false);
     const flankR = isBlockingForMover(getTileAt(map, bestTx + 1, bestTy), false);
+    const desiredX =
+      flankL && !flankR && !isBlockingForMover(getTileAt(map, tx + 1, ty), false)
+        ? curCenterX + extraClearance
+        : flankR && !flankL && !isBlockingForMover(getTileAt(map, tx - 1, ty), false)
+          ? curCenterX - extraClearance
+          : curCenterX;
+    const offX = fromX - desiredX;
     if ((offX < -1.5 && flankL) || (offX > 1.5 && flankR)) {
-      targetX = curCenterX;
-      targetY = curCenterY;
-    } else if (Math.abs(offX) > 2.5 && (flankL || flankR)) {
-      targetX = curCenterX;
+      targetX = desiredX;
+      targetY = flankL && flankR ? fromY + stepDy * 1.5 : curCenterY;
+    } else if (Math.abs(offX) > 2.0 && (flankL || flankR)) {
+      targetX = desiredX;
       targetY = fromY + stepDy * 4;
+    } else if (extraClearance > 0 && flankL !== flankR) {
+      targetX = desiredX;
     }
   } else if (stepDy === 0 && stepDx !== 0) {
-    const offY = fromY - curCenterY;
     const flankU = isBlockingForMover(getTileAt(map, bestTx, bestTy - 1), false);
     const flankD = isBlockingForMover(getTileAt(map, bestTx, bestTy + 1), false);
+    const desiredY =
+      flankU && !flankD && !isBlockingForMover(getTileAt(map, tx, ty + 1), false)
+        ? curCenterY + extraClearance
+        : flankD && !flankU && !isBlockingForMover(getTileAt(map, tx, ty - 1), false)
+          ? curCenterY - extraClearance
+          : curCenterY;
+    const offY = fromY - desiredY;
     if ((offY < -1.5 && flankU) || (offY > 1.5 && flankD)) {
-      targetX = curCenterX;
-      targetY = curCenterY;
-    } else if (Math.abs(offY) > 2.5 && (flankU || flankD)) {
+      targetX = flankU && flankD ? fromX + stepDx * 1.5 : curCenterX;
+      targetY = desiredY;
+    } else if (Math.abs(offY) > 2.0 && (flankU || flankD)) {
       targetX = fromX + stepDx * 4;
-      targetY = curCenterY;
+      targetY = desiredY;
+    } else if (extraClearance > 0 && flankU !== flankD) {
+      targetY = desiredY;
     }
   }
 

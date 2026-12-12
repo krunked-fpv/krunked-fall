@@ -836,13 +836,13 @@ export function stepEnemies(state: SimState): void {
 
     // Straggler hunt BFS flow-field navigation: mobile stragglers (including fliers,
     // which still collide with rock walls) lacking LOS route cleanly around carved walls.
-    if (
+    const isBfsStraggler =
       stragglerHunt &&
       !p.isInvisible &&
       e.aiState === 'chase' &&
       moveSpeed > 0.05 &&
-      !hasLineOfSight(state.map, e.x, e.y, p.x, p.y)
-    ) {
+      !hasLineOfSight(state.map, e.x, e.y, p.x, p.y);
+    if (isBfsStraggler) {
       if (!stragglerDistField) {
         const ts = state.map.tileSize;
         stragglerDistField = computeBfsDistanceField(
@@ -851,7 +851,7 @@ export function stepEnemies(state: SimState): void {
           worldToTile(p.y, ts),
         );
       }
-      const bfsDir = sampleBfsDirection(state.map, stragglerDistField, e.x, e.y);
+      const bfsDir = sampleBfsDirection(state.map, stragglerDistField, e.x, e.y, e.radius);
       if (bfsDir) {
         const huntSpeed = Math.max(moveSpeed * 1.25, Math.min(2.2, moveSpeed + 0.35));
         desiredVx = bfsDir.dx * huntSpeed;
@@ -894,6 +894,10 @@ export function stepEnemies(state: SimState): void {
     if (def.speed <= 0.05) {
       sepX = 0;
       sepY = 0;
+    } else if (isBfsStraggler) {
+      // Soften flocking separation during BFS choke-point hunting so pairs file through 1-tile doorways cleanly
+      sepX *= 0.2;
+      sepY *= 0.2;
     }
 
     if (e.aiState === 'charge') {
@@ -943,7 +947,6 @@ export function stepEnemies(state: SimState): void {
         moveSpeed > 0.05 &&
         (res.hitX || res.hitY)
       ) {
-        const preSlipMoved = Math.hypot(res.x - e.prevX, res.y - e.prevY);
         // Nudge hunting stragglers around protruding destructible rock walls instead of nose-pressing flat faces
         const ts = state.map.tileSize;
         const tx = worldToTile(e.x, ts);
@@ -951,32 +954,68 @@ export function stepEnemies(state: SimState): void {
         let slideX = 0;
         let slideY = 0;
         if (res.hitX && Math.abs(e.vy) < moveSpeed * 0.45) {
-          const prefY = dy >= 0 ? 1 : -1;
+          const prefY =
+            Math.abs(desiredVy) > 0.12
+              ? desiredVy >= 0
+                ? 1
+                : -1
+              : res.hitTileY >= 0 && res.hitTileY !== ty
+                ? ty > res.hitTileY
+                  ? 1
+                  : -1
+                : dy >= 0
+                  ? 1
+                  : -1;
           const canPref = !isBlockingForMover(getTileAt(state.map, tx, ty + prefY), isFlier);
           const dirY = canPref ? prefY : -prefY;
           slideY = dirY * moveSpeed * 0.85;
         }
         if (res.hitY && Math.abs(e.vx) < moveSpeed * 0.45) {
-          const prefX = dx >= 0 ? 1 : -1;
+          const prefX =
+            Math.abs(desiredVx) > 0.12
+              ? desiredVx >= 0
+                ? 1
+                : -1
+              : res.hitTileX >= 0 && res.hitTileX !== tx
+                ? tx > res.hitTileX
+                  ? 1
+                  : -1
+                : dx >= 0
+                  ? 1
+                  : -1;
           const canPref = !isBlockingForMover(getTileAt(state.map, tx + prefX, ty), isFlier);
           const dirX = canPref ? prefX : -prefX;
           slideX = dirX * moveSpeed * 0.85;
         }
+        let slipHitTileX = -1;
+        let slipHitTileY = -1;
         if (slideX !== 0 || slideY !== 0) {
           const slip = resolveCircleVsTilemap(state.map, e.x, e.y, slideX, slideY, e.radius, isFlier);
           e.x = slip.x;
           e.y = slip.y;
           e.vx = slip.vx;
           e.vy = slip.vy;
+          slipHitTileX = slip.hitTileX;
+          slipHitTileY = slip.hitTileY;
         }
-        // If an oversized straggler (e.g. r >= 8) is still physically wedged by a destructible
-        // crate or 1-tile corner pinch while hunting, let it breach the blocking destructible tile.
-        if (
-          preSlipMoved < moveSpeed * 0.45 &&
-          res.hitTileX >= 0 &&
-          res.hitTileY >= 0
-        ) {
-          damageTile(state, res.hitTileX, res.hitTileY, 24);
+        // If an oversized straggler (e.g. r >= 8) makes negligible net forward progress along its
+        // intended path due to a destructible crate or 1-tile bottleneck, breach the blocking tile.
+        const desiredLen = Math.hypot(desiredVx, desiredVy);
+        const netForwardProg =
+          desiredLen > 1e-4
+            ? ((e.x - e.prevX) * desiredVx + (e.y - e.prevY) * desiredVy) / desiredLen
+            : Math.hypot(e.x - e.prevX, e.y - e.prevY);
+        if (netForwardProg < Math.max(moveSpeed, desiredLen) * 0.45) {
+          if (res.hitTileX >= 0 && res.hitTileY >= 0) {
+            damageTile(state, res.hitTileX, res.hitTileY, 24);
+          }
+          if (
+            slipHitTileX >= 0 &&
+            slipHitTileY >= 0 &&
+            (slipHitTileX !== res.hitTileX || slipHitTileY !== res.hitTileY)
+          ) {
+            damageTile(state, slipHitTileX, slipHitTileY, 24);
+          }
         }
       }
     }
