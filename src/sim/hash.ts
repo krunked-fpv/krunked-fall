@@ -69,6 +69,13 @@ function mixWeapon(h: number, w: WeaponInstance | null): number {
   h = mixU32(h, w.burstRemaining);
   h = mixU32(h, w.burstTicks);
   h = mixU32(h, w.kills);
+  h = mixFloat(h, w.chargeRatio ?? 0);
+  h = mixByte(h, w.wasFireHeld ? 1 : 0);
+  h = mixFloat(h, w.chargeAimAngle ?? 0);
+  h = mixU32(h, w.meleeEchoRemaining ?? 0);
+  h = mixU32(h, w.meleeEchoTicks ?? 0);
+  h = mixU32(h, w.meleeEchoStep ?? 0);
+  h = mixU32(h, w.grindFuelTick ?? 0);
   return h;
 }
 
@@ -229,6 +236,7 @@ export function hashSimState(state: SimState): string {
     h = mixU32(h, e.status.acidTicks);
     h = mixU32(h, e.status.radTicks);
     h = mixU32(h, e.status.shockTicks);
+    h = mixU32(h, e.status.snareTicks ?? 0);
   }
 
   // Projectiles
@@ -247,6 +255,14 @@ export function hashSimState(state: SimState): string {
     h = mixU32(h, pr.bouncesLeft);
     h = mixU32(h, pr.pierceLeft);
     h = mixByte(h, pr.selfDamageImmune ? 1 : 0);
+    h = mixString(h, pr.projKind ?? 'bullet');
+    h = mixFloat(h, pr.radius);
+    h = mixFloat(h, pr.z ?? 0);
+    h = mixFloat(h, pr.vz ?? 0);
+    h = mixU32(h, pr.mineArmTicks ?? 0);
+    h = mixByte(h, pr.boomerangReturning ? 1 : 0);
+    h = mixU32(h, pr.chainJumpCount ?? (pr.chainJump ? 1 : 0));
+    h = mixFloat(h, pr.orbitAngle ?? 0);
     const hitIds = pr.hitEnemyIds;
     if (hitIds && hitIds.length > 0) {
       h = mixU32(h, hitIds.length);
@@ -361,6 +377,63 @@ export function hashSimState(state: SimState): string {
       h = mixFloat(h, bm.angle);
       h = mixU32(h, bm.lifeTicks);
       h = mixByte(h, bm.phase2 ? 1 : 0);
+    }
+  } else {
+    h = mixU32(h, 0);
+  }
+
+  // Player weapon ground hazards & active beam trails
+  const wh = state.weaponHazards;
+  if (wh && wh.length > 0) {
+    h = mixU32(h, wh.length);
+    for (let i = 0; i < wh.length; i++) {
+      const hz = wh[i];
+      h = mixU32(h, hz.id);
+      h = mixString(h, hz.kind);
+      h = mixFloat(h, hz.x);
+      h = mixFloat(h, hz.y);
+      h = mixFloat(h, hz.radius);
+      h = mixU32(h, hz.lifeTicks);
+    }
+  } else {
+    h = mixU32(h, 0);
+  }
+  const wb = state.weaponBeams;
+  if (wb && wb.length > 0) {
+    h = mixU32(h, wb.length);
+    for (let i = 0; i < wb.length; i++) {
+      const bm = wb[i];
+      h = mixU32(h, bm.id);
+      h = mixU32(h, bm.lifeTicks);
+      h = mixU32(h, bm.segments.length);
+    }
+  } else {
+    h = mixU32(h, 0);
+  }
+  const wa = state.weaponLightningArcs;
+  if (wa && wa.length > 0) {
+    h = mixU32(h, wa.length);
+    for (let i = 0; i < wa.length; i++) {
+      const ar = wa[i];
+      h = mixU32(h, ar.id);
+      h = mixFloat(h, ar.x0);
+      h = mixFloat(h, ar.y0);
+      h = mixFloat(h, ar.x1);
+      h = mixFloat(h, ar.y1);
+      h = mixU32(h, ar.lifeTicks);
+    }
+  } else {
+    h = mixU32(h, 0);
+  }
+  const ww = state.weaponWarpFlashes;
+  if (ww && ww.length > 0) {
+    h = mixU32(h, ww.length);
+    for (let i = 0; i < ww.length; i++) {
+      const wf = ww[i];
+      h = mixU32(h, wf.id);
+      h = mixFloat(h, wf.toX);
+      h = mixFloat(h, wf.toY);
+      h = mixU32(h, wf.lifeTicks);
     }
   } else {
     h = mixU32(h, 0);

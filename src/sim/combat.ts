@@ -6,6 +6,7 @@
 
 import {
   TileKind,
+  type ActiveWeaponBeam,
   type AmmoType,
   type BossId,
   type ElementType,
@@ -17,6 +18,9 @@ import {
   type ProjectileState,
   type SimState,
   type StatusEffects,
+  type WeaponGroundHazard,
+  type WeaponLightningArc,
+  type WeaponWarpFlash,
 } from '../contracts/index.js';
 import {
   ENEMY_BY_ID,
@@ -44,7 +48,7 @@ import {
   recordShieldDamage,
   syncPlayerDerivedStats,
 } from './modGraph.js';
-import { chance, nextInt, nextRange, pick } from './rng.js';
+import { chance, nextFloat, nextInt, nextRange, pick } from './rng.js';
 import {
   EXPLOSIVE_BARREL_DAMAGE,
   EXPLOSIVE_BARREL_MAX_SELF_DAMAGE,
@@ -60,6 +64,10 @@ export const MAX_PROJECTILES = 300;
 export const MAX_PLAYER_RANGED_PROJECTILES = 210;
 export const MAX_ENEMIES = 64;
 export const MAX_PICKUPS = 96;
+export const MAX_WEAPON_HAZARDS = 32;
+export const MAX_WEAPON_BEAMS = 24;
+export const MAX_WEAPON_ARCS = 36;
+export const MAX_WEAPON_WARPS = 16;
 
 /**
  * Reserves a bounded slot in `state.projectiles` (strictly `<= MAX_PROJECTILES`)
@@ -145,7 +153,721 @@ export function createEmptyStatus(): StatusEffects {
     radTicks: 0,
     radTier: 0,
     shockTicks: 0,
+    snareTicks: 0,
   };
+}
+
+/**
+ * Spawns a bounded, deterministic player ground hazard puddle (fire/acid/cryo/rad)
+ * without polluting the 300-projectile cap. Merges overlapping puddles of the same
+ * kind within 14px to stay compact under sustained flamethrower/acid spray.
+ */
+export function spawnWeaponHazard(
+  state: SimState,
+  opts: {
+    kind: WeaponGroundHazard['kind'];
+    x: number;
+    y: number;
+    radius: number;
+    damage: number;
+    lifeTicks: number;
+    tickInterval?: number;
+    color?: string;
+  },
+): WeaponGroundHazard {
+  if (!state.weaponHazards) {
+    state.weaponHazards = [];
+  }
+  const list = state.weaponHazards;
+  const safe = findNearestWalkablePos(state.map, opts.x, opts.y);
+
+  // Merge/refresh nearby puddle of identical element so sustained spray stays bounded
+  for (let i = 0; i < list.length; i++) {
+    const hz = list[i];
+    if (hz.kind === opts.kind && hz.roomNodeId === state.currentNodeId) {
+      const d = Math.hypot(hz.x - safe.x, hz.y - safe.y);
+      if (d <= 14) {
+        hz.lifeTicks = Math.max(hz.lifeTicks, opts.lifeTicks);
+        hz.maxLifeTicks = Math.max(hz.maxLifeTicks, opts.lifeTicks);
+        hz.radius = Math.min(34, Math.max(hz.radius, opts.radius));
+        hz.damage = Math.max(hz.damage, opts.damage);
+        return hz;
+      }
+    }
+  }
+
+  if (list.length >= MAX_WEAPON_HAZARDS) {
+    list.shift();
+  }
+
+  const defaultColor =
+    opts.kind === 'fire'
+      ? '#ff6d00'
+      : opts.kind === 'acid'
+        ? '#70e000'
+        : opts.kind === 'cryo'
+          ? '#72efdd'
+          : '#b5e48c';
+
+  const hz: WeaponGroundHazard = {
+    id: state.nextEntityId++,
+    kind: opts.kind,
+    x: safe.x,
+    y: safe.y,
+    radius: Math.max(10, Math.min(34, opts.radius)),
+    damage: Math.max(2, opts.damage),
+    lifeTicks: Math.max(15, Math.round(opts.lifeTicks)),
+    maxLifeTicks: Math.max(15, Math.round(opts.lifeTicks)),
+    tickInterval: Math.max(6, Math.round(opts.tickInterval ?? 14)),
+    color: opts.color ?? defaultColor,
+    roomNodeId: state.currentNodeId,
+  };
+  list.push(hz);
+  return hz;
+}
+
+/**
+ * Records a bounded short-lived weapon beam for renderer core+bloom rendering and
+ * emits a matching `beam_fire` SimEvent.
+ */
+export function recordWeaponBeam(
+  state: SimState,
+  segments: Array<{ x0: number; y0: number; x1: number; y1: number }>,
+  width: number,
+  color: string,
+  lifeTicks = 6,
+  prismatic = false,
+): ActiveWeaponBeam {
+  if (!state.weaponBeams) {
+    state.weaponBeams = [];
+  }
+  const list = state.weaponBeams;
+  if (list.length >= MAX_WEAPON_BEAMS) {
+    list.shift();
+  }
+  const beam: ActiveWeaponBeam = {
+    id: state.nextEntityId++,
+    segments,
+    width,
+    color,
+    lifeTicks: Math.max(2, lifeTicks),
+    maxLifeTicks: Math.max(2, lifeTicks),
+    prismatic,
+    roomNodeId: state.currentNodeId,
+  };
+  list.push(beam);
+  return beam;
+}
+
+/**
+ * Records a bounded deterministic lightning arc segment on `state.weaponLightningArcs`
+ * so the renderer draws crisp jagged electric bolts smoothly across frames.
+ */
+export function recordWeaponLightningArc(
+  state: SimState,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  color = '#5ce1e6',
+  width = 2.2,
+  lifeTicks = 8,
+): WeaponLightningArc {
+  if (!state.weaponLightningArcs) {
+    state.weaponLightningArcs = [];
+  }
+  const list = state.weaponLightningArcs;
+  if (list.length >= MAX_WEAPON_ARCS) {
+    list.shift();
+  }
+  const arc: WeaponLightningArc = {
+    id: state.nextEntityId++,
+    x0,
+    y0,
+    x1,
+    y1,
+    width,
+    color,
+    lifeTicks: Math.max(2, lifeTicks),
+    maxLifeTicks: Math.max(2, lifeTicks),
+    roomNodeId: state.currentNodeId,
+  };
+  list.push(arc);
+  return arc;
+}
+
+/**
+ * Records a bounded teleporter warp flash pair on `state.weaponWarpFlashes`.
+ */
+export function recordWeaponWarpFlash(
+  state: SimState,
+  fromX: number,
+  fromY: number,
+  toX: number,
+  toY: number,
+  color = '#c77dff',
+  lifeTicks = 12,
+): WeaponWarpFlash {
+  if (!state.weaponWarpFlashes) {
+    state.weaponWarpFlashes = [];
+  }
+  const list = state.weaponWarpFlashes;
+  if (list.length >= MAX_WEAPON_WARPS) {
+    list.shift();
+  }
+  const flash: WeaponWarpFlash = {
+    id: state.nextEntityId++,
+    fromX,
+    fromY,
+    toX,
+    toY,
+    color,
+    lifeTicks: Math.max(3, lifeTicks),
+    maxLifeTicks: Math.max(3, lifeTicks),
+    roomNodeId: state.currentNodeId,
+  };
+  list.push(flash);
+  return flash;
+}
+
+/**
+ * Deterministically hops chain-lightning arcs across up to `maxJumps` nearby enemies
+ * starting from `(originX, originY)` without mutating or aborting the source slash/shot.
+ */
+export function triggerChainLightningArcs(
+  state: SimState,
+  originX: number,
+  originY: number,
+  baseDamage: number,
+  maxJumps: number,
+  opts: {
+    excludeIds?: number[];
+    range?: number;
+    color?: string;
+    lightningTier?: number;
+    weaponUniqueId?: number;
+    goldDropBonus?: boolean;
+    lifestealChance?: number;
+    onKillNovaElement?: ElementType;
+  } = {},
+): number {
+  const jumps = Math.max(0, Math.min(8, Math.floor(maxJumps)));
+  if (jumps <= 0) return 0;
+
+  const visited = new Set<number>(opts.excludeIds ?? []);
+  const maxRangeSq = (opts.range ?? 145) * (opts.range ?? 145);
+  const arcColor = opts.color ?? '#5ce1e6';
+  let curX = originX;
+  let curY = originY;
+  let hits = 0;
+
+  for (let hop = 0; hop < jumps; hop++) {
+    let nextTarget: EnemyState | null = null;
+    let bestDSq = maxRangeSq;
+    for (let k = 0; k < state.enemies.length; k++) {
+      const cand = state.enemies[k];
+      if (cand.hp <= 0 || cand.aiState === 'phase_shift' || visited.has(cand.id)) continue;
+      const dSq = (cand.x - curX) * (cand.x - curX) + (cand.y - curY) * (cand.y - curY);
+      if (dSq < bestDSq) {
+        bestDSq = dSq;
+        nextTarget = cand;
+      }
+    }
+    if (!nextTarget) break;
+
+    visited.add(nextTarget.id);
+    recordWeaponLightningArc(
+      state,
+      curX,
+      curY,
+      nextTarget.x,
+      nextTarget.y,
+      arcColor,
+      hop === 0 ? 2.2 : 1.7,
+      8,
+    );
+
+    const hopDmg = Math.max(2, baseDamage * Math.pow(0.84, hop + 1));
+    const dx = nextTarget.x - curX;
+    const dy = nextTarget.y - curY;
+    const len = Math.hypot(dx, dy) || 1;
+    applyDamageToEnemy(state, nextTarget, hopDmg, {
+      element: 'lightning',
+      dirX: dx / len,
+      dirY: dy / len,
+      knockback: 1.4,
+      fromProjectile: true,
+      lightningTier: Math.max(1, opts.lightningTier ?? 1),
+      lifestealChance: opts.lifestealChance,
+      goldDropBonus: opts.goldDropBonus,
+      weaponUniqueId: opts.weaponUniqueId,
+      onKillNovaElement: opts.onKillNovaElement,
+    });
+    hits += 1;
+    curX = nextTarget.x;
+    curY = nextTarget.y;
+  }
+
+  return hits;
+}
+
+/**
+ * Spawns deterministic non-recursive radial sub-munition shards/flak/splinters.
+ */
+export function spawnRadialSubmunitions(
+  state: SimState,
+  originX: number,
+  originY: number,
+  count: number,
+  opts: {
+    damage: number;
+    speed: number;
+    lifeTicks: number;
+    color: string;
+    spriteKey?: string;
+    scale?: number;
+    baseAngle?: number;
+    coneRad?: number;
+    bouncesLeft?: number;
+    pierceLeft?: number;
+    explosiveTier?: number;
+    burnTier?: number;
+    freezeTier?: number;
+    acidTier?: number;
+    radioactiveTier?: number;
+    lightningTier?: number;
+    weaponUniqueId?: number;
+    selfDamageImmune?: boolean;
+    goldDropBonus?: boolean;
+  },
+): number {
+  const safeCount = Math.max(1, Math.min(10, Math.round(count)));
+  let spawned = 0;
+  const cone = opts.coneRad ?? Math.PI * 2;
+  const startAngle =
+    opts.baseAngle !== undefined && cone < Math.PI * 1.99
+      ? opts.baseAngle - cone * 0.5
+      : opts.baseAngle ?? 0;
+
+  for (let i = 0; i < safeCount; i++) {
+    if (!reserveProjectileSlot(state, 'player')) break;
+    const ang =
+      cone >= Math.PI * 1.99
+        ? startAngle + (Math.PI * 2 * i) / safeCount
+        : safeCount === 1
+          ? opts.baseAngle ?? 0
+          : startAngle + (cone * i) / (safeCount - 1);
+    const spd = opts.speed;
+    const sc = opts.scale ?? 0.65;
+    const proj: ProjectileState = {
+      id: state.nextEntityId++,
+      owner: 'player',
+      weaponUniqueId: opts.weaponUniqueId,
+      x: originX + Math.cos(ang) * 3,
+      y: originY + Math.sin(ang) * 3,
+      prevX: originX,
+      prevY: originY,
+      vx: Math.cos(ang) * spd,
+      vy: Math.sin(ang) * spd,
+      radius: Math.max(2.2, 3.2 * sc),
+      damage: Math.max(2, opts.damage),
+      damageType: (opts.explosiveTier ?? 0) > 0 ? 1 : 0,
+      speed: spd,
+      lifeTicks: opts.lifeTicks,
+      maxLifeTicks: opts.lifeTicks,
+      scale: sc,
+      bouncesLeft: opts.bouncesLeft ?? 0,
+      pierceLeft: opts.pierceLeft ?? 0,
+      heatseekingRate: 0,
+      isMelee: false,
+      burnTier: opts.burnTier ?? 0,
+      freezeTier: opts.freezeTier ?? 0,
+      acidTier: opts.acidTier ?? 0,
+      explosiveTier: opts.explosiveTier ?? 0,
+      radioactiveTier: opts.radioactiveTier ?? 0,
+      lightningTier: opts.lightningTier ?? 0,
+      lifestealChance: 0,
+      chainJump: false,
+      chainJumpCount: 0,
+      ethereal: false,
+      teleportOwner: false,
+      goldDropBonus: Boolean(opts.goldDropBonus),
+      ragnarokNova: false,
+      selfDamageImmune: opts.selfDamageImmune,
+      isSubmunition: true,
+      projKind: 'bullet',
+      color: opts.color,
+      spriteKey: opts.spriteKey ?? 'proj_bullet',
+    };
+    state.projectiles.push(proj);
+    spawned += 1;
+  }
+  return spawned;
+}
+
+/**
+ * Fires a deterministic hitscan/tick raycast beam that reflects cleanly off walls
+ * when `bounces > 0`, pierces up to `pierce` enemies, triggers elemental/mod hooks,
+ * and records an `ActiveWeaponBeam` + `beam_fire` event.
+ */
+export function fireHitscanBeam(
+  state: SimState,
+  opts: {
+    x: number;
+    y: number;
+    angle: number;
+    maxRange: number;
+    damage: number;
+    width: number;
+    color: string;
+    bounces: number;
+    pierce: number;
+    ethereal: boolean;
+    prismatic?: boolean;
+    lifeTicks?: number;
+    weaponUniqueId?: number;
+    burnTier?: number;
+    freezeTier?: number;
+    acidTier?: number;
+    explosiveTier?: number;
+    radioactiveTier?: number;
+    lightningTier?: number;
+    lifestealChance?: number;
+    knockbackMult?: number;
+    critChanceBonus?: number;
+    critChainCount?: number;
+    chainJumpCount?: number;
+    splitOnHitCount?: number;
+    onKillNovaElement?: ElementType;
+    frostPuddleTrail?: boolean;
+    goldDropBonus?: boolean;
+    ragnarokNova?: boolean;
+    selfDamageImmune?: boolean;
+  },
+): number {
+  const segments: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
+  const hitEnemyIds = new Set<number>();
+  let curX = opts.x;
+  let curY = opts.y;
+  let dirX = Math.cos(opts.angle);
+  let dirY = Math.sin(opts.angle);
+  let remainingRange = Math.max(48, opts.maxRange);
+  let bouncesLeft = Math.max(0, Math.min(8, Math.floor(opts.bounces)));
+  let pierceLeft = Math.max(0, Math.floor(opts.pierce));
+  let totalHits = 0;
+
+  for (let seg = 0; seg <= 8 && remainingRange > 4; seg++) {
+    const endX = curX + dirX * remainingRange;
+    const endY = curY + dirY * remainingRange;
+    const wallHit = sweepProjectileVsTilemap(state.map, curX, curY, endX, endY, 0, opts.ethereal);
+    const segEndX = wallHit ? wallHit.x : endX;
+    const segEndY = wallHit ? wallHit.y : endY;
+    const maxEntityT = wallHit ? wallHit.t : 1.0;
+
+    // Collect intersected enemies in strict parametric order along this ray segment
+    const hits: Array<{ enemy: EnemyState; t: number; hx: number; hy: number }> = [];
+    for (let j = 0; j < state.enemies.length; j++) {
+      const e = state.enemies[j];
+      if (e.hp <= 0 || e.aiState === 'phase_shift' || hitEnemyIds.has(e.id)) continue;
+      const hit = sweepSegmentVsCircle(
+        curX,
+        curY,
+        endX,
+        endY,
+        e.x,
+        e.y,
+        Math.max(3, opts.width * 0.65) + e.radius,
+      );
+      if (hit && hit.t <= maxEntityT + 1e-6) {
+        hits.push({ enemy: e, t: hit.t, hx: hit.x, hy: hit.y });
+      }
+    }
+    if (hits.length > 1) {
+      hits.sort((a, b) => a.t - b.t);
+    }
+
+    let stoppedByEnemy = false;
+    let stopX = segEndX;
+    let stopY = segEndY;
+
+    for (let hIdx = 0; hIdx < hits.length; hIdx++) {
+      const h = hits[hIdx];
+      hitEnemyIds.add(h.enemy.id);
+      totalHits += 1;
+
+      state.events.push({
+        type: 'projectile_hit',
+        x: h.hx,
+        y: h.hy,
+        normalX: -dirX,
+        normalY: -dirY,
+        color: opts.color,
+        isWall: false,
+      });
+
+      applyDamageToEnemy(state, h.enemy, opts.damage, {
+        element: opts.lightningTier ? 'lightning' : opts.burnTier ? 'burn' : opts.freezeTier ? 'freeze' : opts.acidTier ? 'acid' : 'none',
+        dirX,
+        dirY,
+        knockback: 1.4 * (opts.knockbackMult ?? 1),
+        fromProjectile: true,
+        lifestealChance: opts.lifestealChance,
+        critChanceBonus: opts.critChanceBonus,
+        critChainCount: opts.critChainCount,
+        burnTier: opts.burnTier,
+        freezeTier: opts.freezeTier,
+        acidTier: opts.acidTier,
+        radioactiveTier: opts.radioactiveTier,
+        lightningTier: opts.lightningTier,
+        goldDropBonus: opts.goldDropBonus,
+        weaponUniqueId: opts.weaponUniqueId,
+        onKillNovaElement: opts.onKillNovaElement,
+      });
+
+      if ((opts.explosiveTier ?? 0) > 0 || opts.ragnarokNova) {
+        triggerExplosion(
+          state,
+          h.hx,
+          h.hy,
+          opts.ragnarokNova ? 64 : 32 + (opts.explosiveTier ?? 0) * 10,
+          opts.damage * (opts.ragnarokNova ? 1.1 : 0.65),
+          opts.ragnarokNova ? 'burn' : 'explosive',
+          'player',
+          Boolean(opts.selfDamageImmune),
+        );
+      }
+
+      if ((opts.chainJumpCount ?? 0) > 0) {
+        triggerChainLightningArcs(state, h.hx, h.hy, opts.damage, opts.chainJumpCount!, {
+          excludeIds: [h.enemy.id],
+          color: opts.color,
+          lightningTier: Math.max(1, opts.lightningTier ?? 1),
+          weaponUniqueId: opts.weaponUniqueId,
+          goldDropBonus: opts.goldDropBonus,
+          lifestealChance: opts.lifestealChance,
+          onKillNovaElement: opts.onKillNovaElement,
+        });
+      }
+
+      if ((opts.splitOnHitCount ?? 0) > 0) {
+        spawnRadialSubmunitions(state, h.hx, h.hy, opts.splitOnHitCount!, {
+          damage: opts.damage * 0.48,
+          speed: 10,
+          lifeTicks: 24,
+          color: opts.color,
+          spriteKey: 'proj_energy',
+          weaponUniqueId: opts.weaponUniqueId,
+          selfDamageImmune: opts.selfDamageImmune,
+        });
+      }
+
+      if (opts.frostPuddleTrail) {
+        spawnWeaponHazard(state, {
+          kind: 'cryo',
+          x: h.hx,
+          y: h.hy,
+          radius: 18,
+          damage: Math.max(3, opts.damage * 0.25),
+          lifeTicks: 110,
+        });
+      }
+
+      if (pierceLeft > 0) {
+        pierceLeft -= 1;
+      } else {
+        stoppedByEnemy = true;
+        stopX = h.hx;
+        stopY = h.hy;
+        break;
+      }
+    }
+
+    segments.push({ x0: curX, y0: curY, x1: stopX, y1: stopY });
+
+    if (stoppedByEnemy || !wallHit) {
+      break;
+    }
+
+    // Wall impact & bounce reflection!
+    state.events.push({
+      type: 'projectile_hit',
+      x: wallHit.x,
+      y: wallHit.y,
+      normalX: wallHit.normalX,
+      normalY: wallHit.normalY,
+      color: opts.color,
+      isWall: true,
+    });
+    damageTile(state, wallHit.tileX, wallHit.tileY, Math.max(8, opts.damage * 0.7));
+
+    if ((opts.explosiveTier ?? 0) > 0 || opts.ragnarokNova) {
+      triggerExplosion(
+        state,
+        wallHit.x,
+        wallHit.y,
+        opts.ragnarokNova ? 58 : 30 + (opts.explosiveTier ?? 0) * 10,
+        opts.damage * 0.7,
+        opts.ragnarokNova ? 'burn' : 'explosive',
+        'player',
+        Boolean(opts.selfDamageImmune),
+      );
+    }
+
+    if (bouncesLeft <= 0) break;
+    bouncesLeft -= 1;
+    const traveled = Math.hypot(wallHit.x - curX, wallHit.y - curY);
+    remainingRange -= traveled;
+    const dot = dirX * wallHit.normalX + dirY * wallHit.normalY;
+    dirX = dirX - 2 * dot * wallHit.normalX;
+    dirY = dirY - 2 * dot * wallHit.normalY;
+    const dLen = Math.hypot(dirX, dirY) || 1;
+    dirX /= dLen;
+    dirY /= dLen;
+    curX = wallHit.x + wallHit.normalX * 1.5;
+    curY = wallHit.y + wallHit.normalY * 1.5;
+  }
+
+  recordWeaponBeam(state, segments, opts.width, opts.color, opts.lifeTicks ?? 6, Boolean(opts.prismatic));
+  pruneDeadEnemies(state);
+  return totalHits;
+}
+
+/**
+ * Fires an instant Galvanizer / Storm Hammer forward chain-lightning zap that snaps
+ * onto the nearest target inside a forward cone (or crackles to wall/range) and hops
+ * across nearby foes with jagged cyan-white electric arc VFX.
+ */
+export function fireChainLightningZap(
+  state: SimState,
+  opts: {
+    x: number;
+    y: number;
+    angle: number;
+    range: number;
+    damage: number;
+    chainJumps: number;
+    lightningTier: number;
+    color?: string;
+    ethereal?: boolean;
+    weaponUniqueId?: number;
+    critChanceBonus?: number;
+    critChainCount?: number;
+    lifestealChance?: number;
+    goldDropBonus?: boolean;
+    onKillNovaElement?: ElementType;
+    burnTier?: number;
+    freezeTier?: number;
+    acidTier?: number;
+    radioactiveTier?: number;
+    explosiveTier?: number;
+    selfDamageImmune?: boolean;
+  },
+): number {
+  const color = opts.color ?? '#5ce1e6';
+  const maxRange = Math.max(80, opts.range);
+  const cosA = Math.cos(opts.angle);
+  const sinA = Math.sin(opts.angle);
+
+  // Pick nearest enemy inside generous forward arc (~±32°) with clear LOS
+  let firstTarget: EnemyState | null = null;
+  let bestScore = Infinity;
+  for (let i = 0; i < state.enemies.length; i++) {
+    const e = state.enemies[i];
+    if (e.hp <= 0 || e.aiState === 'phase_shift') continue;
+    const dx = e.x - opts.x;
+    const dy = e.y - opts.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxRange + e.radius) continue;
+    const ang = Math.atan2(dy, dx);
+    const angDiff = Math.abs(normalizeAngleDiff(ang, opts.angle));
+    if (angDiff > 0.56) continue;
+    if (!opts.ethereal && !hasLineOfSight(state.map, opts.x, opts.y, e.x, e.y)) continue;
+    const score = dist + angDiff * 70;
+    if (score < bestScore) {
+      bestScore = score;
+      firstTarget = e;
+    }
+  }
+
+  if (!firstTarget) {
+    // Crackle forward into empty space or wall so firing always feels visceral & electric
+    const endX = opts.x + cosA * maxRange;
+    const endY = opts.y + sinA * maxRange;
+    const wallHit = sweepProjectileVsTilemap(state.map, opts.x, opts.y, endX, endY, 0, Boolean(opts.ethereal));
+    const tx = wallHit ? wallHit.x : endX;
+    const ty = wallHit ? wallHit.y : endY;
+    recordWeaponLightningArc(state, opts.x, opts.y, tx, ty, color, 2.5, 8);
+    if (wallHit) {
+      damageTile(state, wallHit.tileX, wallHit.tileY, Math.max(8, opts.damage * 0.6));
+      state.events.push({
+        type: 'projectile_hit',
+        x: tx,
+        y: ty,
+        normalX: wallHit.normalX,
+        normalY: wallHit.normalY,
+        color,
+        isWall: true,
+      });
+    }
+    return 0;
+  }
+
+  recordWeaponLightningArc(state, opts.x, opts.y, firstTarget.x, firstTarget.y, color, 2.8, 9);
+
+  const dx = firstTarget.x - opts.x;
+  const dy = firstTarget.y - opts.y;
+  const len = Math.hypot(dx, dy) || 1;
+  applyDamageToEnemy(state, firstTarget, opts.damage, {
+    element: 'lightning',
+    dirX: dx / len,
+    dirY: dy / len,
+    knockback: 2.0,
+    fromProjectile: true,
+    lightningTier: Math.max(1, opts.lightningTier),
+    burnTier: opts.burnTier,
+    freezeTier: opts.freezeTier,
+    acidTier: opts.acidTier,
+    radioactiveTier: opts.radioactiveTier,
+    critChanceBonus: opts.critChanceBonus,
+    critChainCount: opts.critChainCount,
+    lifestealChance: opts.lifestealChance,
+    goldDropBonus: opts.goldDropBonus,
+    weaponUniqueId: opts.weaponUniqueId,
+    onKillNovaElement: opts.onKillNovaElement,
+  });
+
+  if ((opts.explosiveTier ?? 0) > 0) {
+    triggerExplosion(
+      state,
+      firstTarget.x,
+      firstTarget.y,
+      30 + opts.explosiveTier! * 10,
+      opts.damage * 0.65,
+      'lightning',
+      'player',
+      Boolean(opts.selfDamageImmune),
+    );
+  }
+
+  const chained = triggerChainLightningArcs(
+    state,
+    firstTarget.x,
+    firstTarget.y,
+    opts.damage,
+    opts.chainJumps,
+    {
+      excludeIds: [firstTarget.id],
+      range: 145,
+      color,
+      lightningTier: Math.max(1, opts.lightningTier),
+      weaponUniqueId: opts.weaponUniqueId,
+      goldDropBonus: opts.goldDropBonus,
+      lifestealChance: opts.lifestealChance,
+      onKillNovaElement: opts.onKillNovaElement,
+    },
+  );
+  pruneDeadEnemies(state);
+  return 1 + chained;
 }
 
 export function addCameraTrauma(
@@ -383,25 +1105,49 @@ export function pickRandomModForNode(state: SimState): string {
   const node = getOverworldNode(state.currentNodeId);
   const runMods = computeRunModifiers(state.activeModifiers);
   const connoisseur = getSkillEffectValue(state.skillRanks, 'loot_quality_bonus', 0);
-  const bonusQuality = runMods.dropQualityBonus + connoisseur;
-  const maxTier =
-    node.act >= 3 || state.loopCount > 0 || bonusQuality >= 0.45
-      ? 3
-      : node.act >= 2
-        ? 3
-        : 2;
-  const pool = MODS.filter((m) => m.tier <= maxTier);
-  let chosen = pool.length > 0 ? pick(state, pool) : pick(state, MODS);
-  if (bonusQuality > 0 && chance(state, Math.min(0.9, bonusQuality * 1.4))) {
-    const elevatedPool = MODS.filter((m) => m.tier <= Math.min(3, maxTier + 1));
-    if (elevatedPool.length > 0) {
-      const candidate = pick(state, elevatedPool);
-      if (candidate.tier >= chosen.tier) {
-        chosen = candidate;
-      }
-    }
+  const bonusQuality = Math.max(0, runMods.dropQualityBonus + connoisseur);
+
+  // Act & Loop weighted tier probabilities (strictly escalating Act 1 -> Act 2 -> Act 3 -> Loop 1+)
+  let w1: number;
+  let w2: number;
+  let w3: number;
+  if (state.loopCount >= 2) {
+    w1 = 0.0;
+    w2 = 0.2;
+    w3 = 0.8;
+  } else if (state.loopCount === 1) {
+    w1 = 0.03;
+    w2 = 0.27;
+    w3 = 0.7;
+  } else if (node.act >= 3) {
+    w1 = 0.08;
+    w2 = 0.4;
+    w3 = 0.52;
+  } else if (node.act === 2) {
+    w1 = 0.22;
+    w2 = 0.52;
+    w3 = 0.26;
+  } else {
+    w1 = 0.5;
+    w2 = 0.42;
+    w3 = 0.08;
   }
-  return chosen.id;
+
+  // Shift tier probability smoothly upward with Connoisseur / Run Modifier drop quality bonuses
+  if (bonusQuality > 0) {
+    const shiftFromT1 = Math.min(w1, bonusQuality * 0.45);
+    const shiftToT3 = Math.min(w2 + shiftFromT1, bonusQuality * 0.38);
+    w1 -= shiftFromT1;
+    w2 = Math.max(0.05, w2 + shiftFromT1 - shiftToT3);
+    w3 += shiftToT3;
+  }
+
+  const total = w1 + w2 + w3;
+  const roll = nextFloat(state) * total;
+  const targetTier: 1 | 2 | 3 = roll < w1 ? 1 : roll < w1 + w2 ? 2 : 3;
+
+  const tierPool = MODS.filter((m) => m.tier === targetTier);
+  return (tierPool.length > 0 ? pick(state, tierPool) : pick(state, MODS)).id;
 }
 
 export function grantPlayerXp(state: SimState, amount: number): void {
@@ -449,6 +1195,12 @@ export interface EnemyDamageOpts {
   lightningTier?: number;
   goldDropBonus?: boolean;
   weaponUniqueId?: number;
+  meleeArmorPierce?: number;
+  meleePowerChargeBonus?: number;
+  snareTicksOnHit?: number;
+  critChainCount?: number;
+  onKillNovaElement?: ElementType;
+  fromKillNova?: boolean;
 }
 
 function resolvePrimaryElement(opts: EnemyDamageOpts): ElementType {
@@ -482,8 +1234,10 @@ export function applyDamageToEnemy(
     dmg *= 0.6;
   }
 
-  // Acid armor shred: increases incoming damage by 25% and ignores armor
-  const effectiveArmor = enemy.status.acidTicks > 0 ? 0 : enemy.armor;
+  // Acid armor shred: increases incoming damage by 25% and ignores armor;
+  // melee armor-pierce mods also shred enemy armor cleanly.
+  const piercedArmor = Math.max(0, enemy.armor - (opts.meleeArmorPierce ?? 0));
+  const effectiveArmor = enemy.status.acidTicks > 0 ? 0 : piercedArmor;
   if (enemy.status.acidTicks > 0) {
     dmg *= 1.25;
   }
@@ -695,7 +1449,8 @@ export function applyDamageToEnemy(
   // Build Power ultimate charge (keep boss-reflected orbs modest so deflecting a ring cannot loop ultimates)
   if (p.powerActiveTicks <= 0) {
     const chargeMult = isBossReflected ? 0.04 : 0.14;
-    const chargeGain = Math.max(1, finalDamage * chargeMult);
+    const meleeChargeBonus = opts.isMelee ? (opts.meleePowerChargeBonus ?? 0) : 0;
+    const chargeGain = Math.max(1, finalDamage * chargeMult) + meleeChargeBonus;
     p.powerCharge = Math.min(p.powerChargeRequired, p.powerCharge + chargeGain);
   }
 
@@ -778,6 +1533,22 @@ export function applyDamageToEnemy(
   if ((opts.lightningTier ?? 0) > 0 && def.elementResist !== 'lightning') {
     enemy.status.shockTicks = Math.max(enemy.status.shockTicks, 45 + opts.lightningTier! * 20);
   }
+  if ((opts.snareTicksOnHit ?? 0) > 0) {
+    enemy.status.snareTicks = Math.max(enemy.status.snareTicks ?? 0, opts.snareTicksOnHit!);
+  }
+
+  // Crit-lightning arc transformer (mod_scope / mod_hyperfunnel / mod_bloodrune)
+  if (isCrit && (opts.critChainCount ?? 0) > 0 && !opts.fromKillNova) {
+    triggerChainLightningArcs(state, enemy.x, enemy.y, finalDamage * 0.58, opts.critChainCount!, {
+      excludeIds: [enemy.id],
+      range: 140,
+      color: '#ffd166',
+      lightningTier: Math.max(1, opts.lightningTier ?? 1),
+      weaponUniqueId: opts.weaponUniqueId,
+      goldDropBonus: opts.goldDropBonus,
+      lifestealChance: opts.lifestealChance,
+    });
+  }
 
   const hitBloodColor = resolveEnemyBloodColor(def);
   state.events.push({
@@ -838,6 +1609,53 @@ export function applyDamageToEnemy(
 
   // Handle death or Boss Phase 1 -> Phase 2 transition
   if (enemy.hp <= 0) {
+    // On-kill elemental nova transformer (mod_firerune, mod_icerune, mod_acidrune, mod_radioactive)
+    if (!opts.fromKillNova && opts.onKillNovaElement && opts.onKillNovaElement !== 'none') {
+      const novaEl = opts.onKillNovaElement;
+      const novaRadius = 60;
+      const novaDmg = Math.max(18, Math.round(finalDamage * 0.72));
+      state.events.push({
+        type: 'explosion',
+        x: enemy.x,
+        y: enemy.y,
+        radius: novaRadius,
+        element: novaEl,
+        intensity: 0.9,
+      });
+      if (novaEl === 'burn' || novaEl === 'acid' || novaEl === 'freeze' || novaEl === 'radioactive') {
+        spawnWeaponHazard(state, {
+          kind: novaEl === 'burn' ? 'fire' : novaEl === 'freeze' ? 'cryo' : novaEl === 'acid' ? 'acid' : 'rad',
+          x: enemy.x,
+          y: enemy.y,
+          radius: 24,
+          damage: Math.max(4, Math.round(novaDmg * 0.25)),
+          lifeTicks: 150,
+        });
+      }
+      for (let ni = 0; ni < state.enemies.length; ni++) {
+        const other = state.enemies[ni];
+        if (other.id === enemy.id || other.hp <= 0) continue;
+        const ndx = other.x - enemy.x;
+        const ndy = other.y - enemy.y;
+        const nd = Math.hypot(ndx, ndy);
+        if (nd <= novaRadius + other.radius) {
+          const nlen = nd || 1;
+          applyDamageToEnemy(state, other, novaDmg, {
+            element: novaEl,
+            dirX: ndx / nlen,
+            dirY: ndy / nlen,
+            knockback: 2.4,
+            burnTier: novaEl === 'burn' ? 2 : 0,
+            freezeTier: novaEl === 'freeze' ? 2 : 0,
+            acidTier: novaEl === 'acid' ? 2 : 0,
+            radioactiveTier: novaEl === 'radioactive' ? 2 : 0,
+            lightningTier: novaEl === 'lightning' ? 2 : 0,
+            fromKillNova: true,
+          });
+        }
+      }
+    }
+
     if (enemy.isBoss && enemy.bossPhase === 1 && enemy.bossId) {
       transitionBossToPhase2(state, enemy);
     } else {
@@ -1091,16 +1909,17 @@ export function applyDamageToPlayer(
     return false;
   }
 
-  // Elemental immunity check from equipped weapon mods
+  // Elemental immunity & Cursed Glass-Cannon risk multiplier from equipped weapon mods
   const activeWeapon = p.weapons[p.activeSlot];
-  if (activeWeapon && element !== 'none') {
+  let cursedIncomingMult = 1;
+  if (activeWeapon) {
     const stats = computeEffectiveWeaponStats(
       getWeaponDef(activeWeapon.uniqueId),
       activeWeapon.mods,
       activeWeapon.golden,
       state.skillRanks,
     );
-    if (stats.elementImmunities.includes(element)) {
+    if (element !== 'none' && stats.elementImmunities.includes(element)) {
       state.events.push({
         type: 'floating_text',
         x: p.x,
@@ -1110,9 +1929,10 @@ export function applyDamageToPlayer(
       });
       return false;
     }
+    cursedIncomingMult = stats.cursedGlassMult;
   }
 
-  let remaining = Math.max(1, Math.round(rawDamage - p.armor));
+  let remaining = Math.max(1, Math.round(rawDamage * cursedIncomingMult - p.armor));
 
   // Absorb with regenerative energy shield first
   if (p.shield > 0) {
@@ -1388,7 +2208,8 @@ function reflectEnemyProjectilesWithMelee(state: SimState): void {
       const cosR = Math.cos(redirectAngle);
       const sinR = Math.sin(redirectAngle);
       const curSpeed = Math.hypot(ep.vx, ep.vy) || ep.speed || 4;
-      const nextSpeed = Math.max(7.5, Math.min(22, curSpeed * 1.45));
+      const reflectSpdMult = slash.meleeReflectSpeedMult ?? 1;
+      const nextSpeed = Math.max(7.5, Math.min(26, curSpeed * 1.45 * reflectSpdMult));
 
       ep.owner = 'player';
       ep.speed = nextSpeed;
@@ -1400,7 +2221,9 @@ function reflectEnemyProjectilesWithMelee(state: SimState): void {
       ep.prevY = hit.y;
       ep.damage = Math.max(22, Math.round(ep.damage * MELEE_DEFLECT_DAMAGE_MULT));
       ep.isDeflected = true;
-      ep.lifeTicks = Math.max(ep.lifeTicks, 75);
+      ep.bouncesLeft = Math.max(ep.bouncesLeft, slash.meleeReflectBounceAdd ?? 0);
+      ep.heatseekingRate = Math.max(ep.heatseekingRate, slash.heatseekingRate);
+      ep.lifeTicks = Math.max(ep.lifeTicks, 75 + (slash.meleeReflectBounceAdd ?? 0) * 18);
       ep.maxLifeTicks = Math.max(ep.maxLifeTicks, ep.lifeTicks);
       ep.color = '#7ef9ff';
       ep.spriteKey = 'proj_energy';
@@ -1428,6 +2251,175 @@ function reflectEnemyProjectilesWithMelee(state: SimState): void {
   }
 }
 
+function sweepLobbedVsTilemap(
+  map: SimState['map'],
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  radius: number,
+  ethereal: boolean,
+  z: number,
+) {
+  if (z <= 6 || ethereal) {
+    return sweepProjectileVsTilemap(map, x0, y0, x1, y1, radius, ethereal);
+  }
+  // Airborne lobbed grenades arc cleanly over low CoverCrate tiles; only solid walls stop them.
+  let curX = x0;
+  let curY = y0;
+  const totalDx = x1 - x0;
+  const totalDy = y1 - y0;
+  const totalLen = Math.hypot(totalDx, totalDy);
+  if (totalLen < 1e-5) return null;
+  for (let step = 0; step < 4; step++) {
+    const hit = sweepProjectileVsTilemap(map, curX, curY, x1, y1, radius, false);
+    if (!hit) return null;
+    if (hit.tileKind !== TileKind.CoverCrate) {
+      const distFromStart = Math.hypot(hit.x - x0, hit.y - y0);
+      return { ...hit, t: Math.min(1, distFromStart / totalLen) };
+    }
+    // Step past the low crate tile and keep sweeping along the airborne arc
+    curX = hit.x + (totalDx / totalLen) * 3.5;
+    curY = hit.y + (totalDy / totalLen) * 3.5;
+    if (Math.hypot(curX - x0, curY - y0) >= totalLen) return null;
+  }
+  return null;
+}
+
+function triggerSubmunitionBurst(
+  state: SimState,
+  p: ProjectileState,
+  x: number,
+  y: number,
+  baseAngle: number,
+): void {
+  if (p.isSubmunition) return;
+  if (p.projKind === 'cluster') {
+    spawnRadialSubmunitions(state, x, y, 6, {
+      damage: p.damage * 0.42,
+      speed: 5.2,
+      lifeTicks: 22,
+      color: '#ff6d00',
+      spriteKey: 'proj_rocket',
+      scale: 0.72,
+      explosiveTier: Math.max(1, p.explosiveTier),
+      burnTier: p.burnTier,
+      weaponUniqueId: p.weaponUniqueId,
+      selfDamageImmune: p.selfDamageImmune,
+      goldDropBonus: p.goldDropBonus,
+    });
+  } else if (p.projKind === 'flak') {
+    spawnRadialSubmunitions(state, x, y, 7, {
+      damage: p.damage * 0.36,
+      speed: 11.5,
+      lifeTicks: 20,
+      color: '#ff9f1c',
+      spriteKey: 'proj_shell',
+      scale: 0.65,
+      baseAngle,
+      coneRad: 1.55,
+      bouncesLeft: 1,
+      weaponUniqueId: p.weaponUniqueId,
+      selfDamageImmune: p.selfDamageImmune,
+      goldDropBonus: p.goldDropBonus,
+    });
+  } else if (p.projKind === 'shatter') {
+    spawnRadialSubmunitions(state, x, y, 6, {
+      damage: p.damage * 0.42,
+      speed: 10.5,
+      lifeTicks: 24,
+      color: p.color,
+      spriteKey: 'proj_bolt',
+      scale: 0.65,
+      pierceLeft: 1,
+      weaponUniqueId: p.weaponUniqueId,
+      selfDamageImmune: p.selfDamageImmune,
+      goldDropBonus: p.goldDropBonus,
+    });
+  }
+  if ((p.splitOnHitCount ?? 0) > 0) {
+    spawnRadialSubmunitions(state, x, y, p.splitOnHitCount!, {
+      damage: p.damage * 0.44,
+      speed: 10.2,
+      lifeTicks: 24,
+      color: p.color,
+      spriteKey: p.spriteKey,
+      scale: 0.62,
+      bouncesLeft: Math.min(1, p.bouncesLeft),
+      burnTier: p.burnTier,
+      freezeTier: p.freezeTier,
+      acidTier: p.acidTier,
+      lightningTier: p.lightningTier,
+      weaponUniqueId: p.weaponUniqueId,
+      selfDamageImmune: p.selfDamageImmune,
+      goldDropBonus: p.goldDropBonus,
+    });
+  }
+}
+
+function detonateMineProjectile(state: SimState, p: ProjectileState): void {
+  if (p.mineTriggered) return;
+  p.mineTriggered = true;
+  p.lifeTicks = 0;
+
+  const activeWep = state.player.weapons[state.player.activeSlot];
+  const activeStats = activeWep
+    ? computeEffectiveWeaponStats(getWeaponDef(activeWep.uniqueId), activeWep.mods, activeWep.golden, state.skillRanks)
+    : null;
+  const selfImmune = Boolean(p.selfDamageImmune || activeStats?.selfDamageImmune);
+  const sub = p.mineSubKind ?? 'frag';
+
+  if (sub === 'flak') {
+    triggerExplosion(state, p.x, p.y, 44, p.damage * 0.9, 'explosive', 'player', selfImmune);
+    spawnRadialSubmunitions(state, p.x, p.y, 8, {
+      damage: p.damage * 0.48,
+      speed: 11.5,
+      lifeTicks: 26,
+      color: '#ff9f1c',
+      spriteKey: 'proj_shell',
+      bouncesLeft: 1,
+      weaponUniqueId: p.weaponUniqueId,
+      selfDamageImmune: selfImmune,
+    });
+  } else if (sub === 'slugger') {
+    triggerExplosion(state, p.x, p.y, 38, p.damage * 0.85, 'explosive', 'player', selfImmune);
+    spawnRadialSubmunitions(state, p.x, p.y, 6, {
+      damage: p.damage * 0.65,
+      speed: 13.5,
+      lifeTicks: 32,
+      color: '#ffbe0b',
+      spriteKey: 'proj_shell',
+      scale: 0.85,
+      pierceLeft: 1,
+      weaponUniqueId: p.weaponUniqueId,
+      selfDamageImmune: selfImmune,
+    });
+  } else if (sub === 'laser') {
+    triggerExplosion(state, p.x, p.y, 46, p.damage * 1.05, 'lightning', 'player', selfImmune);
+    for (let k = 0; k < 4; k++) {
+      fireHitscanBeam(state, {
+        x: p.x,
+        y: p.y,
+        angle: (p.spinAngle ?? 0) + (Math.PI * 0.5 * k),
+        maxRange: 96,
+        damage: p.damage * 0.65,
+        width: 2.2,
+        color: '#ff3b5c',
+        bounces: 0,
+        pierce: 2,
+        ethereal: false,
+        lifeTicks: 8,
+        weaponUniqueId: p.weaponUniqueId,
+        selfDamageImmune: selfImmune,
+      });
+    }
+  } else {
+    // frag or spider mine
+    const radius = sub === 'spider' ? 54 : 64;
+    triggerExplosion(state, p.x, p.y, radius, p.damage * 1.25, 'explosive', 'player', selfImmune);
+  }
+}
+
 function stepSingleProjectile(state: SimState, p: ProjectileState): void {
   const enemies = state.enemies;
   const player = state.player;
@@ -1436,12 +2428,260 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
   p.prevY = p.y;
   p.lifeTicks -= 1;
 
-  if (p.lifeTicks <= 0) {
+  // Lightweight visual/telemetry beam anchor marker (damage already resolved by hitscan raycast)
+  if (p.projKind === 'beam_marker') {
     return;
   }
 
-  // Heatseeking / homing steering
-  if (p.heatseekingRate > 0) {
+  // Handle expiry detonations / hazards before discarding
+  if (p.lifeTicks <= 0) {
+    if (p.owner === 'player') {
+      if (p.projKind === 'mine') {
+        detonateMineProjectile(state, p);
+      } else if (p.projKind === 'lobbed' || p.projKind === 'cluster' || p.projKind === 'flak') {
+        const activeWep = player.weapons[player.activeSlot];
+        const activeStats = activeWep
+          ? computeEffectiveWeaponStats(getWeaponDef(activeWep.uniqueId), activeWep.mods, activeWep.golden, state.skillRanks)
+          : null;
+        if (p.explosiveTier > 0 || p.projKind === 'lobbed' || p.projKind === 'cluster') {
+          triggerExplosion(
+            state,
+            p.x,
+            p.y,
+            42 + p.explosiveTier * 10,
+            p.damage * 0.95,
+            p.burnTier > 0 ? 'burn' : 'explosive',
+            'player',
+            Boolean(p.selfDamageImmune || activeStats?.selfDamageImmune),
+          );
+        }
+        triggerSubmunitionBurst(state, p, p.x, p.y, Math.atan2(p.vy, p.vx));
+      } else if (p.projKind === 'flame_plume' && p.spawnHazardKind) {
+        spawnWeaponHazard(state, {
+          kind: p.spawnHazardKind,
+          x: p.x,
+          y: p.y,
+          radius: Math.max(15, Math.min(28, p.radius * 1.25)),
+          damage: Math.max(3, p.damage * 0.4),
+          lifeTicks: 135,
+          color: p.color,
+        });
+      }
+    }
+    return;
+  }
+
+  // ---- SPECIAL ARCHETYPE KINEMATICS ----
+
+  // A. Orbiting Shot Satellites (mod_slowhoming / rune_wind / mod_magnet_core)
+  if (p.projKind === 'orbit' && p.owner === 'player') {
+    p.orbitAngle = (p.orbitAngle ?? 0) + 0.16;
+    const rad = p.orbitRadius ?? 38;
+    const targetX = player.x + Math.cos(p.orbitAngle) * rad;
+    const targetY = player.y + Math.sin(p.orbitAngle) * rad;
+    p.vx = targetX - p.x;
+    p.vy = targetY - p.y;
+    p.spinAngle = (p.spinAngle ?? 0) + 0.35;
+    if (p.hitResetTicks !== undefined) {
+      p.hitResetTicks -= 1;
+      if (p.hitResetTicks <= 0) {
+        p.hitEnemyIds = undefined;
+        p.hitResetTicks = 18;
+      }
+    }
+  }
+
+  // B. Deployable Armed Floor Mines (frag, flak, spider, slugger, laser)
+  if (p.projKind === 'mine' && p.owner === 'player') {
+    p.vx *= 0.84;
+    p.vy *= 0.84;
+    if (Math.hypot(p.vx, p.vy) < 0.08) {
+      p.vx = 0;
+      p.vy = 0;
+    }
+
+    if ((p.mineArmTicks ?? 0) > 0) {
+      p.mineArmTicks = (p.mineArmTicks ?? 1) - 1;
+      const nextX = p.x + p.vx;
+      const nextY = p.y + p.vy;
+      // Direct toss impact into a touching/close enemy detonates immediately instead of whiffing!
+      for (let j = 0; j < enemies.length; j++) {
+        const e = enemies[j];
+        if (e.hp <= 0 || e.aiState === 'phase_shift') continue;
+        if (sweepSegmentVsCircle(p.x, p.y, nextX, nextY, e.x, e.y, p.radius + e.radius + 2)) {
+          detonateMineProjectile(state, p);
+          return;
+        }
+      }
+      const wallMine = sweepProjectileVsTilemap(state.map, p.x, p.y, nextX, nextY, p.radius, false);
+      if (wallMine) {
+        const dot = p.vx * wallMine.normalX + p.vy * wallMine.normalY;
+        p.vx = (p.vx - 2 * dot * wallMine.normalX) * 0.5;
+        p.vy = (p.vy - 2 * dot * wallMine.normalY) * 0.5;
+        p.x = wallMine.x + wallMine.normalX * 2;
+        p.y = wallMine.y + wallMine.normalY * 2;
+      } else {
+        p.x = nextX;
+        p.y = nextY;
+      }
+      return;
+    }
+
+    // Armed mine logic!
+    if (p.mineSubKind === 'spider') {
+      let nearest: EnemyState | null = null;
+      let bestD = 175;
+      for (let j = 0; j < enemies.length; j++) {
+        const e = enemies[j];
+        if (e.hp <= 0 || e.aiState === 'phase_shift') continue;
+        const d = Math.hypot(e.x - p.x, e.y - p.y);
+        if (d < bestD) {
+          bestD = d;
+          nearest = e;
+        }
+      }
+      if (nearest) {
+        const ang = Math.atan2(nearest.y - p.y, nearest.x - p.x);
+        const res = resolveCircleVsTilemap(state.map, p.x, p.y, Math.cos(ang) * 2.8, Math.sin(ang) * 2.8, 5, false);
+        p.x = res.x;
+        p.y = res.y;
+        p.spinAngle = ang;
+        if (Math.hypot(nearest.x - p.x, nearest.y - p.y) <= 18 + nearest.radius) {
+          detonateMineProjectile(state, p);
+          return;
+        }
+      }
+    } else if (p.mineSubKind === 'laser') {
+      p.spinAngle = (p.spinAngle ?? 0) + 0.04;
+      const tripLen = 74;
+      const tx1 = p.x + Math.cos(p.spinAngle) * tripLen;
+      const ty1 = p.y + Math.sin(p.spinAngle) * tripLen;
+      const wallTrip = sweepProjectileVsTilemap(state.map, p.x, p.y, tx1, ty1, 0, false);
+      const endX = wallTrip ? wallTrip.x : tx1;
+      const endY = wallTrip ? wallTrip.y : ty1;
+      for (let j = 0; j < enemies.length; j++) {
+        const e = enemies[j];
+        if (e.hp <= 0 || e.aiState === 'phase_shift') continue;
+        if (sweepSegmentVsCircle(p.x, p.y, endX, endY, e.x, e.y, e.radius + 3)) {
+          detonateMineProjectile(state, p);
+          return;
+        }
+      }
+    } else {
+      // Frag / Flak / Slugger proximity trigger
+      const triggerR = 38;
+      for (let j = 0; j < enemies.length; j++) {
+        const e = enemies[j];
+        if (e.hp <= 0 || e.aiState === 'phase_shift') continue;
+        if (Math.hypot(e.x - p.x, e.y - p.y) <= triggerR + e.radius) {
+          detonateMineProjectile(state, p);
+          return;
+        }
+      }
+    }
+    return;
+  }
+
+  // C. Parabolic Lobbed Grenades / Cucumber Launcher
+  if (p.projKind === 'lobbed') {
+    p.z = (p.z ?? 6) + (p.vz ?? 0);
+    p.vz = (p.vz ?? 0) - 0.22;
+    p.spinAngle = (p.spinAngle ?? 0) + 0.22;
+    if (p.z <= 0) {
+      p.z = 0;
+      const bounceVz = Math.abs(p.vz) * 0.52;
+      p.vx *= 0.78;
+      p.vy *= 0.78;
+      if (bounceVz < 0.75) {
+        p.vz = 0;
+        p.lifeTicks = Math.min(p.lifeTicks, 12);
+      } else {
+        p.vz = bounceVz;
+        state.events.push({
+          type: 'projectile_hit',
+          x: p.x,
+          y: p.y,
+          normalX: 0,
+          normalY: -1,
+          color: p.color,
+          isWall: false,
+        });
+      }
+    }
+  }
+
+  // D. Expanding Flame / Acid / Cryo / Microwave Plumes & Pulverizer Shockwaves
+  if (p.drag !== undefined && p.drag < 1) {
+    p.vx *= p.drag;
+    p.vy *= p.drag;
+  }
+  if (p.radiusGrowPerTick !== undefined && p.radiusGrowPerTick > 0) {
+    p.radius = Math.min(p.maxRadius ?? 28, p.radius + p.radiusGrowPerTick);
+  }
+
+  // E. Accelerating Rockets / Missiles
+  if (p.accelRate !== undefined && p.accelRate > 1) {
+    const curSpd = Math.hypot(p.vx, p.vy) || p.speed || 2;
+    const nextSpd = Math.min(p.maxSpeed ?? 20, curSpd * p.accelRate);
+    const scale = nextSpd / curSpd;
+    p.vx *= scale;
+    p.vy *= scale;
+    p.speed = nextSpd;
+  }
+
+  // F. Spinning Sawblades & Seeking Rats (periodic re-hit reset!)
+  if (p.projKind === 'sawblade' || p.projKind === 'rat') {
+    p.spinAngle = (p.spinAngle ?? 0) + (p.projKind === 'sawblade' ? 0.55 : 0.25);
+    if (p.hitResetTicks !== undefined) {
+      p.hitResetTicks -= 1;
+      if (p.hitResetTicks <= 0) {
+        p.hitEnemyIds = undefined;
+        p.hitResetTicks = p.projKind === 'sawblade' ? 10 : 14;
+      }
+    }
+  }
+
+  // G. Returning Boomerang Out-and-Back Physics (Throwing Axe, Proton Axe, Trident, mod_bounce_accel, mod_stick)
+  if (p.projKind === 'boomerang' && p.owner === 'player') {
+    p.spinAngle = (p.spinAngle ?? 0) + 0.44;
+    if (!p.boomerangReturning) {
+      p.vx *= 0.965;
+      p.vy *= 0.965;
+      if (p.lifeTicks <= Math.floor(p.maxLifeTicks * 0.52) || Math.hypot(p.vx, p.vy) < 1.6) {
+        p.boomerangReturning = true;
+        if (!p.boomerangFlipped) {
+          p.boomerangFlipped = true;
+          p.hitEnemyIds = undefined; // Pierces enemies AGAIN on return!
+        }
+      }
+    } else {
+      const dxP = player.x - p.x;
+      const dyP = player.y - p.y;
+      const distP = Math.hypot(dxP, dyP);
+      if (distP <= 15) {
+        p.lifeTicks = 0;
+        return;
+      }
+      const retSpd = Math.max(8.5, Math.min(14, (p.speed || 8) * 1.2));
+      const desVx = (dxP / distP) * retSpd;
+      const desVy = (dyP / distP) * retSpd;
+      p.vx = p.vx * 0.72 + desVx * 0.28;
+      p.vy = p.vy * 0.72 + desVy * 0.28;
+    }
+  }
+
+  // H. Plasma Cannon BFG Tendril Zaps in Flight
+  if (p.projKind === 'plasma_bfg' && p.owner === 'player' && p.lifeTicks % 8 === 0) {
+    triggerChainLightningArcs(state, p.x, p.y, Math.max(10, p.damage * 0.32), 2, {
+      range: 84,
+      color: '#00f5d4',
+      lightningTier: 1,
+      weaponUniqueId: p.weaponUniqueId,
+    });
+  }
+
+  // Heatseeking / homing steering (skipped while boomerang is returning to player or orbiting)
+  if (p.heatseekingRate > 0 && p.projKind !== 'orbit' && !p.boomerangReturning) {
     let targetX: number | null = null;
     let targetY: number | null = null;
 
@@ -1469,7 +2709,7 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
       let diff = desiredAngle - curAngle;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      const maxTurn = Math.min(0.32, p.heatseekingRate * 0.014);
+      const maxTurn = Math.min(0.36, p.heatseekingRate * 0.015);
       const nextAngle = curAngle + Math.max(-maxTurn, Math.min(maxTurn, diff));
       p.vx = Math.cos(nextAngle) * curSpeed;
       p.vy = Math.sin(nextAngle) * curSpeed;
@@ -1480,9 +2720,12 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
   const ny = p.y + p.vy;
 
   // 1. Continuous swept DDA tilemap intersection (zero wall tunneling at any speed)
-  const wallHit = p.isMelee
-    ? null
-    : sweepProjectileVsTilemap(state.map, p.x, p.y, nx, ny, p.radius, p.ethereal);
+  const wallHit =
+    p.isMelee || p.projKind === 'orbit'
+      ? null
+      : p.projKind === 'lobbed'
+        ? sweepLobbedVsTilemap(state.map, p.x, p.y, nx, ny, p.radius, p.ethereal, p.z ?? 0)
+        : sweepProjectileVsTilemap(state.map, p.x, p.y, nx, ny, p.radius, p.ethereal);
   const maxEntityT = wallHit ? wallHit.t : 1.0;
 
   let alive = true;
@@ -1490,46 +2733,68 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
 
   // 2. Continuous swept segment-vs-circle entity intersection
   if (p.owner === 'player') {
-    // Melee cleave also damages destructible crates/walls along its reach
+    // Parry-brace guard arcs (damage <= 0) exist strictly to reflect incoming enemy shots while charging slams
+    if (p.isMelee && p.damage <= 0) {
+      p.x = nx;
+      p.y = ny;
+      return;
+    }
+    // Melee cleave & Pulverizer shockwaves also damage destructible crates/walls along reach
     if (p.isMelee) {
-      damageTilesInRadius(state, nx, ny, Math.max(10, p.radius), Math.max(8, p.damage * 0.45));
+      const wallMul = p.meleeStyle === 'slam' ? 1.4 : p.meleeStyle === 'grind' ? 0.85 : 0.45;
+      damageTilesInRadius(state, nx, ny, Math.max(10, p.radius), Math.max(8, p.damage * wallMul));
+    } else if (p.projKind === 'pulverizer') {
+      damageTilesInRadius(state, nx, ny, Math.max(14, p.radius), Math.max(22, p.damage * 0.9));
+      // Concussive air/pulverizer blast clears nearby incoming enemy bullets!
+      for (let ej = state.projectiles.length - 1; ej >= 0; ej--) {
+        const ep = state.projectiles[ej];
+        if (ep.owner === 'enemy' && ep.lifeTicks > 0 && Math.hypot(ep.x - nx, ep.y - ny) <= p.radius + ep.radius) {
+          ep.lifeTicks = 0;
+        }
+      }
     }
 
-    // Collect all intersected enemies in parametric order along segment
+    // Airborne high-arc grenades fly over enemies until descending below z < 14
+    const canHitEnemies = p.projKind !== 'lobbed' || (p.z ?? 0) < 14;
+
     const hits: Array<{ enemy: EnemyState; t: number; hx: number; hy: number }> = [];
-    for (let j = 0; j < enemies.length; j++) {
-      const e = enemies[j];
-      if (e.hp <= 0 || hasHitEnemy(p, e.id)) continue;
-      const hit = sweepSegmentVsCircle(p.x, p.y, nx, ny, e.x, e.y, p.radius + e.radius);
-      if (hit && hit.t <= maxEntityT + 1e-6) {
-        if (p.isMelee) {
-          if (
-            !hasMeleeWallClearance(
-              state.map,
-              player.x,
-              player.y,
-              p.x,
-              p.y,
-              e.x,
-              e.y,
-              e.radius,
-              p.ethereal,
-              p.teleportOwner,
-            )
-          ) {
-            continue;
-          }
-          const distFromPlayer = Math.hypot(e.x - player.x, e.y - player.y);
-          if (distFromPlayer > player.radius + e.radius + 6) {
-            const slashAngle = p.meleeAngle ?? Math.atan2(p.vy, p.vx);
-            const halfArc = (p.meleeArc ?? 1.7) * 0.5 + 0.35;
-            const angFromPlayer = Math.atan2(e.y - player.y, e.x - player.x);
-            if (Math.abs(normalizeAngleDiff(angFromPlayer, slashAngle)) > halfArc) {
+    if (canHitEnemies) {
+      for (let j = 0; j < enemies.length; j++) {
+        const e = enemies[j];
+        if (e.hp <= 0 || hasHitEnemy(p, e.id)) continue;
+        const hit = sweepSegmentVsCircle(p.x, p.y, nx, ny, e.x, e.y, p.radius + e.radius);
+        if (hit && hit.t <= maxEntityT + 1e-6) {
+          if (p.isMelee) {
+            if (
+              !hasMeleeWallClearance(
+                state.map,
+                player.x,
+                player.y,
+                p.x,
+                p.y,
+                e.x,
+                e.y,
+                e.radius,
+                p.ethereal,
+                p.teleportOwner,
+              )
+            ) {
               continue;
             }
+            if (p.meleeStyle !== 'slam') {
+              const distFromPlayer = Math.hypot(e.x - player.x, e.y - player.y);
+              if (distFromPlayer > player.radius + e.radius + 6) {
+                const slashAngle = p.meleeAngle ?? Math.atan2(p.vy, p.vx);
+                const halfArc = (p.meleeArc ?? 1.7) * 0.5 + 0.35;
+                const angFromPlayer = Math.atan2(e.y - player.y, e.x - player.x);
+                if (Math.abs(normalizeAngleDiff(angFromPlayer, slashAngle)) > halfArc) {
+                  continue;
+                }
+              }
+            }
           }
+          hits.push({ enemy: e, t: hit.t, hx: hit.x, hy: hit.y });
         }
-        hits.push({ enemy: e, t: hit.t, hx: hit.x, hy: hit.y });
       }
     }
 
@@ -1540,6 +2805,10 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
     const speedLen = Math.hypot(p.vx, p.vy) || 1;
     const dirX = p.vx / speedLen;
     const dirY = p.vy / speedLen;
+    const activeWep = player.weapons[player.activeSlot];
+    const activeStats = activeWep
+      ? computeEffectiveWeaponStats(getWeaponDef(activeWep.uniqueId), activeWep.mods, activeWep.golden, state.skillRanks)
+      : null;
 
     for (let hIdx = 0; hIdx < hits.length; hIdx++) {
       const h = hits[hIdx];
@@ -1556,14 +2825,25 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
       });
 
       const rangedKb = Math.max(1.5, Math.min(4.4, 1.35 + p.damage * 0.1));
+      const baseKb = p.isDeflected
+        ? 5.2
+        : p.isMelee
+          ? p.meleeStyle === 'slam'
+            ? 7.2
+            : p.meleeStyle === 'grind'
+              ? 1.4
+              : 4.4
+          : rangedKb;
       applyDamageToEnemy(state, h.enemy, p.damage, {
         dirX,
         dirY,
-        knockback: (p.isDeflected ? 5.2 : p.isMelee ? 4.4 : rangedKb) * (p.knockbackMult ?? 1),
+        knockback: baseKb * (p.knockbackMult ?? 1),
         isMelee: p.isMelee,
         isDeflected: p.isDeflected,
         fromProjectile: true,
         lifestealChance: p.lifestealChance,
+        critChanceBonus: p.critChanceBonus,
+        critChainCount: p.critChainCount,
         burnTier: p.burnTier,
         freezeTier: p.freezeTier,
         acidTier: p.acidTier,
@@ -1571,16 +2851,16 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
         lightningTier: p.lightningTier,
         goldDropBonus: p.goldDropBonus,
         weaponUniqueId: p.weaponUniqueId,
+        meleeArmorPierce: p.meleeArmorPierce,
+        meleePowerChargeBonus: p.meleePowerChargeBonus,
+        snareTicksOnHit: p.snareTicksOnHit,
+        onKillNovaElement: p.onKillNovaElement,
       });
 
-      // Explosive or Ragnarok Nova impact detonation
-      if (p.explosiveTier > 0 || p.ragnarokNova) {
-        const blastR = (p.ragnarokNova ? 68 : 34 + p.explosiveTier * 12) * Math.min(1.6, Math.max(0.8, p.scale));
-        const blastDmg = p.ragnarokNova ? p.damage * 1.15 : p.damage * (0.55 + p.explosiveTier * 0.2);
-        const activeWep = player.weapons[player.activeSlot];
-        const activeStats = activeWep
-          ? computeEffectiveWeaponStats(getWeaponDef(activeWep.uniqueId), activeWep.mods, activeWep.golden, state.skillRanks)
-          : null;
+      // Explosive, Lobbed, or Ragnarok Nova impact detonation
+      if (p.explosiveTier > 0 || p.ragnarokNova || p.projKind === 'lobbed') {
+        const blastR = (p.ragnarokNova ? 68 : 34 + Math.max(1, p.explosiveTier) * 12) * Math.min(1.6, Math.max(0.8, p.scale));
+        const blastDmg = p.ragnarokNova ? p.damage * 1.15 : p.damage * (0.55 + Math.max(1, p.explosiveTier) * 0.2);
         triggerExplosion(
           state,
           h.hx,
@@ -1593,31 +2873,88 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
         );
       }
 
-      // Chain-jump lightning/hunter redirection onto another nearby target
-      if (p.chainJump) {
-        let nextTarget: EnemyState | null = null;
-        let bestDSq = 145 * 145;
-        for (let k = 0; k < enemies.length; k++) {
-          const cand = enemies[k];
-          if (cand.hp <= 0 || hasHitEnemy(p, cand.id) || cand.id === h.enemy.id) continue;
-          const dSq = (cand.x - h.hx) * (cand.x - h.hx) + (cand.y - h.hy) * (cand.y - h.hy);
-          if (dSq < bestDSq) {
-            bestDSq = dSq;
-            nextTarget = cand;
+      // Flame/Acid/Cryo/Rad ground puddle drops (flamethrowers, acid blaster, cryo vent, napalm)
+      if (p.spawnHazardKind) {
+        spawnWeaponHazard(state, {
+          kind: p.spawnHazardKind,
+          x: h.hx,
+          y: h.hy,
+          radius: Math.max(16, Math.min(28, p.radius * 1.35)),
+          damage: Math.max(3, p.damage * 0.42),
+          lifeTicks: 150,
+          color: p.color,
+        });
+      }
+      if (p.frostPuddleTrail) {
+        spawnWeaponHazard(state, {
+          kind: 'cryo',
+          x: h.hx,
+          y: h.hy,
+          radius: 18,
+          damage: Math.max(3, p.damage * 0.25),
+          lifeTicks: 110,
+        });
+      }
+
+      // Cluster / Flak / Shatter / Split-on-hit sub-munition bursts
+      triggerSubmunitionBurst(state, p, h.hx, h.hy, Math.atan2(dirY, dirX));
+
+      // Chain-jump handling:
+      // 1) On MELEE: NEVER abort the cleave or drag the slash away! Spawn independent
+      //    deterministic lightning arcs from every cleaved enemy while letting the slash
+      //    finish hitting every enemy in its arc!
+      // 2) On RANGED: additive chainJumpCount jumps! Electric/piercing shots emit instant
+      //    jagged chain-lightning hops without losing pierce; pure kinetic hunter chips
+      //    ricochet the shot cleanly across multiple chained targets!
+      const jumpsLeft = p.chainJumpCount ?? (p.chainJump ? 1 : 0);
+      if (jumpsLeft > 0) {
+        if (p.isMelee || p.lightningTier > 0 || p.pierceLeft > 0) {
+          triggerChainLightningArcs(state, h.hx, h.hy, p.damage * 0.72, jumpsLeft, {
+            excludeIds: [h.enemy.id, ...(p.hitEnemyIds ?? [])],
+            range: 145,
+            color: p.lightningTier > 0 ? '#5ce1e6' : p.color,
+            lightningTier: Math.max(1, p.lightningTier),
+            weaponUniqueId: p.weaponUniqueId,
+            goldDropBonus: p.goldDropBonus,
+            lifestealChance: p.lifestealChance,
+            onKillNovaElement: p.onKillNovaElement,
+          });
+          if (!p.isMelee) {
+            p.chainJumpCount = 0;
+            p.chainJump = false;
+          }
+        } else {
+          let nextTarget: EnemyState | null = null;
+          let bestDSq = 155 * 155;
+          for (let k = 0; k < enemies.length; k++) {
+            const cand = enemies[k];
+            if (cand.hp <= 0 || hasHitEnemy(p, cand.id) || cand.id === h.enemy.id) continue;
+            const dSq = (cand.x - h.hx) * (cand.x - h.hx) + (cand.y - h.hy) * (cand.y - h.hy);
+            if (dSq < bestDSq) {
+              bestDSq = dSq;
+              nextTarget = cand;
+            }
+          }
+          if (nextTarget) {
+            const spd = Math.hypot(p.vx, p.vy) || p.speed || 8;
+            const ang = Math.atan2(nextTarget.y - h.hy, nextTarget.x - h.hx);
+            recordWeaponLightningArc(state, h.hx, h.hy, nextTarget.x, nextTarget.y, p.color, 1.6, 7);
+            p.x = h.hx;
+            p.y = h.hy;
+            p.vx = Math.cos(ang) * spd;
+            p.vy = Math.sin(ang) * spd;
+            p.chainJumpCount = jumpsLeft - 1;
+            p.chainJump = p.chainJumpCount > 0;
+            p.lifeTicks = Math.max(p.lifeTicks, 24);
+            consumedByEntity = true;
+            break;
           }
         }
-        if (nextTarget) {
-          const spd = Math.hypot(p.vx, p.vy) || p.speed || 8;
-          const ang = Math.atan2(nextTarget.y - h.hy, nextTarget.x - h.hx);
-          p.x = h.hx;
-          p.y = h.hy;
-          p.vx = Math.cos(ang) * spd;
-          p.vy = Math.sin(ang) * spd;
-          p.chainJump = false; // jump once cleanly per shot unless pierce remains
-          p.lifeTicks = Math.max(p.lifeTicks, 24);
-          consumedByEntity = true;
-          break;
-        }
+      }
+
+      if (p.projKind === 'orbit') {
+        // Orbiting satellites persist through contact until duration expires
+        continue;
       }
 
       if (p.pierceLeft > 0) {
@@ -1663,8 +3000,6 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
         });
         consumedByEntity = true;
       } else if (!player.isInvisible) {
-        // Fimbulwinter anti-camping frost crystals deal true environmental damage so
-        // mod_immunity_ice protects against Skadi & ice mobs without defeating Fimbulwinter.
         const elem: ElementType =
           p.owner === 'frost'
             ? 'none'
@@ -1721,39 +3056,82 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
       isWall: true,
     });
 
-    // Damage destructible interior walls & crates (cover crates soak several enemy salvos cleanly)
+    // Damage destructible interior walls & crates
     const wallDmg =
-      p.explosiveTier > 0 || p.damageType === 1
+      p.explosiveTier > 0 || p.damageType === 1 || p.projKind === 'lobbed'
         ? Math.max(35, p.damage * 1.4)
         : p.owner === 'enemy' || p.owner === 'frost'
           ? Math.max(5, p.damage * 0.45)
           : Math.max(8, p.damage * 0.65);
     damageTile(state, wallHit.tileX, wallHit.tileY, wallDmg);
 
+    if (p.owner === 'player' && p.spawnHazardKind) {
+      spawnWeaponHazard(state, {
+        kind: p.spawnHazardKind,
+        x: wallHit.x + wallHit.normalX * 5,
+        y: wallHit.y + wallHit.normalY * 5,
+        radius: 20,
+        damage: Math.max(3, p.damage * 0.4),
+        lifeTicks: 135,
+        color: p.color,
+      });
+    }
+    if (p.owner === 'player' && p.frostPuddleTrail) {
+      spawnWeaponHazard(state, {
+        kind: 'cryo',
+        x: wallHit.x + wallHit.normalX * 5,
+        y: wallHit.y + wallHit.normalY * 5,
+        radius: 18,
+        damage: Math.max(3, p.damage * 0.25),
+        lifeTicks: 100,
+      });
+    }
+
+    // Boomerangs hitting a wall flip straight into return flight instead of vanishing!
+    if (p.projKind === 'boomerang' && !p.boomerangReturning) {
+      p.boomerangReturning = true;
+      if (!p.boomerangFlipped) {
+        p.boomerangFlipped = true;
+        p.hitEnemyIds = undefined;
+      }
+      const dot = p.vx * wallHit.normalX + p.vy * wallHit.normalY;
+      p.vx = p.vx - 2 * dot * wallHit.normalX;
+      p.vy = p.vy - 2 * dot * wallHit.normalY;
+      p.x = wallHit.x + wallHit.normalX * 2;
+      p.y = wallHit.y + wallHit.normalY * 2;
+      return;
+    }
+
     if (p.explosiveTier > 0 || p.ragnarokNova) {
-      const blastR = p.ragnarokNova ? 64 : 36 + p.explosiveTier * 12;
-      const activeWep = player.weapons[player.activeSlot];
-      const activeStats = activeWep
-        ? computeEffectiveWeaponStats(getWeaponDef(activeWep.uniqueId), activeWep.mods, activeWep.golden, state.skillRanks)
-        : null;
-      triggerExplosion(
-        state,
-        wallHit.x,
-        wallHit.y,
-        blastR,
-        p.damage * 0.8,
-        p.ragnarokNova ? 'burn' : 'explosive',
-        p.owner === 'player' ? 'player' : 'enemy',
-        Boolean(p.selfDamageImmune || activeStats?.selfDamageImmune),
-      );
+      if (p.projKind !== 'lobbed' || p.bouncesLeft <= 0) {
+        const blastR = p.ragnarokNova ? 64 : 36 + p.explosiveTier * 12;
+        const activeWep = player.weapons[player.activeSlot];
+        const activeStats = activeWep
+          ? computeEffectiveWeaponStats(getWeaponDef(activeWep.uniqueId), activeWep.mods, activeWep.golden, state.skillRanks)
+          : null;
+        triggerExplosion(
+          state,
+          wallHit.x,
+          wallHit.y,
+          blastR,
+          p.damage * 0.8,
+          p.ragnarokNova ? 'burn' : 'explosive',
+          p.owner === 'player' ? 'player' : 'enemy',
+          Boolean(p.selfDamageImmune || activeStats?.selfDamageImmune),
+        );
+      }
+    }
+
+    if (p.owner === 'player' && (p.projKind === 'shatter' || p.projKind === 'flak' || p.projKind === 'cluster')) {
+      triggerSubmunitionBurst(state, p, wallHit.x + wallHit.normalX * 3, wallHit.y + wallHit.normalY * 3, Math.atan2(wallHit.normalY, wallHit.normalX));
     }
 
     if (p.bouncesLeft > 0) {
       p.bouncesLeft -= 1;
-      // Reflect velocity across hit surface normal
       const dot = p.vx * wallHit.normalX + p.vy * wallHit.normalY;
-      p.vx = p.vx - 2 * dot * wallHit.normalX;
-      p.vy = p.vy - 2 * dot * wallHit.normalY;
+      const damp = p.projKind === 'lobbed' ? 0.72 : 1.0;
+      p.vx = (p.vx - 2 * dot * wallHit.normalX) * damp;
+      p.vy = (p.vy - 2 * dot * wallHit.normalY) * damp;
       p.x = wallHit.x + wallHit.normalX * 1.5;
       p.y = wallHit.y + wallHit.normalY * 1.5;
     } else {
@@ -1777,6 +3155,87 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
   }
 }
 
+function stepWeaponHazardsAndBeams(state: SimState): void {
+  const hazards = state.weaponHazards;
+  if (hazards && hazards.length > 0) {
+    let writeIdx = 0;
+    for (let i = 0; i < hazards.length; i++) {
+      const hz = hazards[i];
+      if (hz.roomNodeId !== state.currentNodeId || hz.lifeTicks <= 0) continue;
+      hz.lifeTicks -= 1;
+      if (hz.lifeTicks <= 0) continue;
+
+      if (hz.lifeTicks % hz.tickInterval === 0) {
+        const elem: ElementType =
+          hz.kind === 'fire'
+            ? 'burn'
+            : hz.kind === 'acid'
+              ? 'acid'
+              : hz.kind === 'cryo'
+                ? 'freeze'
+                : 'radioactive';
+        for (let j = 0; j < state.enemies.length; j++) {
+          const e = state.enemies[j];
+          if (e.hp <= 0 || e.aiState === 'phase_shift') continue;
+          if (Math.hypot(e.x - hz.x, e.y - hz.y) <= hz.radius + e.radius) {
+            applyDamageToEnemy(state, e, hz.damage, {
+              element: elem,
+              burnTier: hz.kind === 'fire' ? 1 : 0,
+              acidTier: hz.kind === 'acid' ? 1 : 0,
+              freezeTier: hz.kind === 'cryo' ? 1 : 0,
+              radioactiveTier: hz.kind === 'rad' ? 1 : 0,
+            });
+          }
+        }
+      }
+      hazards[writeIdx++] = hz;
+    }
+    hazards.length = writeIdx;
+  }
+
+  const beams = state.weaponBeams;
+  if (beams && beams.length > 0) {
+    let writeIdx = 0;
+    for (let i = 0; i < beams.length; i++) {
+      const bm = beams[i];
+      if (bm.roomNodeId !== state.currentNodeId || bm.lifeTicks <= 0) continue;
+      bm.lifeTicks -= 1;
+      if (bm.lifeTicks > 0) {
+        beams[writeIdx++] = bm;
+      }
+    }
+    beams.length = writeIdx;
+  }
+
+  const arcs = state.weaponLightningArcs;
+  if (arcs && arcs.length > 0) {
+    let writeIdx = 0;
+    for (let i = 0; i < arcs.length; i++) {
+      const ar = arcs[i];
+      if (ar.roomNodeId !== state.currentNodeId || ar.lifeTicks <= 0) continue;
+      ar.lifeTicks -= 1;
+      if (ar.lifeTicks > 0) {
+        arcs[writeIdx++] = ar;
+      }
+    }
+    arcs.length = writeIdx;
+  }
+
+  const warps = state.weaponWarpFlashes;
+  if (warps && warps.length > 0) {
+    let writeIdx = 0;
+    for (let i = 0; i < warps.length; i++) {
+      const wf = warps[i];
+      if (wf.roomNodeId !== state.currentNodeId || wf.lifeTicks <= 0) continue;
+      wf.lifeTicks -= 1;
+      if (wf.lifeTicks > 0) {
+        warps[writeIdx++] = wf;
+      }
+    }
+    warps.length = writeIdx;
+  }
+}
+
 export function stepProjectiles(state: SimState): void {
   const projs = state.projectiles;
 
@@ -1784,6 +3243,9 @@ export function stepProjectiles(state: SimState): void {
   if (projs.length > MAX_PROJECTILES) {
     projs.splice(0, projs.length - MAX_PROJECTILES);
   }
+
+  // Step active player weapon ground hazards & beam trail decay
+  stepWeaponHazardsAndBeams(state);
 
   // Reflect incoming enemy/frost projectiles during active melee swing arcs before player hit tests
   reflectEnemyProjectilesWithMelee(state);
@@ -1872,11 +3334,22 @@ export function stepStatusEffects(state: SimState): void {
           if (other.id === e.id || other.hp <= 0) continue;
           const dSq = (other.x - e.x) * (other.x - e.x) + (other.y - e.y) * (other.y - e.y);
           if (dSq <= 68 * 68) {
+            recordWeaponLightningArc(state, e.x, e.y, other.x, other.y, '#5ce1e6', 1.6, 7);
             applyDamageToEnemy(state, other, 6, { element: 'lightning' });
             break;
           }
         }
       }
+    }
+
+    // Entangler web snare: heavily slows movement while glowing web rings bind the target
+    if (e.hp > 0 && (st.snareTicks ?? 0) > 0) {
+      st.snareTicks = (st.snareTicks ?? 1) - 1;
+      const keep = e.isBoss ? 0.55 : 0.25;
+      e.x = e.prevX + (e.x - e.prevX) * keep;
+      e.y = e.prevY + (e.y - e.prevY) * keep;
+      e.vx *= keep;
+      e.vy *= keep;
     }
   }
   pruneDeadEnemies(state);

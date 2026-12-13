@@ -29,6 +29,51 @@ export type FiringMode = 0 | 1; // 0 = Standard/Auto, 1 = Burst/Spin-up/Charge
 export type SpreadType = 0 | 1; // 0 = Random Cone, 1 = Even Fan
 export type DamageType = 0 | 1 | 2 | 3; // 0 = Kinetic, 1 = Explosive, 2 = Energy, 3 = Melee Cleave
 
+export type RangedWeaponArchetype =
+  | 'standard'
+  | 'pierce_rail'
+  | 'beam'
+  | 'charge_bow'
+  | 'chain_lightning'
+  | 'flame_spray'
+  | 'lobbed_grenade'
+  | 'cluster_flak'
+  | 'rocket_accel'
+  | 'floor_mine'
+  | 'bouncer'
+  | 'sawblade'
+  | 'boomerang'
+  | 'shatter'
+  | 'exotic_rat'
+  | 'exotic_entangler'
+  | 'exotic_pulverizer'
+  | 'plasma_heavy';
+
+export type MeleeWeaponArchetype = 'cleave' | 'thrust' | 'grind' | 'slam';
+
+export type WeaponArchetype = RangedWeaponArchetype | MeleeWeaponArchetype;
+
+export type ProjectileBehaviorKind =
+  | 'bullet'
+  | 'rail'
+  | 'flame_plume'
+  | 'lobbed'
+  | 'cluster'
+  | 'flak'
+  | 'rocket'
+  | 'mine'
+  | 'sawblade'
+  | 'boomerang'
+  | 'shatter'
+  | 'rat'
+  | 'entangler'
+  | 'pulverizer'
+  | 'orbit'
+  | 'plasma_bfg'
+  | 'beam_marker';
+
+export type MineSubKind = 'frag' | 'flak' | 'spider' | 'slugger' | 'laser';
+
 export type ElementType =
   | 'none'
   | 'burn'
@@ -230,6 +275,14 @@ export interface ModStatDelta {
   ragnarokNova?: boolean;
   ammoCostMult?: number;
   lifeTicksMult?: number;
+  critChanceAdd?: number;
+  splitOnHitCount?: number;
+  onKillNovaElement?: ElementType;
+  critChainCount?: number;
+  orbitSatellites?: number;
+  boomerangReturn?: boolean;
+  cursedGlassMult?: number;
+  frostPuddleTrail?: boolean;
 }
 
 export interface ModDef {
@@ -457,6 +510,15 @@ export interface WeaponInstance {
   prevRecoilAngle?: number;
   flashTicks: number;
   kills: number;
+  chargeRatio?: number;
+  wasFireHeld?: boolean;
+  chargeAimAngle?: number;
+  chargeAimWorldX?: number;
+  chargeAimWorldY?: number;
+  meleeEchoRemaining?: number;
+  meleeEchoTicks?: number;
+  meleeEchoStep?: number;
+  grindFuelTick?: number;
 }
 
 export interface StatusEffects {
@@ -469,6 +531,57 @@ export interface StatusEffects {
   radTicks: number;
   radTier: number;
   shockTicks: number;
+  snareTicks?: number;
+}
+
+export interface WeaponGroundHazard {
+  id: number;
+  kind: 'fire' | 'acid' | 'cryo' | 'rad';
+  x: number;
+  y: number;
+  radius: number;
+  damage: number;
+  lifeTicks: number;
+  maxLifeTicks: number;
+  tickInterval: number;
+  color: string;
+  roomNodeId: string;
+}
+
+export interface ActiveWeaponBeam {
+  id: number;
+  segments: Array<{ x0: number; y0: number; x1: number; y1: number }>;
+  width: number;
+  color: string;
+  lifeTicks: number;
+  maxLifeTicks: number;
+  prismatic?: boolean;
+  roomNodeId: string;
+}
+
+export interface WeaponLightningArc {
+  id: number;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  width: number;
+  color: string;
+  lifeTicks: number;
+  maxLifeTicks: number;
+  roomNodeId: string;
+}
+
+export interface WeaponWarpFlash {
+  id: number;
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  color: string;
+  lifeTicks: number;
+  maxLifeTicks: number;
+  roomNodeId: string;
 }
 
 export interface BossTelegraph {
@@ -694,6 +807,39 @@ export interface ProjectileState {
   hitEnemyIds?: number[];
   color: string;
   spriteKey: string;
+  projKind?: ProjectileBehaviorKind;
+  mineSubKind?: MineSubKind;
+  mineArmTicks?: number;
+  mineTriggered?: boolean;
+  z?: number;
+  vz?: number;
+  drag?: number;
+  accelRate?: number;
+  maxSpeed?: number;
+  radiusGrowPerTick?: number;
+  maxRadius?: number;
+  boomerangReturning?: boolean;
+  boomerangFlipped?: boolean;
+  hitResetTicks?: number;
+  isSubmunition?: boolean;
+  splitOnHitCount?: number;
+  critChainCount?: number;
+  critChanceBonus?: number;
+  onKillNovaElement?: ElementType;
+  frostPuddleTrail?: boolean;
+  spawnHazardKind?: 'fire' | 'acid' | 'cryo' | 'rad';
+  snareTicksOnHit?: number;
+  chainJumpCount?: number;
+  orbitAngle?: number;
+  orbitRadius?: number;
+  spinAngle?: number;
+  meleeStyle?: MeleeWeaponArchetype;
+  meleeArmorPierce?: number;
+  meleePowerChargeBonus?: number;
+  meleeReflectBounceAdd?: number;
+  meleeReflectSpeedMult?: number;
+  meleeSlamRadius?: number;
+  cursedGlass?: boolean;
 }
 
 export interface PickupState {
@@ -841,6 +987,8 @@ export type SimEvent =
       radius: number;
       arc: number;
       color: string;
+      style?: MeleeWeaponArchetype;
+      chargeRatio?: number;
     }
   | {
       type: 'projectile_hit';
@@ -1029,6 +1177,10 @@ export interface SimState {
   hubInteractables: HubInteractable[];
   activeBossId: BossId | null;
   bossHazards?: BossHazardState;
+  weaponHazards?: WeaponGroundHazard[];
+  weaponBeams?: ActiveWeaponBeam[];
+  weaponLightningArcs?: WeaponLightningArc[];
+  weaponWarpFlashes?: WeaponWarpFlash[];
   shopOffers: ShopOffer[];
   shopStockCache?: ShopStockCache | null;
   shopUpgradeBuys?: ShopUpgradeCounts;

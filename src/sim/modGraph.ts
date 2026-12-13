@@ -46,6 +46,7 @@ export interface EffectiveWeaponStats {
   heatseekingRate: number;
   overheatPerShot: number;
   ammoCost: number;
+  ammoSaveChance: number;
   lifeTicks: number;
   lifestealChance: number;
   refundChance: number;
@@ -59,9 +60,13 @@ export interface EffectiveWeaponStats {
   lightningTier: number;
   laserSight: boolean;
   chainJump: boolean;
+  chainJumpCount: number;
   magnetPull: boolean;
+  magnetPullCount: number;
   sentientTurret: boolean;
+  sentientTurretCount: number;
   meleeExtraAttack: boolean;
+  meleeExtraAttackCount: number;
   meleeAutoAttack: boolean;
   selfDamageImmune: boolean;
   elementImmunities: ElementType[];
@@ -69,6 +74,22 @@ export interface EffectiveWeaponStats {
   teleportShot: boolean;
   etherealShot: boolean;
   ragnarokNova: boolean;
+  // Signature transformer mechanics
+  splitOnHitCount: number;
+  onKillNovaElement: ElementType;
+  critChainCount: number;
+  orbitSatellites: number;
+  boomerangReturn: boolean;
+  cursedGlassMult: number;
+  frostPuddleTrail: boolean;
+  // Melee translations so ranged-oriented mods have genuine melee value
+  meleeReachMult: number;
+  meleeArmorPierce: number;
+  meleeLungeBonus: number;
+  meleePowerChargeBonus: number;
+  meleeReflectBounceAdd: number;
+  meleeReflectSpeedMult: number;
+  meleeWaveProjectiles: number;
   // Passive bonuses granted to the player while wielding this weapon
   armorAdd: number;
   shieldAdd: number;
@@ -203,10 +224,10 @@ export function computeEffectiveWeaponStats(
   let lightningTier = 0;
 
   let laserSight = weaponDef.laserSight;
-  let chainJump = false;
-  let magnetPull = false;
-  let sentientTurret = false;
-  let meleeExtraAttack = false;
+  let chainJumpCount = 0;
+  let magnetPullCount = 0;
+  let sentientTurretCount = 0;
+  let meleeExtraAttackCount = 0;
   let meleeAutoAttack = false;
   let selfDamageImmune = false;
   const elementImmunities: ElementType[] = [];
@@ -215,11 +236,102 @@ export function computeEffectiveWeaponStats(
   let etherealShot = false;
   let ragnarokNova = false;
 
+  let modCritChanceAdd = 0;
+  let splitOnHitCount = 0;
+  let onKillNovaElement: ElementType = 'none';
+  let critChainCount = 0;
+  let orbitSatellites = 0;
+  let boomerangReturn = false;
+  let cursedGlassMult = 1;
+  let frostPuddleTrail = false;
+
   let armorAdd = 0;
   let shieldAdd = 0;
   let speedMult = 1;
   let pickupRangeMult = 1;
   let passiveAmmoRegen = 0;
+
+  // Innate weapon-family mechanical baselines (keeps oracle src/data/weapons.ts untouched)
+  const projObj = weaponDef.projectileObject;
+  let innateBounces = 0;
+  let innatePierce = 0;
+  let innateHoming = 0;
+  if (projObj === 638) {
+    // Bouncer Pistol / SMG / Rifle / Shotgun
+    innateBounces = weaponDef.uniqueId === 1041 || weaponDef.uniqueId === 1039 ? 3 : 4;
+  } else if (projObj === 641) {
+    // Buzzer / Quad Buzzer / Homing Buzzer spinning saws
+    innateBounces = 4;
+    innatePierce = 5;
+    if (weaponDef.uniqueId === 1171) innateHoming = 6;
+  } else if (projObj === 807 || projObj === 818 || projObj === 752) {
+    // Railgun, Laser Sniper, Heavy Ballista
+    innatePierce = 4;
+  } else if (projObj === 817) {
+    // Anti-Tank Rifle (4) & Sniper Rifle (2)
+    innatePierce = weaponDef.uniqueId === 1023 ? 4 : 2;
+  } else if (projObj === 798) {
+    // Plasma Sniper
+    innatePierce = 3;
+  } else if (projObj === 636 || projObj === 810 || projObj === 758 || projObj === 759 || projObj === 637) {
+    // Arbalest / Ballistas / Hunting Rifle / Javelins
+    innatePierce = 2;
+  } else if (projObj === 626) {
+    // Crossbows
+    innatePierce = weaponDef.uniqueId === 1115 ? 2 : 1;
+    if (weaponDef.uniqueId === 1223) innateHoming = 7;
+  } else if (projObj === 627 || projObj === 628 || projObj === 784) {
+    // Beam Rifle, Beam Pistol, Northern Lights
+    innatePierce = projObj === 784 ? 3 : 2;
+  } else if (projObj === 856 || projObj === 802 || projObj === 859) {
+    // Throwing Axe, Proton Throwing Axe, Trident boomerangs
+    innatePierce = 4;
+    boomerangReturn = true;
+  } else if (projObj === 823 || projObj === 765) {
+    // Storm Hammer, 5x Galvanizers, 4x Teslas
+    const isHeavyArc =
+      weaponDef.uniqueId === 1096 ||
+      weaponDef.uniqueId === 1221 ||
+      weaponDef.uniqueId === 1110;
+    lightningTier = Math.max(lightningTier, isHeavyArc ? 2 : 1);
+    chainJumpCount += isHeavyArc ? 3 : 2;
+  } else if (projObj === 737) {
+    // Flamethrower, Welding Torch, Magma Cannon, Fire Drake
+    burnTier = Math.max(burnTier, weaponDef.uniqueId === 1091 ? 2 : 1);
+    innatePierce = 3;
+  } else if (projObj === 621) {
+    // Acid Blaster
+    acidTier = Math.max(acidTier, 2);
+    innatePierce = 3;
+  } else if (projObj === 773) {
+    // Microwave Gun, Thermal Rifle
+    burnTier = Math.max(burnTier, 1);
+    if (weaponDef.uniqueId === 1108) radioactiveTier = Math.max(radioactiveTier, 1);
+    innatePierce = 3;
+  } else if (projObj === 748) {
+    // Cryo-Pistol, Cryo-Rifle
+    freezeTier = Math.max(freezeTier, 1);
+    innatePierce = 2;
+  } else if (projObj === 649 || projObj === 749) {
+    // Homing Bolters / Plasma Hunter
+    innateHoming = Math.max(innateHoming, 7);
+  } else if (projObj === 785 || weaponDef.uniqueId === 1232) {
+    // Nuclear Pistol / Nuclear Sword
+    radioactiveTier = Math.max(radioactiveTier, 1);
+  } else if (projObj === 630) {
+    // Pulverizer concussive shockwave
+    innatePierce = 8;
+  } else if (weaponDef.uniqueId === 1131) {
+    // Spraycan
+    acidTier = Math.max(acidTier, 1);
+    innatePierce = 3;
+  } else if (weaponDef.uniqueId === 1009) {
+    // Gasoline Blade
+    burnTier = Math.max(burnTier, 1);
+  } else if (weaponDef.uniqueId === 1193) {
+    // Frost Sword
+    freezeTier = Math.max(freezeTier, 1);
+  }
 
   for (let i = 0; i < modIds.length; i++) {
     const mod = MOD_BY_ID.get(modIds[i]);
@@ -253,10 +365,10 @@ export function computeEffectiveWeaponStats(
     if (d.lightningTierAdd !== undefined) lightningTier += d.lightningTierAdd;
 
     if (d.laserSight) laserSight = true;
-    if (d.chainJump) chainJump = true;
-    if (d.magnetPull) magnetPull = true;
-    if (d.sentientTurret) sentientTurret = true;
-    if (d.meleeExtraAttack) meleeExtraAttack = true;
+    if (d.chainJump) chainJumpCount += 1;
+    if (d.magnetPull) magnetPullCount += 1;
+    if (d.sentientTurret) sentientTurretCount += 1;
+    if (d.meleeExtraAttack) meleeExtraAttackCount += 1;
     if (d.meleeAutoAttack) meleeAutoAttack = true;
     if (d.selfDamageImmune) selfDamageImmune = true;
     if (d.elementImmune && !elementImmunities.includes(d.elementImmune)) {
@@ -275,12 +387,33 @@ export function computeEffectiveWeaponStats(
     if (d.etherealShot) etherealShot = true;
     if (d.ragnarokNova) ragnarokNova = true;
 
+    if (d.critChanceAdd !== undefined) modCritChanceAdd += d.critChanceAdd;
+    if (d.splitOnHitCount !== undefined) splitOnHitCount += d.splitOnHitCount;
+    if (d.onKillNovaElement && d.onKillNovaElement !== 'none') {
+      onKillNovaElement = d.onKillNovaElement;
+    }
+    if (d.critChainCount !== undefined) critChainCount += d.critChainCount;
+    if (d.orbitSatellites !== undefined) orbitSatellites += d.orbitSatellites;
+    if (d.boomerangReturn) boomerangReturn = true;
+    if (d.cursedGlassMult !== undefined) cursedGlassMult *= d.cursedGlassMult;
+    if (d.frostPuddleTrail) frostPuddleTrail = true;
+
     if (d.armorAdd !== undefined) armorAdd += d.armorAdd;
     if (d.shieldAdd !== undefined) shieldAdd += d.shieldAdd;
     if (d.speedMult !== undefined) speedMult *= d.speedMult;
     if (d.pickupRangeMult !== undefined) pickupRangeMult *= d.pickupRangeMult;
     if (d.passiveAmmoRegen !== undefined) passiveAmmoRegen += d.passiveAmmoRegen;
   }
+
+  // Clamp additive stacks cleanly to balanced bounds
+  sentientTurretCount = Math.min(3, sentientTurretCount);
+  chainJumpCount = Math.min(6, chainJumpCount);
+  magnetPullCount = Math.min(4, magnetPullCount);
+  meleeExtraAttackCount = Math.min(3, meleeExtraAttackCount);
+  splitOnHitCount = Math.min(6, splitOnHitCount);
+  critChainCount = Math.min(4, critChainCount);
+  orbitSatellites = Math.min(4, orbitSatellites);
+  cursedGlassMult = Math.min(1.85, Math.max(1, cursedGlassMult));
 
   // Golden Weapon Upgrade: +35% damage, +15% fire rate, -20% overheat
   if (golden) {
@@ -301,16 +434,64 @@ export function computeEffectiveWeaponStats(
     selfDamageImmune = true;
   }
 
-  cooldownMult *= skillCooldownMult * gunNutReloadMult;
-  // Prevent runaway multiplicative cooldown stacking (e.g. 4x crazy reloader)
-  cooldownMult = Math.max(0.38, cooldownMult);
-  projectileSpreadMult *= skillSpreadMult;
+  let meleeReachMult = 1;
+  let meleeArmorPierce = 0;
+  let meleeLungeBonus = 0;
+  let meleePowerChargeBonus = 0;
+  let meleeReflectBounceAdd = 0;
+  let meleeReflectSpeedMult = 1;
+  let meleeWaveProjectiles = 0;
+  let meleeCritBonus = 0;
 
   if (isMelee) {
     const ghostBladeMult = getSkillEffectValue(skillRanks, 'melee_size_mult', 1);
     const sweepingMult = getSkillEffectValue(skillRanks, 'snare_radius_mult', 1);
     projectileScaleMult *= ghostBladeMult * (1 + (sweepingMult - 1) * 0.5);
+
+    // Eliminate melee no-ops: translate ranged mod stats into authentic melee mechanics
+    if (lifeTicksMult > 1) {
+      meleeReachMult *= 1 + (lifeTicksMult - 1) * 0.65;
+      projectileScaleMult *= 1 + (lifeTicksMult - 1) * 0.22;
+    }
+    if (projectileSpreadMult < 1) {
+      // Choke / Scope / Funnel tightens melee arcs into high-crit focused shockwave strikes
+      const chokeFocus = 1 - Math.max(0.2, projectileSpreadMult);
+      meleeCritBonus += chokeFocus * 0.28;
+      damageMult *= 1 + chokeFocus * 0.2;
+      meleeReachMult *= 1 + chokeFocus * 0.22;
+    }
+    if (extraBouncesAdd > 0) {
+      meleeReflectBounceAdd = extraBouncesAdd;
+      meleeReflectSpeedMult = 1 + extraBouncesAdd * 0.14;
+      meleeWaveProjectiles += Math.min(3, Math.ceil(extraBouncesAdd / 2));
+    }
+    if (heatseekingAdd > 0) {
+      meleeLungeBonus = Math.min(4.8, heatseekingAdd * 0.35);
+    }
+    if (pierceAdd > 0) {
+      meleeArmorPierce = pierceAdd;
+      damageMult *= 1 + pierceAdd * 0.08;
+    }
+    if (projectileSpeedMult > 1) {
+      cooldownMult /= 1 + (projectileSpeedMult - 1) * 0.35;
+      meleeReflectSpeedMult *= 1 + (projectileSpeedMult - 1) * 0.3;
+    }
+    if (weaponDef.ammoType === 0) {
+      const ammoEff =
+        refundChanceAdd * 1.4 +
+        passiveAmmoRegen * 0.55 +
+        (ammoCostMult < 1 ? (1 - ammoCostMult) * 1.25 : 0);
+      if (ammoEff > 0) {
+        meleePowerChargeBonus = ammoEff * 6.5;
+        cooldownMult *= Math.max(0.84, 1 - ammoEff * 0.08);
+      }
+    }
   }
+
+  cooldownMult *= skillCooldownMult * gunNutReloadMult;
+  // Prevent runaway multiplicative cooldown stacking (e.g. 4x crazy reloader)
+  cooldownMult = Math.max(0.38, cooldownMult);
+  projectileSpreadMult *= skillSpreadMult;
 
   const baseDamageFactor = weaponDef.damageFactor > 0 ? weaponDef.damageFactor : 1;
   const baseProjAmount = Math.max(1, weaponDef.projectileAmount);
@@ -353,8 +534,15 @@ export function computeEffectiveWeaponStats(
     1,
     Math.round((baseProjAmount + projectileAmountAdd) * projectileAmountMult),
   );
-  // Cap per-volley projectiles so extreme mod stacks stay fast and readable
+  // Cap per-volley projectiles so extreme mod stacks stay fast and readable.
+  // When a native high-pellet signature weapon (e.g. QUAD SHOTGUN x40) clamps to 24,
+  // preserve its signature total volley punch proportionally without exceeding caps.
   const projectileAmount = Math.min(24, rawProjAmount);
+  const clampedPelletDamageBoost =
+    !isMelee && baseProjAmount > 24 && rawProjAmount > 24
+      ? Math.min(1.68, rawProjAmount / projectileAmount)
+      : 1;
+  const finalDamage = rawDamage * clampedPelletDamageBoost;
 
   const rawBaseSpeed =
     weaponDef.projectileSpeed > 0
@@ -436,12 +624,27 @@ export function computeEffectiveWeaponStats(
   }
   const rawAmmoCost = weaponDef.ammoType === 0 ? 0 : tunedBaseAmmoCost * ammoCostMult;
   const ammoCost = weaponDef.ammoType === 0 ? 0 : Math.max(1, Math.round(rawAmmoCost));
+  const fractionalAmmoSave =
+    weaponDef.ammoType === 0 || rawAmmoCost <= 0
+      ? 0
+      : rawAmmoCost < 1
+        ? Math.max(0, Math.min(0.85, 1 - rawAmmoCost))
+        : rawAmmoCost < ammoCost
+          ? Math.max(0, Math.min(0.5, (ammoCost - rawAmmoCost) / ammoCost))
+          : 0;
+  const baseRefundChance = Math.max(0, Math.min(0.95, weaponDef.refundChance + refundChanceAdd));
+  const ammoSaveChance = Math.max(
+    0,
+    Math.min(0.95, 1 - (1 - baseRefundChance) * (1 - fractionalAmmoSave)),
+  );
 
   const baseLifeTicks = isMelee
     ? 6
-    : weaponDef.ammoType === 5
-      ? 95
-      : Math.max(36, Math.min(120, Math.round(420 / Math.max(2, baseSpeed))));
+    : projObj === 638 || projObj === 641
+      ? 110
+      : weaponDef.ammoType === 5
+        ? 95
+        : Math.max(36, Math.min(120, Math.round(420 / Math.max(2, baseSpeed))));
   const lifeTicks = Math.max(4, Math.round(baseLifeTicks * lifeTicksMult));
 
   return {
@@ -451,18 +654,19 @@ export function computeEffectiveWeaponStats(
     projectileAmount,
     projectileSpeed,
     projectileSpread,
-    damage: rawDamage,
+    damage: finalDamage,
     projectileScale: Math.max(0.25, Math.min(3.5, (weaponDef.projectileScale || 1) * projectileScaleMult)),
-    extraBounces: Math.max(0, weaponDef.extraProjectileBounces + extraBouncesAdd),
-    pierce: Math.max(0, pierceAdd + (isMelee ? 8 : 0)),
-    heatseekingRate: Math.max(0, weaponDef.heatseekingRate + heatseekingAdd),
+    extraBounces: Math.max(0, weaponDef.extraProjectileBounces + innateBounces + extraBouncesAdd),
+    pierce: Math.max(0, innatePierce + pierceAdd + (isMelee ? 8 : 0)),
+    heatseekingRate: Math.max(0, weaponDef.heatseekingRate + innateHoming + heatseekingAdd),
     overheatPerShot,
     ammoCost,
+    ammoSaveChance,
     lifeTicks,
     lifestealChance: Math.max(0, Math.min(0.85, weaponDef.lifestealChance + lifestealAdd)),
-    refundChance: Math.max(0, Math.min(0.95, weaponDef.refundChance + refundChanceAdd)),
+    refundChance: baseRefundChance,
     knockbackMult,
-    critChanceBonus: skillCritAdd,
+    critChanceBonus: Math.min(0.85, skillCritAdd + modCritChanceAdd + meleeCritBonus),
     burnTier,
     freezeTier,
     acidTier,
@@ -470,10 +674,14 @@ export function computeEffectiveWeaponStats(
     radioactiveTier,
     lightningTier,
     laserSight,
-    chainJump,
-    magnetPull,
-    sentientTurret,
-    meleeExtraAttack,
+    chainJump: chainJumpCount > 0,
+    chainJumpCount,
+    magnetPull: magnetPullCount > 0,
+    magnetPullCount,
+    sentientTurret: sentientTurretCount > 0,
+    sentientTurretCount,
+    meleeExtraAttack: meleeExtraAttackCount > 0,
+    meleeExtraAttackCount,
     meleeAutoAttack,
     selfDamageImmune,
     elementImmunities,
@@ -481,6 +689,20 @@ export function computeEffectiveWeaponStats(
     teleportShot,
     etherealShot,
     ragnarokNova,
+    splitOnHitCount,
+    onKillNovaElement,
+    critChainCount,
+    orbitSatellites,
+    boomerangReturn,
+    cursedGlassMult,
+    frostPuddleTrail,
+    meleeReachMult,
+    meleeArmorPierce,
+    meleeLungeBonus,
+    meleePowerChargeBonus,
+    meleeReflectBounceAdd,
+    meleeReflectSpeedMult,
+    meleeWaveProjectiles,
     armorAdd,
     shieldAdd,
     speedMult,
@@ -668,6 +890,18 @@ export function computeModAttachPreview(
     if (d.teleportShot) highlights.push('WARP SHOTS');
     if (d.etherealShot) highlights.push('WALL PHASE');
     if (d.ragnarokNova) highlights.push('RAGNAROK NOVA');
+    if (d.splitOnHitCount) highlights.push(`+${d.splitOnHitCount} SPLIT SHARDS`);
+    if (d.onKillNovaElement && d.onKillNovaElement !== 'none') {
+      highlights.push(`${d.onKillNovaElement.toUpperCase()} KILL NOVA`);
+    }
+    if (d.critChainCount) highlights.push(`CRIT ARC x${d.critChainCount}`);
+    if (d.orbitSatellites) highlights.push(`+${d.orbitSatellites} ORBITER`);
+    if (d.boomerangReturn) highlights.push('BOOMERANG');
+    if (d.frostPuddleTrail) highlights.push('FROST PUDDLE');
+    if (d.critChanceAdd) highlights.push(`+${Math.round(d.critChanceAdd * 100)}% CRIT`);
+    if (d.cursedGlassMult && d.cursedGlassMult > 1) {
+      highlights.push(`CURSED +${Math.round((d.cursedGlassMult - 1) * 100)}% RISK`);
+    }
   }
 
   return {
