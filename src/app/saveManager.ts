@@ -8,6 +8,7 @@
 import {
   SAVE_SCHEMA_VERSION,
   SAVE_STORAGE_KEY,
+  type AmmoType,
   type AssetPackMode,
   type AudioSettings,
   type BossId,
@@ -20,8 +21,8 @@ import {
   type TargetFps,
 } from '../contracts/index.js';
 import {
+  ALL_TRIALS,
   BOSS_BY_ID,
-  CHALLENGES,
   ENEMY_BY_ID,
   OUTCASTS,
   OUTCAST_BY_ID,
@@ -79,7 +80,12 @@ export function createDefaultSaveData(): SaveData {
     discoveredWeapons: [1015, 1001],
     discoveredEnemies: [],
     defeatedBosses: [],
+    unlockedMemoryFragments: [],
     completedChallenges: [],
+    killsByOutcast: {},
+    killsByAmmoType: {},
+    secretWallsOpened: 0,
+    bestInfiniteWave: 0,
     activeModifiers: [],
     renderSettings: { ...DEFAULT_RENDER_SETTINGS },
     audioSettings: { ...DEFAULT_AUDIO_SETTINGS },
@@ -171,7 +177,7 @@ export function sanitizeSaveData(raw: unknown): SaveData {
     }
   }
 
-  // Defeated bosses
+  // Defeated bosses & persisted Boss Memory Fragments (backward-compatible migration seeds from defeatedBosses)
   const defeatedBossSet = new Set<BossId>();
   if (Array.isArray(obj.defeatedBosses)) {
     for (const bid of obj.defeatedBosses) {
@@ -180,14 +186,43 @@ export function sanitizeSaveData(raw: unknown): SaveData {
       }
     }
   }
+  const memoryFragmentSet = new Set<BossId>(defeatedBossSet);
+  if (Array.isArray(obj.unlockedMemoryFragments)) {
+    for (const fid of obj.unlockedMemoryFragments) {
+      if (typeof fid === 'string' && BOSS_BY_ID.has(fid as BossId)) {
+        memoryFragmentSet.add(fid as BossId);
+      }
+    }
+  }
 
-  // Completed challenges
-  const validChallengeIds = new Set(CHALLENGES.map((c) => c.id));
+  // Completed challenges & targeted mastery trials
+  const validChallengeIds = new Set(ALL_TRIALS.map((c) => c.id));
   const completedChallengeSet = new Set<string>();
   if (Array.isArray(obj.completedChallenges)) {
     for (const cid of obj.completedChallenges) {
       if (typeof cid === 'string' && validChallengeIds.has(cid)) {
         completedChallengeSet.add(cid);
+      }
+    }
+  }
+
+  // Outcast & weapon ammo-class mastery kill counters
+  const killsByOutcast: Partial<Record<OutcastId, number>> = {};
+  if (obj.killsByOutcast && typeof obj.killsByOutcast === 'object') {
+    for (const [oid, val] of Object.entries(obj.killsByOutcast as Record<string, unknown>)) {
+      if (OUTCAST_BY_ID.has(oid as OutcastId)) {
+        const n = safeNonNegInt(val, 0);
+        if (n > 0) killsByOutcast[oid as OutcastId] = n;
+      }
+    }
+  }
+  const killsByAmmoType: Partial<Record<AmmoType, number>> = {};
+  if (obj.killsByAmmoType && typeof obj.killsByAmmoType === 'object') {
+    for (const [ak, val] of Object.entries(obj.killsByAmmoType as Record<string, unknown>)) {
+      const aNum = Number(ak);
+      if (Number.isInteger(aNum) && aNum >= 0 && aNum <= 5) {
+        const n = safeNonNegInt(val, 0);
+        if (n > 0) killsByAmmoType[aNum as AmmoType] = n;
       }
     }
   }
@@ -313,7 +348,12 @@ export function sanitizeSaveData(raw: unknown): SaveData {
     discoveredWeapons: [...discoveredWeaponSet],
     discoveredEnemies: [...discoveredEnemySet],
     defeatedBosses: [...defeatedBossSet],
+    unlockedMemoryFragments: [...memoryFragmentSet],
     completedChallenges: [...completedChallengeSet],
+    killsByOutcast,
+    killsByAmmoType,
+    secretWallsOpened: safeNonNegInt(obj.secretWallsOpened, 0),
+    bestInfiniteWave: safeNonNegInt(obj.bestInfiniteWave, 0),
     activeModifiers: [...activeModifierSet],
     renderSettings,
     audioSettings,
@@ -416,6 +456,13 @@ export class SaveManager {
       this.data.defeatedBosses.push(bossId);
       changed = true;
     }
+    if (!this.data.unlockedMemoryFragments) {
+      this.data.unlockedMemoryFragments = [];
+    }
+    if (!this.data.unlockedMemoryFragments.includes(bossId)) {
+      this.data.unlockedMemoryFragments.push(bossId);
+      changed = true;
+    }
 
     // Unlock thematic boss victory skins
     const bossSkinMap: Record<BossId, SkinId> = {
@@ -437,11 +484,31 @@ export class SaveManager {
   }
 
   /**
-   * Evaluates all 18 Weapon Challenges against current run + lifetime stats,
-   * rewarding gold & skill points immediately when newly completed.
+   * Records a persistent memory fragment unlock independently (e.g., boss kill or migration).
+   */
+  public unlockMemoryFragment(bossId: BossId): boolean {
+    if (!BOSS_BY_ID.has(bossId)) return false;
+    if (!this.data.unlockedMemoryFragments) {
+      this.data.unlockedMemoryFragments = [];
+    }
+    if (this.data.unlockedMemoryFragments.includes(bossId)) return false;
+    this.data.unlockedMemoryFragments.push(bossId);
+    this.save();
+    return true;
+  }
+
+  /**
+   * Evaluates all 18 Core Challenges + 10 Weapon-Mastery & Outcast-Specific Trials
+   * against current run + lifetime stats, rewarding gold & skill points immediately.
    */
   public evaluateChallenges(state: SimState): string[] {
     const newlyCompleted: string[] = [];
+
+    // Sync best infinite wave counter cleanly
+    const runInfWaves = state.runStats.infiniteWavesCleared ?? 0;
+    if (runInfWaves > (this.data.bestInfiniteWave ?? 0)) {
+      this.data.bestInfiniteWave = runInfWaves;
+    }
 
     // Also check milestone skin unlocks
     if (state.clearedNodeIds.includes('act1_canyon')) {
@@ -454,7 +521,7 @@ export class SaveManager {
       this.unlockSkin('overlord');
     }
 
-    for (const chal of CHALLENGES) {
+    for (const chal of ALL_TRIALS) {
       if (this.data.completedChallenges.includes(chal.id)) continue;
 
       let satisfied = false;
@@ -474,6 +541,38 @@ export class SaveManager {
         case 'loop':
           satisfied =
             Math.max(this.data.bestLoop, state.loopCount) >= Number(chal.targetValue);
+          break;
+        case 'outcast_kills': {
+          const oid = chal.outcastId;
+          if (oid) {
+            const totalForOutcast = Math.max(
+              this.data.killsByOutcast?.[oid] ?? 0,
+              state.runStats.killsByOutcast?.[oid] ?? 0,
+            );
+            satisfied = totalForOutcast >= Number(chal.targetValue);
+          }
+          break;
+        }
+        case 'weapon_class_kills': {
+          const aType = chal.ammoType;
+          if (aType !== undefined) {
+            const totalForClass = Math.max(
+              this.data.killsByAmmoType?.[aType] ?? 0,
+              state.runStats.killsByAmmoType?.[aType] ?? 0,
+            );
+            satisfied = totalForClass >= Number(chal.targetValue);
+          }
+          break;
+        }
+        case 'secret_walls':
+          satisfied =
+            Math.max(this.data.secretWallsOpened ?? 0, state.runStats.secretWallsOpened ?? 0) >=
+            Number(chal.targetValue);
+          break;
+        case 'infinite_waves':
+          satisfied =
+            Math.max(this.data.bestInfiniteWave ?? 0, state.runStats.infiniteWavesCleared ?? 0) >=
+            Number(chal.targetValue);
           break;
       }
 

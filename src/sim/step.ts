@@ -8,6 +8,7 @@
 import {
   LOGICAL_HEIGHT,
   LOGICAL_WIDTH,
+  TileKind,
   type ActId,
   type AmmoType,
   type BiomeNodeDef,
@@ -17,6 +18,7 @@ import {
   type OutcastId,
   type PlayerState,
   type ShopUpgradeCounts,
+  type ShrineChoiceId,
   type SimEvent,
   type SimState,
   type SkinId,
@@ -24,7 +26,10 @@ import {
 } from '../contracts/index.js';
 import {
   MOD_BY_ID,
+  MODS,
   SKILL_NODE_BY_ID,
+  WEAPONS,
+  getEnemyDef,
   getModDef,
   getOutcastDef,
   getOverworldNode,
@@ -47,6 +52,8 @@ import {
 import { resolveCircleVsTilemap } from './collision.js';
 import {
   MAX_ENEMIES,
+  applyDamageToEnemy,
+  applyDamageToPlayer,
   applyEnemyAffixes,
   checkPlayerLavaHazard,
   createEnemyState,
@@ -55,6 +62,7 @@ import {
   markNodeCleared,
   pickRandomModForNode,
   pickRandomWeaponForNode,
+  pruneDeadEnemies,
   spawnPickup,
   stepPickups,
   stepProjectiles,
@@ -68,6 +76,7 @@ import {
 } from './freezeStorm.js';
 import {
   computeEffectiveWeaponStats,
+  computeRunModifiers,
   getSkillEffectValue,
   getWeaponModLimit,
   recordShieldRegen,
@@ -75,7 +84,13 @@ import {
   syncPlayerDerivedStats,
 } from './modGraph.js';
 import { chance, nextInt, normalizeSeed, pick } from './rng.js';
-import { computeReachableMask, findNearestWalkablePos, worldToTile } from './tilemap.js';
+import {
+  computeReachableMask,
+  findNearestWalkablePos,
+  getTileAt,
+  tileToWorldCenter,
+  worldToTile,
+} from './tilemap.js';
 import { createWeaponInstance, stepWeapons } from './weaponExec.js';
 import {
   SHOP_MAX_AMMO_CAP_BONUS,
@@ -141,6 +156,8 @@ export function clearRoomHazardsAndFx(state: SimState): void {
   else state.weaponWarpFlashes = [];
   if (state.enemyHazards) state.enemyHazards.length = 0;
   else state.enemyHazards = [];
+  state.waveState = null;
+  state.shrineState = null;
 }
 
 export const TRAINING_DUMMY_COMBAT_HP = 40;
@@ -161,16 +178,19 @@ export const AREA_CLEAR_BEAT_TICKS = 33; // ~0.55s celebratory room-clear wave b
  * hatch: switches from `EXIT` to `[E] DESCEND` (or `[E] END RUN`) within 64px.
  */
 export function getExitHatchPromptText(
-  state: Pick<SimState, 'screenMode' | 'map' | 'player'>,
+  state: Pick<SimState, 'screenMode' | 'map' | 'player' | 'waveState'>,
   interactGlyph = '[E]',
 ): string | null {
   if (state.screenMode !== 'combat' || !state.map.exitUnlocked) return null;
   const dist = Math.hypot(state.player.x - state.map.exitX, state.player.y - state.map.exitY);
   const isEndRun = state.map.exitKind === 'end_run';
+  const isInfiniteExtract = state.waveState?.mode === 'infinite';
+  const verb = isEndRun ? 'END RUN' : isInfiniteExtract ? 'EXTRACT' : 'DESCEND';
+  const idle = isEndRun ? 'END RUN' : isInfiniteExtract ? 'EXTRACT' : 'EXIT';
   if (dist <= EXIT_PROMPT_RADIUS) {
-    return `${interactGlyph} ${isEndRun ? 'END RUN' : 'DESCEND'}`;
+    return `${interactGlyph} ${verb}`;
   }
-  return isEndRun ? 'END RUN' : 'EXIT';
+  return idle;
 }
 
 /**
@@ -846,6 +866,26 @@ export function enterNode(state: SimState, nodeId: string): SimState {
     return state;
   }
 
+  if (node.nodeType === 'shrine') {
+    state.screenMode = 'combat';
+    state.map.exitUnlocked = true;
+    const altarX = tileToWorldCenter(Math.floor(state.map.width * 0.5), state.map.tileSize);
+    const altarY = tileToWorldCenter(Math.floor(state.map.height * 0.5), state.map.tileSize);
+    state.shrineState = {
+      altarX,
+      altarY,
+      resolved: false,
+      modalOpen: true,
+      gambleCost: 110 + node.act * 45,
+      bloodCostHp: Math.max(15, Math.round(p.maxHp * 0.2)),
+    };
+    state.stageBannerActLabel = formatActRoman(node.act);
+    state.stageBannerTitle = node.displayName;
+    state.stageBannerTicks = STAGE_BANNER_DURATION_TICKS;
+    state.events.push({ type: 'music_change', trackKey: node.musicKey, stem: 'a' });
+    return state;
+  }
+
   state.screenMode = 'combat';
   startRoomPortIn(state, node);
 
@@ -865,23 +905,92 @@ export function enterNode(state: SimState, nodeId: string): SimState {
     spawnPickup(state, kind, pt.x, pt.y);
   }
 
-  // Spawn enemies scaled cleanly by node difficulty, room count, and loop count
-  // Round 2 pacing trims Act 1-2 density (~18%) so fights flow pocket-by-pocket
+  // Initialize Wave State for 3-Wave Arena Gauntlet & Multi-Wave Infinite Survival
+  if (node.nodeType === 'arena') {
+    state.waveState = {
+      mode: 'arena',
+      wave: 1,
+      maxWaves: 3,
+      wavesCleared: 0,
+      awaitingNextWave: false,
+      intermissionTicks: 0,
+      nextWaveX: 0,
+      nextWaveY: 0,
+      nextWaveDwellTicks: 0,
+      bannerTicks: 150,
+      bannerText: 'WAVE 1 / 3',
+      goldMult: 1.0,
+    };
+  } else if (node.nodeType === 'infinite') {
+    const nextSpot = findNearestWalkablePos(
+      state.map,
+      state.map.exitX - 64,
+      state.map.exitY,
+    );
+    state.waveState = {
+      mode: 'infinite',
+      wave: 1,
+      maxWaves: null,
+      wavesCleared: 0,
+      awaitingNextWave: false,
+      intermissionTicks: 0,
+      nextWaveX: nextSpot.x,
+      nextWaveY: nextSpot.y,
+      nextWaveDwellTicks: 0,
+      bannerTicks: 150,
+      bannerText: 'WAVE 1 — SURVIVAL',
+      goldMult: 1.0,
+    };
+  }
+
+  spawnRoomOrWaveEnemies(state, node, world.spawnPoints, 1);
+
+  state.events.push({
+    type: 'music_change',
+    trackKey: node.musicKey,
+    stem: 'a',
+    ambienceKey: node.ambienceKey,
+  });
+
+  if (node.act !== prevAct && (node.act === 1 || node.act === 2 || node.act === 3)) {
+    emitLokiComment(state, `act${node.act}` as 'act1' | 'act2' | 'act3');
+  }
+
+  return state;
+}
+
+/**
+ * Spawns deterministic combat enemies for standard combat rooms, 3-wave Arena
+ * gauntlets, and escalating Infinite survival waves — honoring Loop 1–3 affixes
+ * and all 10 rule-twisting Run Modifiers.
+ */
+function spawnRoomOrWaveEnemies(
+  state: SimState,
+  node: BiomeNodeDef,
+  spawnPoints: Array<{ x: number; y: number }>,
+  waveNum: number,
+): void {
+  const runMods = computeRunModifiers(state.activeModifiers);
   const pool = node.enemyPool.length > 0 ? node.enemyPool : ['bandit'];
   const nonDummyPool = pool.filter((id) => id !== 'training_dummy');
   const activePool = nonDummyPool.length > 0 ? nonDummyPool : pool;
-  const rawBaseCount =
-    node.nodeType === 'stash'
-      ? 2
-      : node.nodeType === 'training'
-        ? node.id === 'act0_easytraining'
-          ? 3
-          : node.id === 'act0_mediumtraining'
-            ? 4
-            : 5
-        : node.nodeType === 'arena'
-          ? Math.round((12 + node.difficultyTier) * (node.act <= 2 ? 0.82 : 1.0))
-          : 5 + node.roomCount * 2 + Math.floor(node.difficultyTier * 0.75);
+
+  let rawBaseCount: number;
+  if (node.nodeType === 'stash') {
+    rawBaseCount = 2;
+  } else if (node.nodeType === 'training') {
+    rawBaseCount =
+      node.id === 'act0_easytraining' ? 3 : node.id === 'act0_mediumtraining' ? 4 : 5;
+  } else if (node.nodeType === 'arena') {
+    // True 3-wave escalating Arena: Wave 1 (~6), Wave 2 (~9), Wave 3 (~12)
+    rawBaseCount = 3 + waveNum * 3;
+  } else if (node.nodeType === 'infinite') {
+    // True escalating Infinite survival waves: Wave 1 (7) -> Wave 2 (10) -> Wave 3 (13)...
+    rawBaseCount = Math.min(28, 4 + waveNum * 3);
+  } else {
+    rawBaseCount = 5 + node.roomCount * 2 + Math.floor(node.difficultyTier * 0.75);
+  }
+
   const baseCount =
     node.nodeType === 'combat' && node.act <= 2
       ? Math.max(5, Math.round(rawBaseCount * 0.82))
@@ -899,9 +1008,9 @@ export function enterNode(state: SimState, nodeId: string): SimState {
   }
 
   const reachable = computeReachableMask(state.map);
-  const isLoopCombatRoom =
-    state.loopCount >= 1 &&
-    (node.nodeType === 'combat' || node.nodeType === 'arena' || node.nodeType === 'infinite');
+  const isCombatWave =
+    node.nodeType === 'combat' || node.nodeType === 'arena' || node.nodeType === 'infinite';
+  const isLoopCombatRoom = state.loopCount >= 1 && isCombatWave;
   const invasionPool =
     isLoopCombatRoom && node.act === 1
       ? LOOP_INVASION_POOL_ACT1
@@ -912,12 +1021,39 @@ export function enterNode(state: SimState, nodeId: string): SimState {
   const minInvaders = invasionPool ? Math.max(1, Math.floor(totalEnemies * 0.22)) : 0;
   let invaderCount = 0;
 
-  const eliteRate = state.loopCount >= 2 ? 0.42 : 0.3;
-  const minElites = isLoopCombatRoom && totalEnemies >= 3 ? (state.loopCount >= 2 ? 3 : 2) : 0;
+  let eliteRate = state.loopCount >= 2 ? 0.42 : state.loopCount >= 1 ? 0.3 : 0;
+  if (isCombatWave) {
+    if (runMods.ragnarokEliteBonus) eliteRate += 0.2;
+    if (runMods.ironLegionShields) eliteRate = Math.max(eliteRate, 0.28);
+    if (runMods.mythicJuggernauts) eliteRate = Math.max(eliteRate, 0.25);
+    if (runMods.shadowDualAffix) eliteRate = Math.max(eliteRate, 0.32);
+    if (runMods.valhallaHalvedHealing) eliteRate = Math.min(0.85, Math.max(0.24, eliteRate * 2));
+    if (waveNum >= 2) eliteRate = Math.min(0.8, eliteRate + (waveNum - 1) * 0.14);
+  }
+  const forceElites =
+    isLoopCombatRoom ||
+    (isCombatWave &&
+      (runMods.ironLegionShields ||
+        runMods.ragnarokEliteBonus ||
+        runMods.valhallaHalvedHealing ||
+        runMods.mythicJuggernauts ||
+        runMods.shadowDualAffix ||
+        waveNum >= 2));
+  const minElites =
+    forceElites && totalEnemies >= 3
+      ? state.loopCount >= 2 || runMods.shadowDualAffix
+        ? 3
+        : Math.max(2, waveNum >= 3 ? 3 : 2)
+      : 0;
   let eliteCount = 0;
 
+  const fallbackSpawns =
+    spawnPoints.length > 0
+      ? spawnPoints
+      : collectWaveSpawnPoints(state);
+
   for (let i = 0; i < totalEnemies; i++) {
-    const pt = world.spawnPoints[i % world.spawnPoints.length];
+    const pt = fallbackSpawns[i % fallbackSpawns.length];
     const jitterX = node.nodeType === 'training' ? 0 : nextInt(state, -4, 4);
     const jitterY = node.nodeType === 'training' ? 0 : nextInt(state, -4, 4);
     let defId: string;
@@ -937,25 +1073,37 @@ export function enterNode(state: SimState, nodeId: string): SimState {
       defId = pick(state, pool);
     }
     const enemy = createEnemyState(state, defId, pt.x + jitterX, pt.y + jitterY);
+    // Escalate HP slightly on Arena Wave 2-3 & Infinite Wave 2+
+    if (waveNum >= 2 && !enemy.isBoss) {
+      const waveHpScale = 1 + (waveNum - 1) * 0.16;
+      enemy.maxHp = Math.round(enemy.maxHp * waveHpScale);
+      enemy.hp = enemy.maxHp;
+    }
     if (node.nodeType === 'training' && defId === 'training_dummy') {
-      // Keep Hub shooting-range dummy at 500 HP for DPS checks, while making training
-      // ground target dummies crisp and destroyable so practice rooms never bog down.
       enemy.maxHp = TRAINING_DUMMY_COMBAT_HP;
       enemy.hp = TRAINING_DUMMY_COMBAT_HP;
     }
     if (
-      isLoopCombatRoom &&
+      forceElites &&
       defId !== 'training_dummy' &&
       !enemy.isBoss &&
-      (chance(state, eliteRate) || (totalEnemies - i <= minElites - eliteCount && eliteCount < minElites))
+      (chance(state, eliteRate) ||
+        (totalEnemies - i <= minElites - eliteCount && eliteCount < minElites))
     ) {
-      const firstAffix = pick(state, ALL_ELITE_AFFIXES);
+      const firstAffix: EnemyAffix =
+        runMods.ironLegionShields && eliteCount < 2
+          ? 'shielded'
+          : pick(state, ALL_ELITE_AFFIXES);
       const rolled: EnemyAffix[] = [firstAffix];
-      if (state.loopCount >= 2 && (eliteCount % 2 === 0 || chance(state, 0.6))) {
+      const allowDual = state.loopCount >= 2 || runMods.shadowDualAffix || waveNum >= 4;
+      if (allowDual && (eliteCount % 2 === 0 || chance(state, 0.6))) {
         const remaining = ALL_ELITE_AFFIXES.filter((a) => a !== firstAffix);
         rolled.push(pick(state, remaining));
       }
       applyEnemyAffixes(state, enemy, rolled);
+      if (runMods.mythicJuggernauts) {
+        enemy.armor += 2;
+      }
       eliteCount += 1;
     }
     const etx = worldToTile(enemy.x, state.map.tileSize);
@@ -968,19 +1116,203 @@ export function enterNode(state: SimState, nodeId: string): SimState {
     }
     state.enemies.push(enemy);
   }
+}
 
-  state.events.push({
-    type: 'music_change',
-    trackKey: node.musicKey,
-    stem: 'a',
-    ambienceKey: node.ambienceKey,
+function collectWaveSpawnPoints(state: SimState): Array<{ x: number; y: number }> {
+  const map = state.map;
+  const p = state.player;
+  const reachable = computeReachableMask(map);
+  const candidates: Array<{ x: number; y: number }> = [];
+  for (let ty = 2; ty < map.height - 2; ty += 2) {
+    for (let tx = 2; tx < map.width - 2; tx += 2) {
+      const idx = ty * map.width + tx;
+      if (!reachable[idx] || (map.tiles[idx] as TileKind) !== TileKind.Floor) continue;
+      const wx = tileToWorldCenter(tx, map.tileSize);
+      const wy = tileToWorldCenter(ty, map.tileSize);
+      if (Math.hypot(wx - p.x, wy - p.y) >= 104) {
+        candidates.push({ x: wx, y: wy });
+      }
+    }
+  }
+  if (candidates.length === 0) {
+    const safe = findNearestWalkablePos(map, map.exitX, map.exitY);
+    candidates.push(safe);
+  }
+  return candidates;
+}
+
+/**
+ * Triggers the next escalating wave inside an `infinite` survival node once
+ * the previous wave is cleared and the Extract / Next-Wave choice is active.
+ */
+export function triggerNextInfiniteWave(state: SimState): boolean {
+  const ws = state.waveState;
+  if (!ws || ws.mode !== 'infinite' || !ws.awaitingNextWave) return false;
+
+  const node = getOverworldNode(state.currentNodeId);
+  ws.wave += 1;
+  ws.awaitingNextWave = false;
+  ws.nextWaveDwellTicks = 0;
+  ws.intermissionTicks = 0;
+  ws.goldMult = Number((1 + (ws.wave - 1) * 0.25).toFixed(2));
+  ws.bannerText = `WAVE ${ws.wave} — ${Math.round(ws.goldMult * 100)}% GOLD`;
+  ws.bannerTicks = 150;
+  state.map.exitUnlocked = false;
+  state.exitDwellTicks = 0;
+
+  // Drop inter-wave supply pack near the Next Wave altar before foes surge in
+  const supplySpot = findNearestWalkablePos(state.map, state.player.x + 22, state.player.y);
+  const activeWep = state.player.weapons[state.player.activeSlot];
+  const activeDef = activeWep ? getWeaponDef(activeWep.uniqueId) : null;
+  const ammoType: AmmoType = activeDef && activeDef.ammoType !== 0 ? activeDef.ammoType : 1;
+  spawnPickup(state, 'ammo', supplySpot.x, supplySpot.y, {
+    value: Math.max(24, Math.round(state.player.maxAmmo[ammoType] * 0.3)),
+    ammoType,
   });
+  spawnPickup(state, 'hp', supplySpot.x - 16, supplySpot.y, { value: 25 });
 
-  if (node.act !== prevAct && (node.act === 1 || node.act === 2 || node.act === 3)) {
-    emitLokiComment(state, `act${node.act}` as 'act1' | 'act2' | 'act3');
+  spawnRoomOrWaveEnemies(state, node, collectWaveSpawnPoints(state), ws.wave);
+  state.events.push({
+    type: 'floating_text',
+    x: state.player.x,
+    y: state.player.y - 26,
+    text: `WAVE ${ws.wave} INCOMING!`,
+    color: '#c278ff',
+    scale: 1.3,
+  });
+  return true;
+}
+
+/**
+ * Resolves one of the 3 Norse Risk-Reward Shrine Altar choices (`blood_altar`,
+ * `loki_gamble`, `forge_blessing`) inside an active Act 1–3 Shrine node.
+ */
+export function useShrineChoice(state: SimState, choice: ShrineChoiceId): boolean {
+  const ss = state.shrineState;
+  if (!ss || ss.resolved) return false;
+  const p = state.player;
+  const node = getOverworldNode(state.currentNodeId);
+
+  switch (choice) {
+    case 'blood_altar': {
+      // Sacrifice 20% Max HP (min floor 45) for a Tier+1 multi-modded weapon!
+      const newMax = Math.max(45, p.maxHp - ss.bloodCostHp);
+      const actualSacrifice = Math.max(0, p.maxHp - newMax);
+      p.maxHp = newMax;
+      p.hp = Math.min(p.maxHp, Math.max(1, p.hp - Math.round(actualSacrifice * 0.5)));
+
+      const minTier = Math.min(6, Math.max(2, node.act + 1 + state.loopCount));
+      const pool = WEAPONS.filter((w) => w.weaponTier >= minTier);
+      const chosenWep = pool.length > 0 ? pick(state, pool) : pick(state, WEAPONS);
+      const m1 = pickRandomModForNode(state);
+      let m2 = pickRandomModForNode(state);
+      if (m2 === m1) {
+        const alt = MODS.find((m) => m.id !== m1 && m.tier >= 2);
+        if (alt) m2 = alt.id;
+      }
+      const dropSpot = findNearestWalkablePos(state.map, ss.altarX, ss.altarY + 26);
+      spawnPickup(state, 'weapon', dropSpot.x, dropSpot.y, {
+        weaponUniqueId: chosenWep.uniqueId,
+        mods: [m1, m2],
+        golden: node.act >= 3 || state.loopCount >= 1,
+        lifeTicks: 36000,
+      });
+      ss.resultText = `BLOOD ALTAR: -${actualSacrifice} MAX HP · FORGED ${chosenWep.name} (2 MODS)!`;
+      state.events.push({
+        type: 'floating_text',
+        x: p.x,
+        y: p.y - 20,
+        text: `BLOOD FORGED: ${chosenWep.name}!`,
+        color: '#ff4d6d',
+        scale: 1.2,
+      });
+      break;
+    }
+    case 'loki_gamble': {
+      if (p.gold < ss.gambleCost) return false;
+      p.gold -= ss.gambleCost;
+      const tier3Mods = MODS.filter((m) => m.tier >= 3);
+      const lucky = chance(state, 0.65);
+      if (lucky && tier3Mods.length > 0) {
+        const rune = pick(state, tier3Mods);
+        p.backpackMods.push(rune.id);
+        ss.resultText = `LOKI'S GAMBLE WON: +${rune.name} (TIER 3 RUNE) ADDED TO BACKPACK!`;
+        state.events.push({
+          type: 'floating_text',
+          x: p.x,
+          y: p.y - 20,
+          text: `JACKPOT: ${rune.name}!`,
+          color: '#c278ff',
+          scale: 1.25,
+        });
+      } else {
+        // Volatile curse outcome: HP sting + Tier 2 mod + partial gold refund
+        const mod = pickRandomModForNode(state);
+        const refund = Math.round(ss.gambleCost * 0.5);
+        p.gold += refund;
+        p.hp = Math.max(1, p.hp - 15);
+        p.backpackMods.push(mod);
+        ss.resultText = `LOKI'S TRICKSTER CURSE: -15 HP · RECOVERED ${refund}G & ${getModDef(mod).name}!`;
+        state.events.push({
+          type: 'floating_text',
+          x: p.x,
+          y: p.y - 20,
+          text: `CURSED BOON: ${getModDef(mod).name}`,
+          color: '#ff9c2a',
+          scale: 1.15,
+        });
+      }
+      break;
+    }
+    case 'forge_blessing': {
+      const heal = Math.round(p.maxHp * 0.5);
+      p.hp = Math.min(p.maxHp, p.hp + heal);
+      p.shield = p.maxShield;
+      for (let a = 1; a <= 5; a++) {
+        const idx = a as AmmoType;
+        p.ammo[idx] = Math.min(p.maxAmmo[idx], p.ammo[idx] + Math.round(p.maxAmmo[idx] * 0.5));
+      }
+      ss.resultText = `FORGE BLESSING: +${heal} HP & +50% AMMO RESTORED!`;
+      state.events.push({
+        type: 'floating_text',
+        x: p.x,
+        y: p.y - 20,
+        text: 'FORGE BLESSING!',
+        color: '#3df299',
+        scale: 1.2,
+      });
+      break;
+    }
   }
 
-  return state;
+  ss.resolved = true;
+  ss.choiceTaken = choice;
+  ss.modalOpen = false;
+  markNodeCleared(state, state.currentNodeId);
+  state.map.exitUnlocked = true;
+  state.events.push({ type: 'portal_open', x: state.map.exitX, y: state.map.exitY });
+  return true;
+}
+
+/**
+ * Opens Midgard Bazaar directly from any mid-run Campfire (giving Act 1, Act 2,
+ * and Act 3 runs reliable mid-run shop access).
+ */
+export function openBazaarFromCampfire(state: SimState): boolean {
+  if (state.screenMode !== 'campfire') return false;
+  state.screenMode = 'shop';
+  state.map.exitUnlocked = true;
+  const stockKey = `${state.act}:${state.loopCount}:${state.runStats.roomsCleared}:r${state.shopRerollCount ?? 0}`;
+  const cached = state.shopStockCache;
+  if (cached && cached.key === stockKey) {
+    state.shopOffers = cached.offers;
+  } else {
+    const freshOffers = generateShopOffers(state, getShopUpgradeBuys(state));
+    state.shopStockCache = { key: stockKey, offers: freshOffers };
+    state.shopOffers = freshOffers;
+  }
+  state.events.push({ type: 'music_change', trackKey: 'music_secretshop', stem: 'a' });
+  return true;
 }
 
 /**
@@ -994,8 +1326,8 @@ export function setPlayerOutcast(
 ): SimState {
   const outcast = getOutcastDef(outcastId);
   const p = state.player;
-  const hpBonus = getSkillEffectValue(state.skillRanks, 'max_hp_add', 0);
-  const powerCostMult = getSkillEffectValue(state.skillRanks, 'power_cost_mult', 1);
+  const hpBonus = getSkillEffectValue(state.skillRanks, 'max_hp_add', 0, outcast.id);
+  const powerCostMult = getSkillEffectValue(state.skillRanks, 'power_cost_mult', 1, outcast.id);
   const upgradeBuys = getShopUpgradeBuys(state);
 
   p.outcastId = outcast.id;
@@ -1015,6 +1347,10 @@ export function setPlayerOutcast(
   p.dashTicks = 0;
   p.counterattackTicks = 0;
   p.mooseMuscleClears = 0;
+  p.killStreakStacks = 0;
+  p.killStreakTicks = 0;
+  p.tempArmor = 0;
+  p.tempArmorTicks = 0;
   p.isInvisible = false;
   p.isInvulnerable = false;
 
@@ -1032,6 +1368,9 @@ export function setPlayerOutcast(
     p.weapons[0].mods,
     p.weapons[0].golden,
     state.skillRanks,
+    p.outcastId,
+    p.weapons[0].overclockLevel ?? 0,
+    p.weaponTemperBonus ?? 0,
   );
   syncPlayerDerivedStats(state, activeStats);
 
@@ -1075,6 +1414,9 @@ export function equipWeaponByUniqueId(
       active.mods,
       active.golden,
       state.skillRanks,
+      state.player.outcastId,
+      active.overclockLevel ?? 0,
+      state.player.weaponTemperBonus ?? 0,
     );
     syncPlayerDerivedStats(state, stats);
   }
@@ -1096,7 +1438,7 @@ export function attachModToWeapon(
   const weapon = state.player.weapons[slot];
   if (!weapon) return false;
 
-  const limit = getWeaponModLimit(state.skillRanks);
+  const limit = getWeaponModLimit(state.skillRanks, weapon.bonusSockets ?? 0);
   if (weapon.mods.length >= limit) return false;
 
   if (consumeBackpack) {
@@ -1116,6 +1458,9 @@ export function attachModToWeapon(
       active.mods,
       active.golden,
       state.skillRanks,
+      state.player.outcastId,
+      active.overclockLevel ?? 0,
+      state.player.weaponTemperBonus ?? 0,
     );
     syncPlayerDerivedStats(state, stats);
   }
@@ -1160,6 +1505,9 @@ export function detachModFromWeapon(
       active.mods,
       active.golden,
       state.skillRanks,
+      state.player.outcastId,
+      active.overclockLevel ?? 0,
+      state.player.weaponTemperBonus ?? 0,
     );
     syncPlayerDerivedStats(state, stats);
   }
@@ -1312,6 +1660,73 @@ export function buyShopOffer(state: SimState, offerId: string): boolean {
       upgradeWeaponGolden(state, p.activeSlot, true);
       break;
     }
+    case 'reroll_stalls': {
+      state.shopRerollCount = (state.shopRerollCount ?? 0) + 1;
+      const stockKey = `${state.act}:${state.loopCount}:${state.runStats.roomsCleared}:r${state.shopRerollCount}`;
+      const freshOffers = generateShopOffers(state, upgradeBuys);
+      state.shopStockCache = { key: stockKey, offers: freshOffers };
+      state.shopOffers = freshOffers;
+      state.events.push({
+        type: 'floating_text',
+        x: p.x,
+        y: p.y - 16,
+        text: 'STALLS RESTOCKED!',
+        color: '#38e0ff',
+      });
+      return true;
+    }
+    case 'overclock_forge': {
+      const wep = p.weapons[p.activeSlot];
+      if (wep) {
+        const nextLvl = (wep.overclockLevel ?? 0) + 1;
+        wep.overclockLevel = nextLvl;
+        if (nextLvl === 1 || nextLvl === 3) {
+          wep.bonusSockets = Math.min(2, (wep.bonusSockets ?? 0) + 1);
+        }
+        const stats = computeEffectiveWeaponStats(
+          getWeaponDef(wep.uniqueId),
+          wep.mods,
+          wep.golden,
+          state.skillRanks,
+          p.outcastId,
+          wep.overclockLevel,
+          p.weaponTemperBonus ?? 0,
+        );
+        syncPlayerDerivedStats(state, stats);
+        // Keep Overclock Forge repeatable with escalating price!
+        offer.purchased = false;
+        offer.price = 210 + nextLvl * 110 + state.loopCount * 40;
+        offer.name = `OVERCLOCK FORGE +${nextLvl}`;
+        state.events.push({
+          type: 'floating_text',
+          x: p.x,
+          y: p.y - 18,
+          text: `OVERCLOCK LV.${nextLvl}!`,
+          color: '#ffd257',
+          scale: 1.2,
+        });
+      }
+      break;
+    }
+    case 'cursed_rune_gamble': {
+      const tier3 = MODS.filter((m) => m.tier >= 3);
+      const rolled = tier3.length > 0 ? pick(state, tier3) : pick(state, MODS);
+      const attached = attachModToWeapon(state, rolled.id, p.activeSlot, false);
+      if (!attached) {
+        p.backpackMods.push(rolled.id);
+      }
+      // Keep Cursed Rune Gamble repeatable with escalating wager!
+      offer.purchased = false;
+      offer.price = Math.round(offer.price + 65);
+      state.events.push({
+        type: 'pickup_collect',
+        kind: 'mod',
+        x: p.x,
+        y: p.y,
+        label: `CURSED: ${rolled.name}`,
+      });
+      break;
+    }
   }
 
   state.events.push({
@@ -1325,17 +1740,21 @@ export function buyShopOffer(state: SimState, offerId: string): boolean {
 }
 
 /**
- * Executes a Campfire rest action (`heal`, `ammo`, `upgrade`, `skill`).
+ * Executes a Campfire rest or risk-reward sacrifice action
+ * (`heal`, `ammo`, `upgrade`, `skill`, `dismantle`, `temper`).
  */
 export function useCampfireAction(
   state: SimState,
-  action: 'heal' | 'ammo' | 'upgrade' | 'skill',
+  action: 'heal' | 'ammo' | 'upgrade' | 'skill' | 'dismantle' | 'temper',
 ): boolean {
   const p = state.player;
   const claimed = getCampfireClaimedList(state);
   const rewardKey = `${state.loopCount}:${state.currentNodeId}:${action}`;
 
-  if ((action === 'skill' || action === 'upgrade') && claimed.includes(rewardKey)) {
+  if (
+    (action === 'skill' || action === 'upgrade' || action === 'dismantle' || action === 'temper') &&
+    claimed.includes(rewardKey)
+  ) {
     state.events.push({
       type: 'floating_text',
       x: p.x,
@@ -1382,6 +1801,48 @@ export function useCampfireAction(
       if (!claimed.includes(rewardKey)) claimed.push(rewardKey);
       p.skillPoints += 1;
       state.events.push({ type: 'floating_text', x: p.x, y: p.y - 16, text: '+1 SKILL POINT!', color: '#ffd700' });
+      break;
+    }
+    case 'dismantle': {
+      if (!claimed.includes(rewardKey)) claimed.push(rewardKey);
+      const salvageSlot: 0 | 1 = p.weapons[1] !== null ? 1 : 0;
+      const salvaged = p.weapons[salvageSlot];
+      if (salvaged) {
+        for (const m of salvaged.mods) p.backpackMods.push(m);
+        if (salvageSlot === 1) {
+          p.weapons[1] = null;
+          p.activeSlot = 0;
+        } else {
+          p.weapons[0] = createWeaponInstance(state, getOutcastDef(p.outcastId).startingWeaponUniqueId, false);
+        }
+      }
+      const goldGain = 140 + state.act * 45;
+      const modId = pickRandomModForNode(state);
+      p.gold += goldGain;
+      state.runStats.goldCollected = (state.runStats.goldCollected ?? 0) + goldGain;
+      p.backpackMods.push(modId);
+      state.events.push({
+        type: 'floating_text',
+        x: p.x,
+        y: p.y - 16,
+        text: `SALVAGED: +${goldGain}G + ${getModDef(modId).name}`,
+        color: '#ff9c2a',
+      });
+      break;
+    }
+    case 'temper': {
+      if (!claimed.includes(rewardKey)) claimed.push(rewardKey);
+      const hpCost = Math.max(12, Math.round(p.maxHp * 0.15));
+      p.maxHp = Math.max(45, p.maxHp - hpCost);
+      p.hp = Math.min(p.maxHp, p.hp);
+      p.weaponTemperBonus = Number(((p.weaponTemperBonus ?? 0) + 0.18).toFixed(2));
+      state.events.push({
+        type: 'floating_text',
+        x: p.x,
+        y: p.y - 16,
+        text: `BLOOD TEMPER: +18% DMG (-${hpCost} MAX HP)`,
+        color: '#ff4d6d',
+      });
       break;
     }
   }
@@ -1482,14 +1943,14 @@ export function allocateSkillNode(state: SimState, nodeId: string): boolean {
     }
   }
 
-  const prevHpBonus = getSkillEffectValue(state.skillRanks, 'max_hp_add', 0);
+  const prevHpBonus = getSkillEffectValue(state.skillRanks, 'max_hp_add', 0, p.outcastId);
   const prevMaxAmmo = [...p.maxAmmo];
 
   p.skillPoints -= node.costPerRank;
   state.skillRanks[node.id] = currentRank + 1;
 
   // Apply immediate stat recalculations
-  const nextHpBonus = getSkillEffectValue(state.skillRanks, 'max_hp_add', 0);
+  const nextHpBonus = getSkillEffectValue(state.skillRanks, 'max_hp_add', 0, p.outcastId);
   if (nextHpBonus > prevHpBonus) {
     const diff = nextHpBonus - prevHpBonus;
     p.maxHp += diff;
@@ -1507,7 +1968,7 @@ export function allocateSkillNode(state: SimState, nodeId: string): boolean {
   }
 
   const outcast = getOutcastDef(p.outcastId);
-  const costMult = getSkillEffectValue(state.skillRanks, 'power_cost_mult', 1);
+  const costMult = getSkillEffectValue(state.skillRanks, 'power_cost_mult', 1, p.outcastId);
   p.powerChargeRequired = Math.max(30, Math.round(outcast.powerChargeRequired * costMult));
 
   state.events.push({
@@ -1729,6 +2190,168 @@ function applyPlayerEnemySeparation(state: SimState): void {
   }
 }
 
+export function getSporeVentPhase(tick: number, tx: number, ty: number): 'dormant' | 'warmup' | 'active' {
+  const phase = (tick + tx * 17 + ty * 31) % 180;
+  if (phase >= 145) return 'active';
+  if (phase >= 115) return 'warmup';
+  return 'dormant';
+}
+
+export function getShockGridPhase(tick: number, tx: number, ty: number): 'dormant' | 'warmup' | 'active' {
+  const phase = (tick + (tx + ty) * 6) % 180;
+  if (phase >= 150) return 'active';
+  if (phase >= 110) return 'warmup';
+  return 'dormant';
+}
+
+/**
+ * Advances deterministic biome-signature interactive floor hazards (Acid Pools,
+ * rhythmic Spore Vents, rhythmic Shock Grids, and telegraphed Spike / Rune Plates)
+ * affecting BOTH the player and ground enemies symmetrically.
+ */
+function stepBiomeTileHazards(state: SimState): void {
+  if (state.screenMode !== 'combat') return;
+  const map = state.map;
+  const ts = map.tileSize;
+  const p = state.player;
+  const pTx = worldToTile(p.x, ts);
+  const pTy = worldToTile(p.y, ts);
+  const pTile = getTileAt(map, pTx, pTy);
+
+  // 1. Player standing on AcidFloor, SporeVent, or ShockGrid
+  if (!p.isInvisible && p.dashTicks <= 0) {
+    if (pTile === TileKind.AcidFloor) {
+      p.acidShredTicks = Math.max(p.acidShredTicks ?? 0, 90);
+      if (state.tick % 32 === 0) {
+        applyDamageToPlayer(state, 6, p.x, p.y, 'acid', { name: 'CORROSIVE ACID' });
+      }
+    } else if (pTile === TileKind.ShockGrid && getShockGridPhase(state.tick, pTx, pTy) === 'active') {
+      p.shockSlowTicks = Math.max(p.shockSlowTicks ?? 0, 45);
+      if (state.tick % 18 === 0) {
+        applyDamageToPlayer(state, 8, p.x, p.y, 'lightning', { name: 'SHOCK GRID' });
+      }
+    }
+    // Check 3x3 neighborhood around player for erupting Spore Vents (22px cloud radius)
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const vx = pTx + dx;
+        const vy = pTy + dy;
+        if (getTileAt(map, vx, vy) !== TileKind.SporeVent) continue;
+        if (getSporeVentPhase(state.tick, vx, vy) !== 'active') continue;
+        const vcx = tileToWorldCenter(vx, ts);
+        const vcy = tileToWorldCenter(vy, ts);
+        if (Math.hypot(p.x - vcx, p.y - vcy) <= 22 + p.radius) {
+          p.acidShredTicks = Math.max(p.acidShredTicks ?? 0, 90);
+          if (state.tick % 16 === 0) {
+            applyDamageToPlayer(state, 7, vcx, vcy, 'acid', { name: 'TOXIC SPORE VENT' });
+          }
+        }
+      }
+    }
+  }
+
+  // 2. Ground enemies stepping on AcidFloor, SporeVent, or ShockGrid (friendly-fire environmental tactics!)
+  let enemyHitAny = false;
+  for (let i = 0; i < state.enemies.length; i++) {
+    const e = state.enemies[i];
+    if (e.hp <= 0 || e.aiState === 'burrowed' || e.defId === 'training_dummy') continue;
+    const def = getEnemyDef(e.defId);
+    const isFlier = def.archetype === 'flier';
+    const etx = worldToTile(e.x, ts);
+    const ety = worldToTile(e.y, ts);
+    const eTile = getTileAt(map, etx, ety);
+
+    if (!isFlier && eTile === TileKind.AcidFloor) {
+      e.status.acidTicks = Math.max(e.status.acidTicks, 60);
+      e.status.acidTier = Math.max(e.status.acidTier, 1);
+    } else if (!isFlier && eTile === TileKind.ShockGrid && getShockGridPhase(state.tick, etx, ety) === 'active') {
+      e.status.shockTicks = Math.max(e.status.shockTicks, 45);
+      if ((state.tick + e.id * 3) % 28 === 0) {
+        applyDamageToEnemy(state, e, 8, { element: 'lightning', lightningTier: 2 });
+        enemyHitAny = true;
+      }
+    }
+
+    if (eTile === TileKind.SporeVent && getSporeVentPhase(state.tick, etx, ety) === 'active') {
+      e.status.acidTicks = Math.max(e.status.acidTicks, 60);
+      e.status.acidTier = Math.max(e.status.acidTier, 1);
+      if ((state.tick + e.id * 7) % 30 === 0) {
+        applyDamageToEnemy(state, e, 4, { element: 'acid', acidTier: 1 });
+        enemyHitAny = true;
+      }
+    }
+  }
+
+  // 3. Telegraphed Spike / Rune Pressure Plates (arm -> windup -> erupt -> cooldown)
+  const plates = map.spikePlates;
+  if (plates && plates.length > 0) {
+    for (let i = 0; i < plates.length; i++) {
+      const pl = plates[i];
+      if (getTileAt(map, pl.tx, pl.ty) !== TileKind.SpikePlate) continue;
+      const pcx = tileToWorldCenter(pl.tx, ts);
+      const pcy = tileToWorldCenter(pl.ty, ts);
+
+      if (pl.cooldownTicks > 0) {
+        pl.cooldownTicks -= 1;
+        if (pl.activeTicks > 0) pl.activeTicks -= 1;
+        continue;
+      }
+      if (pl.activeTicks > 0) {
+        pl.activeTicks -= 1;
+        continue;
+      }
+      if (pl.armTicks > 0) {
+        pl.armTicks -= 1;
+        if (pl.armTicks === 0) {
+          pl.activeTicks = 24;
+          pl.cooldownTicks = 75;
+          state.events.push({
+            type: 'wall_crack',
+            tileX: pl.tx,
+            tileY: pl.ty,
+            x: pcx,
+            y: pcy,
+            ratio: 0.3,
+          });
+          if (!p.isInvisible && p.dashTicks <= 0 && Math.hypot(p.x - pcx, p.y - pcy) <= 14 + p.radius) {
+            applyDamageToPlayer(state, 14, pcx, pcy, 'none', { name: 'RUNE SPIKE PLATE' });
+          }
+          for (let ei = 0; ei < state.enemies.length; ei++) {
+            const e = state.enemies[ei];
+            if (e.hp <= 0 || e.aiState === 'burrowed') continue;
+            if (Math.hypot(e.x - pcx, e.y - pcy) <= 15 + e.radius) {
+              applyDamageToEnemy(state, e, 28, { isMelee: true });
+              enemyHitAny = true;
+            }
+          }
+        }
+        continue;
+      }
+
+      // Idle plate: arm when player or any ground enemy steps on it
+      let stepped = !p.isInvisible && pTx === pl.tx && pTy === pl.ty;
+      if (!stepped) {
+        for (let ei = 0; ei < state.enemies.length; ei++) {
+          const e = state.enemies[ei];
+          if (e.hp <= 0 || e.aiState === 'burrowed') continue;
+          if (getEnemyDef(e.defId).archetype === 'flier') continue;
+          if (worldToTile(e.x, ts) === pl.tx && worldToTile(e.y, ts) === pl.ty) {
+            stepped = true;
+            break;
+          }
+        }
+      }
+      if (stepped) {
+        pl.armTicks = 28; // Clear ~0.47s windup click before spikes erupt
+      }
+    }
+  }
+
+  if (enemyHitAny) {
+    pruneDeadEnemies(state);
+  }
+}
+
 /**
  * Advances the entire simulation by exactly one deterministic 60 Hz tick.
  */
@@ -1880,6 +2503,23 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
   if ((p.postDashBonusTicks ?? 0) > 0 && p.dashTicks === 0) {
     p.postDashBonusTicks = (p.postDashBonusTicks ?? 1) - 1;
   }
+  if ((p.killStreakTicks ?? 0) > 0) {
+    p.killStreakTicks = (p.killStreakTicks ?? 1) - 1;
+    if (p.killStreakTicks <= 0) p.killStreakStacks = 0;
+  }
+  if ((p.tempArmorTicks ?? 0) > 0) {
+    p.tempArmorTicks = (p.tempArmorTicks ?? 1) - 1;
+    if (p.tempArmorTicks <= 0) p.tempArmor = 0;
+  }
+  if ((p.acidShredTicks ?? 0) > 0) {
+    p.acidShredTicks = (p.acidShredTicks ?? 1) - 1;
+  }
+  if ((p.shockSlowTicks ?? 0) > 0) {
+    p.shockSlowTicks = (p.shockSlowTicks ?? 1) - 1;
+  }
+  if (state.waveState && state.waveState.bannerTicks > 0) {
+    state.waveState.bannerTicks -= 1;
+  }
 
   // 2. Buffered weapon swap
   if (p.bufferedInput.swap > 0) {
@@ -1893,8 +2533,16 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
   const activeWeapon = p.weapons[p.activeSlot];
   const activeDef = activeWeapon ? getWeaponDef(activeWeapon.uniqueId) : getWeaponDef(1015);
   const activeStats = activeWeapon
-    ? computeEffectiveWeaponStats(activeDef, activeWeapon.mods, activeWeapon.golden, state.skillRanks)
-    : computeEffectiveWeaponStats(activeDef, [], false, state.skillRanks);
+    ? computeEffectiveWeaponStats(
+        activeDef,
+        activeWeapon.mods,
+        activeWeapon.golden,
+        state.skillRanks,
+        p.outcastId,
+        activeWeapon.overclockLevel ?? 0,
+        p.weaponTemperBonus ?? 0,
+      )
+    : computeEffectiveWeaponStats(activeDef, [], false, state.skillRanks, p.outcastId);
   syncPlayerDerivedStats(state, activeStats);
 
   // Passive shield regeneration & Endless/Recycler ammo regeneration
@@ -1922,12 +2570,26 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
   // 5. Outcast Abilities & Powers
   stepOutcastAbilities(state, input);
 
-  // 6. Player Movement + Sliding Tilemap Collision
+  // 6. Player Movement + Sliding Tilemap Collision + Ice Slick Friction + Passives
   const outcast = getOutcastDef(p.outcastId);
-  const skillSpeedMult = getSkillEffectValue(state.skillRanks, 'move_speed_mult', 1);
+  const runMods = computeRunModifiers(state.activeModifiers);
+  const skillSpeedMult = getSkillEffectValue(state.skillRanks, 'move_speed_mult', 1, p.outcastId);
   const mooseSpeedMult =
     p.outcastId === 'leifi' ? 1 + (p.mooseMuscleClears ?? 0) * 0.05 : 1;
-  let moveSpeed = outcast.moveSpeed * skillSpeedMult * mooseSpeedMult * activeStats.speedMult;
+  const brittaMomentumMult =
+    p.outcastId === 'britta' && (p.killStreakStacks ?? 0) > 0
+      ? 1 + (p.killStreakStacks ?? 0) * 0.08
+      : 1;
+  const hyperTempoMult = runMods.hyperTempoAdrenaline ? 1.15 : 1;
+  const shockSlowMult = (p.shockSlowTicks ?? 0) > 0 ? 0.72 : 1;
+  let moveSpeed =
+    outcast.moveSpeed *
+    skillSpeedMult *
+    mooseSpeedMult *
+    brittaMomentumMult *
+    hyperTempoMult *
+    shockSlowMult *
+    activeStats.speedMult;
 
   if (p.outcastId === 'leifi' && p.abilityActiveTicks > 0 && p.powerActiveTicks <= 0) {
     moveSpeed *= 0.78; // Horn Shield moves steadier while invulnerable
@@ -1936,11 +2598,14 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
   } else if (p.speedBonusTicks > 0) {
     const speedSurge =
       p.outcastId === 'stellan'
-        ? getSkillEffectValue(state.skillRanks, 'overdrive_speed_mult', 1.15)
+        ? getSkillEffectValue(state.skillRanks, 'overdrive_speed_mult', 1.15, p.outcastId)
         : p.outcastId === 'gustaf' && p.isInvisible
           ? Math.min(
               1.95,
-              1.28 * (1 + (getSkillEffectValue(state.skillRanks, 'ghost_walk_bonus', 1) - 1) * 0.65),
+              1.28 *
+                (1 +
+                  (getSkillEffectValue(state.skillRanks, 'ghost_walk_bonus', 1, p.outcastId) - 1) *
+                    0.65),
             )
           : 1.28;
     moveSpeed *= speedSurge;
@@ -1965,7 +2630,31 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
 
     const desiredVx = mx * moveSpeed;
     const desiredVy = my * moveSpeed;
-    if (mLen > 0.05) {
+    const playerTile = getTileAt(
+      state.map,
+      worldToTile(p.x, state.map.tileSize),
+      worldToTile(p.y, state.map.tileSize),
+    );
+    const onIceSlick = playerTile === TileKind.IceSlick;
+
+    if (onIceSlick) {
+      // Crisp low-friction crystalline ice slick slide momentum (controllable, never traps)
+      if (mLen > 0.05) {
+        p.vx = p.vx * 0.91 + desiredVx * 0.14;
+        p.vy = p.vy * 0.91 + desiredVy * 0.14;
+      } else {
+        p.vx *= 0.94;
+        p.vy *= 0.94;
+        if (Math.abs(p.vx) < 0.05) p.vx = 0;
+        if (Math.abs(p.vy) < 0.05) p.vy = 0;
+      }
+      const iceCap = moveSpeed * 1.38;
+      const curIceSpd = Math.hypot(p.vx, p.vy);
+      if (curIceSpd > iceCap) {
+        p.vx = (p.vx / curIceSpd) * iceCap;
+        p.vy = (p.vy / curIceSpd) * iceCap;
+      }
+    } else if (mLen > 0.05) {
       // Razor-crisp twin-stick acceleration while letting brief knockback decay smoothly
       const curSpd = Math.hypot(p.vx, p.vy);
       const accel = curSpd > moveSpeed * 1.12 && p.hitFlashTicks >= 5 ? 0.45 : 0.72;
@@ -2044,10 +2733,11 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
   // 10b. Soft player-vs-enemy/boss separation pushout (tilemap-safe, deterministic)
   applyPlayerEnemySeparation(state);
 
-  // 11. Pickups, Chests & Lava Hazards (track whether [E] interacted with a floor gun/mod beside exit hatch)
+  // 11. Pickups, Chests, Lava & Biome-Signature Tile Hazards (Acid, Spore Vents, Shock Grids, Spike Plates)
   const consumedFloorInteract = input.interactPressed && findNearestFloorInteractable(state) !== null;
   stepPickups(state, input);
   checkPlayerLavaHazard(state);
+  stepBiomeTileHazards(state);
 
   // Prolonged-combat dry-lock safeguard: if ALL equipped weapon slots stay dry for 6s in combat,
   // drop a tactical Outpost Emergency Ammo Supply pack nearby so ammo softlocks are impossible.
@@ -2060,7 +2750,15 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
       if (slot === p.activeSlot) return Math.max(1, activeStats.ammoCost);
       return Math.max(
         1,
-        computeEffectiveWeaponStats(d, w.mods, w.golden, state.skillRanks).ammoCost,
+        computeEffectiveWeaponStats(
+          d,
+          w.mods,
+          w.golden,
+          state.skillRanks,
+          p.outcastId,
+          w.overclockLevel ?? 0,
+          p.weaponTemperBonus ?? 0,
+        ).ammoCost,
       );
     };
     const canFireSlot = (slot: 0 | 1): boolean => {
@@ -2118,23 +2816,111 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
   // 12. Anti-Camping Fimbulwinter Freeze Storm (combat only)
   stepFreezeStorm(state);
 
-  // 13. Hub Landmarks vs Combat Room Clear & Bifrost Exit Portal
+  // 13. Hub Landmarks vs Combat Room Clear, Arena/Infinite Waves, Shrine Altar & Bifrost Exit Portal
   if (state.screenMode === 'hub') {
     handleHubInteractions(state, input);
   } else if (state.screenMode === 'combat') {
-    if (!state.map.exitUnlocked && state.enemies.length === 0) {
+    // Shrine Altar re-interaction when player approaches altar and presses [E]
+    if (state.shrineState && !state.shrineState.resolved && !state.shrineState.modalOpen && !consumedFloorInteract) {
+      const distAltar = Math.hypot(p.x - state.shrineState.altarX, p.y - state.shrineState.altarY);
+      if (distAltar <= EXIT_INTERACT_RADIUS && input.interactPressed) {
+        state.shrineState.modalOpen = true;
+      }
+    }
+
+    // 3-Wave Arena Gauntlet intermission & next-wave spawning
+    const ws = state.waveState;
+    if (ws && ws.mode === 'arena' && ws.intermissionTicks > 0) {
+      ws.intermissionTicks -= 1;
+      if (ws.intermissionTicks === 0) {
+        const arenaNode = getOverworldNode(state.currentNodeId);
+        ws.wave += 1;
+        ws.bannerText =
+          ws.wave === ws.maxWaves ? `WAVE ${ws.wave} / ${ws.maxWaves} — FINAL!` : `WAVE ${ws.wave} / ${ws.maxWaves}`;
+        ws.bannerTicks = 150;
+        spawnRoomOrWaveEnemies(state, arenaNode, collectWaveSpawnPoints(state), ws.wave);
+        state.events.push({
+          type: 'floating_text',
+          x: p.x,
+          y: p.y - 28,
+          text: ws.bannerText,
+          color: '#ff9c2a',
+          scale: 1.25,
+        });
+      }
+    }
+
+    // Infinite Survival Next-Wave Altar dwell / [E] push-your-luck trigger
+    if (ws && ws.mode === 'infinite' && ws.awaitingNextWave && !state.roomTransition) {
+      const distNext = Math.hypot(p.x - ws.nextWaveX, p.y - ws.nextWaveY);
+      const interactNext = !consumedFloorInteract && distNext <= EXIT_INTERACT_RADIUS && input.interactPressed;
+      if (distNext <= EXIT_DWELL_RADIUS) {
+        ws.nextWaveDwellTicks = Math.min(EXIT_DWELL_REQUIRED_TICKS, ws.nextWaveDwellTicks + 1);
+      } else if (ws.nextWaveDwellTicks > 0) {
+        ws.nextWaveDwellTicks = Math.max(0, ws.nextWaveDwellTicks - 2);
+      }
+      if (interactNext || ws.nextWaveDwellTicks >= EXIT_DWELL_REQUIRED_TICKS) {
+        triggerNextInfiniteWave(state);
+      }
+    }
+
+    const arenaStillEscalating = Boolean(
+      ws && ws.mode === 'arena' && (ws.intermissionTicks > 0 || (ws.maxWaves !== null && ws.wave < ws.maxWaves)),
+    );
+    if (ws && ws.mode === 'arena' && ws.intermissionTicks === 0 && ws.maxWaves !== null && ws.wave < ws.maxWaves && state.enemies.length === 0) {
+      ws.wavesCleared += 1;
+      ws.intermissionTicks = 90;
+      ws.bannerText = `WAVE ${ws.wave} CLEAR · SUPPLY DROP!`;
+      ws.bannerTicks = 90;
+      // Inter-wave ammo + health supply drops!
+      const dropSpot = findNearestWalkablePos(state.map, p.x + 28, p.y);
+      const ammoType: AmmoType = activeDef.ammoType !== 0 ? activeDef.ammoType : 1;
+      spawnPickup(state, 'ammo', dropSpot.x, dropSpot.y, {
+        value: Math.max(24, Math.round(p.maxAmmo[ammoType] * 0.3)),
+        ammoType,
+      });
+      spawnPickup(state, 'hp', dropSpot.x - 18, dropSpot.y, { value: 25 });
+      state.events.push({
+        type: 'floating_text',
+        x: p.x,
+        y: p.y - 30,
+        text: `WAVE ${ws.wave}/${ws.maxWaves} CLEAR!`,
+        color: '#ffd257',
+        scale: 1.2,
+      });
+    } else if (!arenaStillEscalating && !state.map.exitUnlocked && state.enemies.length === 0) {
       state.map.exitUnlocked = true;
       state.combatQuietTicks = 0;
       state.areaClearBeatTicks = AREA_CLEAR_BEAT_TICKS;
       if (prevEnemyCount > 0) {
         state.hitstopTicks = Math.max(state.hitstopTicks, AREA_CLEAR_HITSTOP_TICKS);
       }
+      if (ws && ws.mode === 'infinite') {
+        ws.wavesCleared += 1;
+        ws.awaitingNextWave = true;
+        ws.nextWaveDwellTicks = 0;
+        ws.bannerText = `WAVE ${ws.wave} CLEAR!`;
+        ws.bannerTicks = 150;
+        state.runStats.infiniteWavesCleared = Math.max(
+          state.runStats.infiniteWavesCleared ?? 0,
+          ws.wavesCleared,
+        );
+      } else if (ws && ws.mode === 'arena') {
+        ws.wavesCleared = ws.maxWaves ?? 3;
+        ws.bannerText = 'ARENA CHAMPION! CLAIM SPOILS';
+        ws.bannerTicks = 180;
+      }
       state.runStats.roomsCleared += 1;
       markNodeCleared(state, state.currentNodeId);
 
       // Leifi Moose Muscle skill permanently rewards room clears (+10 Max HP & +5% speed per clear)
       if (p.outcastId === 'leifi') {
-        const stacks = getSkillEffectValue(state.skillRanks, 'moose_muscle_stacks', 0);
+        const stacks = getSkillEffectValue(
+          state.skillRanks,
+          'moose_muscle_stacks',
+          0,
+          p.outcastId,
+        );
         if (stacks > 0) {
           const hpGain = Math.round(10 * stacks);
           p.maxHp += hpGain;
@@ -2145,11 +2931,13 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
 
       // Guarantee every cleared combat/arena node offers at least 1 loose weapon/mod for swapping,
       // awards a modest clear bounty so fast builds never starve at Midgard Bazaar,
-      // and celebrate cleared training grounds with a bonus reward weapon chest beside the exit.
+      // and celebrate cleared training grounds & Wave 3 Arena clears with bonus reward chests.
       const clearedNode = getOverworldNode(state.currentNodeId);
       const isTrainingClear = clearedNode.nodeType === 'training';
       if (!isTrainingClear && clearedNode.act >= 1) {
-        const goldMult = getSkillEffectValue(state.skillRanks, 'gold_gain_mult', 1);
+        const goldMult =
+          getSkillEffectValue(state.skillRanks, 'gold_gain_mult', 1, p.outcastId) *
+          (ws?.goldMult ?? 1);
         const clearBounty = Math.round((45 + clearedNode.act * 20) * goldMult);
         p.gold += clearBounty;
         state.runStats.goldCollected = (state.runStats.goldCollected ?? 0) + clearBounty;
@@ -2158,8 +2946,15 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
       if (isTrainingClear) {
         const rewardSpot = findNearestWalkablePos(state.map, state.map.exitX - 36, state.map.exitY);
         spawnPickup(state, 'chest_weapon', rewardSpot.x, rewardSpot.y);
+      } else if (clearedNode.nodeType === 'arena') {
+        // Guaranteed high-tier Weapon Chest + Loose Mod payout on Wave 3 Arena clear!
+        const chestSpot = findNearestWalkablePos(state.map, state.map.exitX - 28, state.map.exitY);
+        spawnPickup(state, 'chest_weapon', chestSpot.x, chestSpot.y);
+        spawnPickup(state, 'mod', chestSpot.x + 18, chestSpot.y + 8, {
+          modId: pickRandomModForNode(state),
+        });
       } else if (
-        (clearedNode.nodeType === 'combat' || clearedNode.nodeType === 'arena') &&
+        clearedNode.nodeType === 'combat' &&
         !state.pickups.some((pk) => pk.kind === 'weapon' || pk.kind === 'mod')
       ) {
         const dropSpot = findNearestWalkablePos(state.map, state.map.exitX - 18, state.map.exitY);
@@ -2174,7 +2969,13 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
         type: 'floating_text',
         x: p.x,
         y: p.y - 36,
-        text: isTrainingClear ? 'TRAINING COMPLETE!' : 'AREA CLEAR!',
+        text: isTrainingClear
+          ? 'TRAINING COMPLETE!'
+          : ws?.mode === 'infinite'
+            ? `WAVE ${ws.wave} CLEAR!`
+            : ws?.mode === 'arena'
+              ? 'ARENA CONQUERED!'
+              : 'AREA CLEAR!',
         color: '#3df299',
         scale: isTrainingClear ? 1.2 : 1.1,
       });

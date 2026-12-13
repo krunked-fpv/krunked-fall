@@ -16,6 +16,7 @@ import {
   type ShopOffer,
   type ShopUpgradeCounts,
   type SimState,
+  type SpikePlateState,
   type TileMapState,
 } from '../contracts/index.js';
 import { MODS, WEAPONS, getModDef, getOverworldNode, getWeaponDef, weaponReflectsProjectiles } from '../data/index.js';
@@ -24,6 +25,8 @@ import { chance, nextInt, pick, type RngCarrier } from './rng.js';
 import {
   DEFAULT_COVER_CRATE_HP,
   DEFAULT_DESTRUCTIBLE_WALL_HP,
+  DEFAULT_EMP_BARREL_HP,
+  DEFAULT_SECRET_WALL_HP,
   computeReachableMask,
   countInteriorWallIslands,
   createEmptyTileMap,
@@ -298,6 +301,34 @@ function generateBossArena(rng: RngCarrier, node: BiomeNodeDef): GeneratedWorld 
     setTileAt(map, ax, ay, TileKind.Floor);
   }
 
+  // Boss-arena signature flank hazards (Ice Slicks in Jotunheim, Shock/EMP in Darkcity, Acid/Spores in Lost Temple, Spike Plates in Helheim)
+  if (node.biomeId === 'jotunheim') {
+    for (let y = 10; y <= 16; y++) {
+      if ((map.tiles[y * width + 8] as TileKind) === TileKind.Floor) setTileAt(map, 8, y, TileKind.IceSlick);
+      if ((map.tiles[y * width + (width - 9)] as TileKind) === TileKind.Floor) setTileAt(map, width - 9, y, TileKind.IceSlick);
+    }
+  } else if (node.biomeId === 'darkcity') {
+    for (let x = 14; x <= 17; x++) {
+      if ((map.tiles[13 * width + x] as TileKind) === TileKind.Floor) setTileAt(map, x, 13, TileKind.ShockGrid);
+      if ((map.tiles[13 * width + (width - 1 - x)] as TileKind) === TileKind.Floor) setTileAt(map, width - 1 - x, 13, TileKind.ShockGrid);
+    }
+    if ((map.tiles[11 * width + 7] as TileKind) === TileKind.Floor) setTileAt(map, 7, 11, TileKind.EmpBarrel, DEFAULT_EMP_BARREL_HP);
+    if ((map.tiles[11 * width + (width - 8)] as TileKind) === TileKind.Floor) setTileAt(map, width - 8, 11, TileKind.EmpBarrel, DEFAULT_EMP_BARREL_HP);
+  } else if (node.biomeId === 'losttemple') {
+    for (const [tx, ty] of [[8, 12], [width - 9, 12], [8, 16], [width - 9, 16]] as const) {
+      if ((map.tiles[ty * width + tx] as TileKind) === TileKind.Floor) setTileAt(map, tx, ty, TileKind.SporeVent);
+    }
+  } else if (node.biomeId === 'helheim') {
+    const plates: SpikePlateState[] = [];
+    for (const [tx, ty] of [[14, 10], [width - 15, 10], [14, 17], [width - 15, 17]] as const) {
+      if ((map.tiles[ty * width + tx] as TileKind) === TileKind.Floor) {
+        setTileAt(map, tx, ty, TileKind.SpikePlate);
+        plates.push({ tx, ty, armTicks: 0, activeTicks: 0, cooldownTicks: 0 });
+      }
+    }
+    map.spikePlates = plates;
+  }
+
   map.spawnX = tileToWorldCenter(Math.floor(width / 2), TILE_SIZE);
   map.spawnY = tileToWorldCenter(height - 5, TILE_SIZE);
   map.exitX = tileToWorldCenter(Math.floor(width / 2), TILE_SIZE);
@@ -335,7 +366,7 @@ function generateSanctuaryRoom(node: BiomeNodeDef): GeneratedWorld {
   map.spawnY = tileToWorldCenter(Math.floor(height / 2), TILE_SIZE);
   map.exitX = tileToWorldCenter(width - 5, TILE_SIZE);
   map.exitY = tileToWorldCenter(Math.floor(height / 2), TILE_SIZE);
-  map.exitUnlocked = node.nodeType === 'shop' || node.nodeType === 'campfire';
+  map.exitUnlocked = node.nodeType === 'shop' || node.nodeType === 'campfire' || node.nodeType === 'shrine';
 
   ensureMapConnectivity(map);
 
@@ -1642,6 +1673,18 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
     spawnPoints.push({ x: map.exitX, y: map.exitY });
   }
 
+  // Biome-signature interactive hazards (Ice Slicks, Acid/Spore Vents, Shock Grids & EMP Barrels,
+  // Spike/Rune Pressure Plates) + 1 optional Cracked Secret-Stash Wall in combat rooms.
+  // Placed via an isolated deterministic sub-PRNG after spawn/chest selection so all seed-locked
+  // enemy/chest rolls stay 100% invariant and hazards never block initial spawns or chests.
+  const reservedTiles = new Set<number>();
+  for (const pt of [...spawnPoints, ...chestPoints, ...ammoPoints]) {
+    const rtx = Math.floor(pt.x / TILE_SIZE);
+    const rty = Math.floor(pt.y / TILE_SIZE);
+    reservedTiles.add(rty * width + rtx);
+  }
+  populateBiomeSignatureHazards(rng, map, node, spawnTx, spawnTy, exitTx, exitTy, isArena, reservedTiles);
+
   return {
     map,
     spawnPoints,
@@ -1649,6 +1692,320 @@ function generateCombatDungeon(rng: RngCarrier, node: BiomeNodeDef): GeneratedWo
     ammoPoints,
     hubInteractables: [],
   };
+}
+
+/**
+ * Places deterministic biome-signature interactive hazards and 1 Cracked Secret-Stash Wall
+ * in combat dungeons without violating spawn/exit Floor clearances, BFS connectivity,
+ * walkableFill bounds, or detached interior wall island counts.
+ */
+function populateBiomeSignatureHazards(
+  rng: RngCarrier,
+  map: TileMapState,
+  node: BiomeNodeDef,
+  spawnTx: number,
+  spawnTy: number,
+  exitTx: number,
+  exitTy: number,
+  isArena: boolean,
+  reservedTiles?: ReadonlySet<number>,
+): void {
+  // Isolate hazard placement onto a deterministic sub-PRNG derived from the
+  // room RNG state so existing seed-locked enemy/loot rolls stay 100% stable.
+  const localRng: RngCarrier = {
+    rngState: (((rng.rngState ^ 0x9e3779b9) + map.width * 73856093 + map.height * 19349663) >>> 0) || 1,
+  };
+  const { width, height, tiles } = map;
+  const biome = node.biomeId.toLowerCase();
+  const reachable = computeReachableMask(map);
+
+  const safeFloorCandidates: Array<{ tx: number; ty: number }> = [];
+  for (let ty = 3; ty < height - 3; ty++) {
+    for (let tx = 3; tx < width - 3; tx++) {
+      const idx = ty * width + tx;
+      if (!reachable[idx] || (tiles[idx] as TileKind) !== TileKind.Floor) continue;
+      if (Math.hypot(tx - spawnTx, ty - spawnTy) < 5.8) continue;
+      if (Math.hypot(tx - exitTx, ty - exitTy) < 3.6) continue;
+      if (countWalkableNeighbors8(map, tx, ty) < 6) continue;
+      safeFloorCandidates.push({ tx, ty });
+    }
+  }
+
+  const pickClusterSeeds = (count: number, minSep: number): Array<{ tx: number; ty: number }> => {
+    const chosen: Array<{ tx: number; ty: number }> = [];
+    if (safeFloorCandidates.length === 0) return chosen;
+    for (let attempt = 0; attempt < count * 28 && chosen.length < count; attempt++) {
+      const cand = safeFloorCandidates[nextInt(localRng, 0, safeFloorCandidates.length - 1)];
+      if (chosen.some((p) => Math.hypot(p.tx - cand.tx, p.ty - cand.ty) < minSep)) continue;
+      chosen.push(cand);
+    }
+    return chosen;
+  };
+
+  const canPaintFloorHazard = (tx: number, ty: number): boolean => {
+    if (tx <= 2 || ty <= 2 || tx >= width - 3 || ty >= height - 3) return false;
+    const idx = ty * width + tx;
+    if (reservedTiles?.has(idx)) return false;
+    if (!reachable[idx] || (tiles[idx] as TileKind) !== TileKind.Floor) return false;
+    if (Math.hypot(tx - spawnTx, ty - spawnTy) < 5.4) return false;
+    if (Math.hypot(tx - exitTx, ty - exitTy) < 3.2) return false;
+    return true;
+  };
+
+  map.spikePlates = [];
+  map.secretWall = null;
+
+  // 1. Ice Slicks (Jotunheim / Sandcave / Saltpan)
+  if (biome === 'jotunheim' || biome === 'sandcave' || biome === 'saltpan') {
+    const seeds = pickClusterSeeds(biome === 'jotunheim' ? 5 : 4, 5.2);
+    for (const s of seeds) {
+      const shape: Array<[number, number]> = [
+        [0, 0],
+        [1, 0],
+        [0, 1],
+        [1, 1],
+        [nextInt(localRng, -1, 2), nextInt(localRng, 0, 1)],
+      ];
+      for (const [dx, dy] of shape) {
+        if (canPaintFloorHazard(s.tx + dx, s.ty + dy)) {
+          setTileAt(map, s.tx + dx, s.ty + dy, TileKind.IceSlick);
+        }
+      }
+    }
+  }
+
+  // 2. Acid Pools & Toxic Spore Vents (Sewer / Mushroom / Lost Temple marsh; sparse spore vents in Forest)
+  if (biome === 'sewer' || biome === 'mushroom' || biome === 'losttemple') {
+    const acidSeeds = pickClusterSeeds(biome === 'sewer' ? 4 : 3, 5.5);
+    for (const s of acidSeeds) {
+      const patch: Array<[number, number]> = [
+        [0, 0],
+        [1, 0],
+        [0, 1],
+      ];
+      for (const [dx, dy] of patch) {
+        if (canPaintFloorHazard(s.tx + dx, s.ty + dy)) {
+          setTileAt(map, s.tx + dx, s.ty + dy, TileKind.AcidFloor);
+        }
+      }
+    }
+    const ventSeeds = pickClusterSeeds(biome === 'mushroom' ? 4 : 3, 6.0);
+    for (const v of ventSeeds) {
+      if (canPaintFloorHazard(v.tx, v.ty)) {
+        setTileAt(map, v.tx, v.ty, TileKind.SporeVent);
+      }
+    }
+  } else if (biome === 'forest') {
+    const ventSeeds = pickClusterSeeds(2, 7.0);
+    for (const v of ventSeeds) {
+      if (canPaintFloorHazard(v.tx, v.ty)) {
+        setTileAt(map, v.tx, v.ty, TileKind.SporeVent);
+      }
+    }
+  }
+
+  // 3. Shock Grids & Blue EMP Barrels (Lab / Industrial / Darkcity)
+  if (biome === 'lab' || biome === 'darkcity') {
+    const gridSeeds = pickClusterSeeds(3, 6.2);
+    for (let i = 0; i < gridSeeds.length; i++) {
+      const s = gridSeeds[i];
+      const horiz = (i + s.tx) % 2 === 0;
+      for (let step = 0; step < 3; step++) {
+        const tx = s.tx + (horiz ? step : 0);
+        const ty = s.ty + (horiz ? 0 : step);
+        if (canPaintFloorHazard(tx, ty)) {
+          setTileAt(map, tx, ty, TileKind.ShockGrid);
+        }
+      }
+    }
+    // Place 2-3 blue EMP barrels safely in open bays without breaking connectivity or red barrel counts
+    const empSeeds = pickClusterSeeds(3, 6.8);
+    let placedEmp = 0;
+    for (const e of empSeeds) {
+      if (placedEmp >= 2) break;
+      if (!canPaintFloorHazard(e.tx, e.ty)) continue;
+      if (countWalkableNeighbors8(map, e.tx, e.ty) < 7) continue;
+      setTileAt(map, e.tx, e.ty, TileKind.EmpBarrel, DEFAULT_EMP_BARREL_HP);
+      if (!verifyMapConnectivity(map)) {
+        setTileAt(map, e.tx, e.ty, TileKind.Floor);
+        continue;
+      }
+      placedEmp += 1;
+    }
+  }
+
+  // 4. Spike / Rune Pressure Plates (Keep / Citadel / Helheim / Shrine / Ashwastes / Lavaland / Muspelheim / Canyon / Desert)
+  const isPlatePrimary =
+    biome === 'keep' ||
+    biome === 'helheim' ||
+    biome === 'shrine' ||
+    biome === 'ashwastes' ||
+    biome === 'lavaland' ||
+    biome === 'muspelheim';
+  const isPlateSecondary = biome === 'canyon' || biome === 'desert';
+  if (isPlatePrimary || isPlateSecondary) {
+    const plateCount = isPlatePrimary ? 5 : 3;
+    const plateSeeds = pickClusterSeeds(plateCount, 5.0);
+    for (const p of plateSeeds) {
+      if (canPaintFloorHazard(p.tx, p.ty)) {
+        setTileAt(map, p.tx, p.ty, TileKind.SpikePlate);
+        map.spikePlates.push({
+          tx: p.tx,
+          ty: p.ty,
+          armTicks: 0,
+          activeTicks: 0,
+          cooldownTicks: 0,
+        });
+      }
+    }
+  }
+
+  // 5. Cracked Secret-Stash Wall (1 fractured perimeter wall seam per non-arena combat room)
+  // Restricted strictly to perimeter-connected wall masses (touching WallBedrock) so detached
+  // interior wall islands are NEVER reduced and BFS room connectivity is 100% invariant.
+  if (!isArena) {
+    const total = width * height;
+    const perimMask = new Uint8Array(total);
+    const queue = new Int32Array(total);
+    let head = 0;
+    let tail = 0;
+    for (let ty = 0; ty < height; ty++) {
+      for (let tx = 0; tx < width; tx++) {
+        const idx = ty * width + tx;
+        if ((tiles[idx] as TileKind) === TileKind.WallBedrock) {
+          perimMask[idx] = 1;
+          queue[tail++] = idx;
+        }
+      }
+    }
+    while (head < tail) {
+      const cur = queue[head++];
+      const cx = cur % width;
+      const cy = (cur - cx) / width;
+      const dirs: Array<[number, number]> = [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ];
+      for (const [dx, dy] of dirs) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (nx <= 0 || ny <= 0 || nx >= width - 1 || ny >= height - 1) continue;
+        const nIdx = ny * width + nx;
+        if (perimMask[nIdx]) continue;
+        if ((tiles[nIdx] as TileKind) === TileKind.WallDestructible) {
+          perimMask[nIdx] = 1;
+          queue[tail++] = nIdx;
+        }
+      }
+    }
+
+    interface SecretCand {
+      tx: number;
+      ty: number;
+      alcove: Array<{ tx: number; ty: number }>;
+    }
+    const secretCandidates: SecretCand[] = [];
+    const cardinals: Array<[number, number]> = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+    for (let ty = 2; ty < height - 2; ty++) {
+      for (let tx = 2; tx < width - 2; tx++) {
+        const idx = ty * width + tx;
+        if ((tiles[idx] as TileKind) !== TileKind.WallDestructible || !perimMask[idx]) continue;
+        if (Math.hypot(tx - spawnTx, ty - spawnTy) < 6.0) continue;
+        if (Math.hypot(tx - exitTx, ty - exitTy) < 4.0) continue;
+
+        let openDir: [number, number] | null = null;
+        let openCount = 0;
+        for (const [dx, dy] of cardinals) {
+          const nx = tx + dx;
+          const ny = ty + dy;
+          const nIdx = ny * width + nx;
+          if (reachable[nIdx] && isWalkableTile(tiles[nIdx] as TileKind)) {
+            openDir = [dx, dy];
+            openCount += 1;
+          }
+        }
+        if (openCount !== 1 || !openDir) continue;
+        // Look directly behind the wall opposite openDir for 2 interior WallDestructible tiles
+        const bx = tx - openDir[0];
+        const by = ty - openDir[1];
+        if (bx <= 1 || by <= 1 || bx >= width - 2 || by >= height - 2) continue;
+        if ((tiles[by * width + bx] as TileKind) !== TileKind.WallDestructible) continue;
+
+        const alcove: Array<{ tx: number; ty: number }> = [{ tx: bx, ty: by }];
+        const perpA: [number, number] = openDir[0] === 0 ? [1, 0] : [0, 1];
+        const perpB: [number, number] = [-perpA[0], -perpA[1]];
+        for (const [px, py] of [perpA, perpB, [-openDir[0], -openDir[1]] as [number, number]]) {
+          const ax = bx + px;
+          const ay = by + py;
+          if (ax <= 1 || ay <= 1 || ax >= width - 2 || ay >= height - 2) continue;
+          if ((tiles[ay * width + ax] as TileKind) !== TileKind.WallDestructible) continue;
+          // Ensure this alcove backing tile doesn't touch walkable floor elsewhere (stays hidden until blasted!)
+          let touchesOpen = false;
+          for (const [cx, cy] of cardinals) {
+            const tx2 = ax + cx;
+            const ty2 = ay + cy;
+            if (tx2 === tx && ty2 === ty) continue;
+            if (reachable[ty2 * width + tx2] && isWalkableTile(tiles[ty2 * width + tx2] as TileKind)) {
+              touchesOpen = true;
+              break;
+            }
+          }
+          if (!touchesOpen) {
+            alcove.push({ tx: ax, ty: ay });
+            if (alcove.length >= 2) break;
+          }
+        }
+        if (alcove.length >= 2) {
+          secretCandidates.push({ tx, ty, alcove });
+        }
+      }
+    }
+
+    // Fallback: single-tile thick perimeter shelf still works if room is very open
+    if (secretCandidates.length === 0) {
+      for (let ty = 2; ty < height - 2; ty++) {
+        for (let tx = 2; tx < width - 2; tx++) {
+          const idx = ty * width + tx;
+          if ((tiles[idx] as TileKind) !== TileKind.WallDestructible || !perimMask[idx]) continue;
+          if (Math.hypot(tx - spawnTx, ty - spawnTy) < 5.5) continue;
+          for (const [dx, dy] of cardinals) {
+            if (reachable[(ty + dy) * width + (tx + dx)] && isWalkableTile(tiles[(ty + dy) * width + (tx + dx)] as TileKind)) {
+              const bx = tx - dx;
+              const by = ty - dy;
+              if (
+                bx >= 2 &&
+                by >= 2 &&
+                bx <= width - 3 &&
+                by <= height - 3 &&
+                (tiles[by * width + bx] as TileKind) === TileKind.WallDestructible
+              ) {
+                secretCandidates.push({ tx, ty, alcove: [{ tx: bx, ty: by }] });
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (secretCandidates.length > 0) {
+      const picked = secretCandidates[nextInt(localRng, 0, secretCandidates.length - 1)];
+      setTileAt(map, picked.tx, picked.ty, TileKind.CrackedSecretWall, DEFAULT_SECRET_WALL_HP);
+      map.secretWall = {
+        tx: picked.tx,
+        ty: picked.ty,
+        alcoveTiles: picked.alcove,
+        revealed: false,
+      };
+    }
+  }
 }
 
 /**
@@ -1664,13 +2021,13 @@ export function generateNodeMap(rng: RngCarrier, node: BiomeNodeDef): GeneratedW
     case 'shop':
     case 'campfire':
     case 'stash':
+    case 'shrine':
       return generateSanctuaryRoom(node);
     case 'training':
       return generateTrainingRoom(node);
     case 'combat':
     case 'arena':
     case 'infinite':
-    case 'shrine':
       return generateCombatDungeon(rng, node);
   }
 }
@@ -1695,7 +2052,12 @@ function getEffectiveShopAct(state: SimState): number {
 
 function pickShopWeaponForAct(state: SimState, shopAct: number): number {
   const runMods = computeRunModifiers(state.activeModifiers);
-  const connoisseur = getSkillEffectValue(state.skillRanks, 'loot_quality_bonus', 0);
+  const connoisseur = getSkillEffectValue(
+    state.skillRanks,
+    'loot_quality_bonus',
+    0,
+    state.player.outcastId,
+  );
   const bonusQuality = runMods.dropQualityBonus + connoisseur;
   const qualityShift = bonusQuality + state.loopCount * 0.5;
   const loopTierFloorBoost = Math.min(3, state.loopCount);
@@ -1730,7 +2092,12 @@ function pickShopWeaponForAct(state: SimState, shopAct: number): number {
 
 function pickShopModForAct(state: SimState, shopAct: number): string {
   const runMods = computeRunModifiers(state.activeModifiers);
-  const connoisseur = getSkillEffectValue(state.skillRanks, 'loot_quality_bonus', 0);
+  const connoisseur = getSkillEffectValue(
+    state.skillRanks,
+    'loot_quality_bonus',
+    0,
+    state.player.outcastId,
+  );
   const bonusQuality = runMods.dropQualityBonus + connoisseur;
   const minTier = shopAct >= 2 || state.loopCount > 0 ? 2 : 1;
   const maxTier =
@@ -1839,81 +2206,144 @@ export function generateShopOffers(
   const thirdRoll = nextInt(state, 0, 1);
 
   const activeWep = p.weapons[p.activeSlot];
-  let thirdOffer: ShopOffer;
-  if (!ammoCapMaxed && (critMaxed || thirdRoll === 0)) {
-    thirdOffer = {
-      id: 'shop_upg_ammo_cap',
-      kind: 'upgrade_ammo_cap',
-      stall: 'upgrades',
-      name: 'WARBAND BANDOLIER',
-      description: 'Expand all ammo capacities by +30% and refill every reserve.',
-      price: 135 + shopAct * 45 + upgradeCounts.ammoCap * 45,
-      purchased: false,
-    };
-  } else if (!critMaxed) {
-    thirdOffer = {
-      id: 'shop_upg_power',
-      kind: 'upgrade_power',
-      stall: 'upgrades',
-      name: 'BERSERKER CORE',
-      description: 'Gain +10% critical strike chance and charge Power to 100%.',
-      price: 175 + shopAct * 60 + upgradeCounts.power * 55,
-      purchased: false,
-    };
-  } else if (activeWep && !activeWep.golden) {
-    const activeDef = getWeaponDef(activeWep.uniqueId);
-    thirdOffer = {
-      id: 'shop_upg_golden_forge',
-      kind: 'golden_upgrade',
-      stall: 'upgrades',
-      name: 'GILDED FORGE',
-      description: `Upgrade ${activeDef.name} to Golden (+35% DMG, +15% Fire Rate, -20% Heat).`,
-      price: Math.max(220, Math.min(480, (activeDef.goldenCost || 5) * 45)),
-      purchased: false,
-    };
-  } else if (p.hp < p.maxHp) {
-    thirdOffer = {
-      id: 'shop_upg_field_repair',
-      kind: 'heal',
-      stall: 'upgrades',
-      name: 'VALKYRIE SALVE',
-      description: 'Restore vitality to 100% Max HP immediately.',
-      price: 110 + shopAct * 30,
-      purchased: false,
-    };
-  } else {
-    thirdOffer = {
+  const activeDef = activeWep ? getWeaponDef(activeWep.uniqueId) : null;
+  const maxHpMaxed = upgradeCounts.maxHp >= SHOP_MAX_HP_BUY_CAP;
+  const dashMaxed = p.abilityMaxCharges >= SHOP_MAX_DASH_CHARGES;
+  const allPermanentMaxed = maxHpMaxed && dashMaxed && ammoCapMaxed && critMaxed;
+  const rerollCount = state.shopRerollCount ?? 0;
+
+  const makeOverclockOffer = (): ShopOffer => ({
+    id: `shop_sink_overclock_${activeWep?.overclockLevel ?? 0}`,
+    kind: 'overclock_forge',
+    stall: 'upgrades',
+    name: 'OVERCLOCK FORGE',
+    description: activeDef
+      ? `Overclock ${activeDef.name} (+14% DMG & +1 bonus socket on Lv1/Lv3).`
+      : 'Overclock your active weapon (+14% DMG & +1 bonus socket).',
+    price: 210 + (activeWep?.overclockLevel ?? 0) * 110 + state.loopCount * 40,
+    purchased: false,
+  });
+
+  const makeCursedRuneOffer = (): ShopOffer => ({
+    id: `shop_sink_cursed_rune_${rerollCount}`,
+    kind: 'cursed_rune_gamble',
+    stall: 'upgrades',
+    name: 'CURSED RUNE GAMBLE',
+    description: 'Wager gold for a guaranteed Tier 3 Transformer Rune in your backpack.',
+    price: 230 + shopAct * 45 + state.loopCount * 50,
+    purchased: false,
+  });
+
+  const makePrimaryServiceOffer = (): ShopOffer => {
+    if (activeWep && !activeWep.golden && activeDef) {
+      return {
+        id: 'shop_upg_golden_forge',
+        kind: 'golden_upgrade',
+        stall: 'upgrades',
+        name: 'GILDED FORGE',
+        description: `Upgrade ${activeDef.name} to Golden (+35% DMG, +15% Fire Rate, -20% Heat).`,
+        price: Math.max(220, Math.min(480, (activeDef.goldenCost || 5) * 45)),
+        purchased: false,
+      };
+    }
+    if (p.hp < p.maxHp) {
+      return {
+        id: 'shop_upg_field_repair',
+        kind: 'heal',
+        stall: 'upgrades',
+        name: 'VALKYRIE SALVE',
+        description: 'Restore vitality to 100% Max HP immediately.',
+        price: 110 + shopAct * 30,
+        purchased: false,
+      };
+    }
+    return {
       id: 'shop_upg_ammo_crate',
       kind: 'ammo',
       stall: 'upgrades',
-      name: 'VALHALLA AMMO CRATE',
-      description: 'Replenish all ranged ammunition reserves to 100%.',
-      price: 100 + shopAct * 25,
+      name: 'SUPPLY CRATE',
+      description: 'Refill all 5 finite ammunition reserves to 100% immediately.',
+      price: 95 + shopAct * 25,
       purchased: false,
     };
+  };
+
+  let firstOffer: ShopOffer;
+  let secondOffer: ShopOffer;
+  let thirdOffer: ShopOffer;
+
+  if (allPermanentMaxed) {
+    // All 4 permanent stat caps reached: active Forge/Resupply + 2 repeatable Loop Gold Sinks
+    firstOffer = makePrimaryServiceOffer();
+    secondOffer = makeOverclockOffer();
+    thirdOffer = makeCursedRuneOffer();
+  } else {
+    // Slot 1: VALKYRIE HEART (in Loop 1+ switches to Overclock Forge once capped; Loop 0 shows owned card)
+    firstOffer =
+      maxHpMaxed && state.loopCount > 0
+        ? makeOverclockOffer()
+        : {
+            id: 'shop_upg_max_hp',
+            kind: 'upgrade_max_hp',
+            stall: 'upgrades',
+            name: 'VALKYRIE HEART',
+            description: 'Gain +25 MAX HP and restore 25 vitality immediately.',
+            price: 145 + shopAct * 55 + upgradeCounts.maxHp * 45,
+            purchased: maxHpMaxed,
+          };
+
+    // Slot 2: SLEIPNIR CHARGE -> once capped, repeatable Cursed Rune Gamble
+    secondOffer = dashMaxed
+      ? makeCursedRuneOffer()
+      : {
+          id: 'shop_upg_dash',
+          kind: 'upgrade_dash',
+          stall: 'upgrades',
+          name: 'SLEIPNIR CHARGE',
+          description: 'Gain +1 Ability / Dash charge and reset cooldown instantly.',
+          price: 185 + shopAct * 65 + upgradeCounts.dash * 60,
+          purchased: false,
+        };
+
+    // Slot 3: Bandolier / Berserker Core -> Overclock Forge / Gilded Forge once capped
+    if (!ammoCapMaxed && (critMaxed || thirdRoll === 0)) {
+      thirdOffer = {
+        id: 'shop_upg_ammo_cap',
+        kind: 'upgrade_ammo_cap',
+        stall: 'upgrades',
+        name: 'WARBAND BANDOLIER',
+        description: 'Expand all ammo capacities by +30% and refill every reserve.',
+        price: 135 + shopAct * 45 + upgradeCounts.ammoCap * 45,
+        purchased: false,
+      };
+    } else if (!critMaxed) {
+      thirdOffer = {
+        id: 'shop_upg_power',
+        kind: 'upgrade_power',
+        stall: 'upgrades',
+        name: 'BERSERKER CORE',
+        description: 'Gain +10% critical strike chance and charge Power to 100%.',
+        price: 175 + shopAct * 60 + upgradeCounts.power * 55,
+        purchased: false,
+      };
+    } else if (state.loopCount > 0) {
+      thirdOffer = makeOverclockOffer();
+    } else {
+      thirdOffer = makePrimaryServiceOffer();
+    }
   }
 
-  offers.push(
-    {
-      id: 'shop_upg_max_hp',
-      kind: 'upgrade_max_hp',
-      stall: 'upgrades',
-      name: 'VALKYRIE HEART',
-      description: 'Gain +25 MAX HP and restore 25 vitality immediately.',
-      price: 145 + shopAct * 55 + upgradeCounts.maxHp * 45,
-      purchased: upgradeCounts.maxHp >= SHOP_MAX_HP_BUY_CAP,
-    },
-    {
-      id: 'shop_upg_dash',
-      kind: 'upgrade_dash',
-      stall: 'upgrades',
-      name: 'SLEIPNIR CHARGE',
-      description: 'Gain +1 Ability / Dash charge and reset cooldown instantly.',
-      price: 185 + shopAct * 65 + upgradeCounts.dash * 60,
-      purchased: p.abilityMaxCharges >= SHOP_MAX_DASH_CHARGES,
-    },
-    thirdOffer,
-  );
+  offers.push(firstOffer, secondOffer, thirdOffer);
+
+  // Repeatable Bazaar Stall Reroll Sink (rendered in Bazaar header; always available!)
+  offers.push({
+    id: 'shop_reroll_stalls',
+    kind: 'reroll_stalls',
+    name: 'REROLL STALLS',
+    description: 'Restock all 6 weapons and 3 loose mods with fresh Bazaar inventory.',
+    price: 85 + rerollCount * 50,
+    purchased: false,
+  });
 
   // 3. Right Stall: 3 unique loose weapon mods (scaled by campaign Act, prefer distinct categories)
   const pickedModIds = new Set<string>();

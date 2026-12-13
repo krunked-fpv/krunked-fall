@@ -2560,6 +2560,9 @@ export function stepBossAI(state: SimState, boss: EnemyState): void {
           targetWeapon.mods,
           targetWeapon.golden,
           state.skillRanks,
+          p.outcastId,
+          targetWeapon.overclockLevel ?? 0,
+          p.weaponTemperBonus ?? 0,
         ).ammoCost,
       );
       const threshold = Math.max(effAmmoCost, p.maxAmmo[aType] * 0.25);

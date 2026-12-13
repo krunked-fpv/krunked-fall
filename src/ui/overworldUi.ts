@@ -289,7 +289,14 @@ function getNodesForMapAct(mapAct: OverworldMapAct): BiomeNodeDef[] {
 
 function getPadInsetPx(nodeType: NodeType): number {
   if (nodeType === 'boss' || nodeType === 'hub') return 18;
-  if (nodeType === 'shop' || nodeType === 'campfire' || nodeType === 'stash') return 15;
+  if (
+    nodeType === 'shop' ||
+    nodeType === 'campfire' ||
+    nodeType === 'stash' ||
+    nodeType === 'shrine'
+  ) {
+    return 15;
+  }
   return 13;
 }
 
@@ -827,6 +834,7 @@ export class OverworldUi {
         node.nodeType === 'shop' ||
         node.nodeType === 'campfire' ||
         node.nodeType === 'stash' ||
+        node.nodeType === 'shrine' ||
         node.nodeType === 'hub';
       const shouldPulse = shouldPulseOverworldNode(node.id, visualState, this.selectedNodeId);
       const alwaysShowLabel = isSelected || isBoss || isHub || isReachable;
@@ -1054,13 +1062,24 @@ export class OverworldUi {
           ).join('')
         : '';
     const threatHtml =
-      rawTier === 0
-        ? `<span class="kf-ow-threat" style="color:#44e0ff;">SAFE</span>`
-        : `<span class="kf-ow-threat" style="color:${skullColor};" data-testid="overworld-threat-skulls">THREAT ${filledSkulls} <strong>${rawTier}/6</strong></span>`;
+      selNode.nodeType === 'shrine'
+        ? `<span class="kf-ow-threat" style="color:#ffd257;">NORSE ALTAR</span>`
+        : selNode.nodeType === 'infinite'
+          ? `<span class="kf-ow-threat" style="color:#c278ff;" data-testid="overworld-threat-skulls">ENDLESS ${filledSkulls} <strong>${rawTier}/6</strong></span>`
+          : selNode.nodeType === 'arena'
+            ? `<span class="kf-ow-threat" style="color:${skullColor};" data-testid="overworld-threat-skulls">3-WAVE ${filledSkulls} <strong>${rawTier}/6</strong></span>`
+            : rawTier === 0
+              ? `<span class="kf-ow-threat" style="color:#44e0ff;">SAFE</span>`
+              : `<span class="kf-ow-threat" style="color:${skullColor};" data-testid="overworld-threat-skulls">THREAT ${filledSkulls} <strong>${rawTier}/6</strong></span>`;
 
     const maxChips = bossDef ? 2 : 3;
     const filteredEnemies =
-      selNode.nodeType === 'hub' || selNode.nodeType === 'shop' ? [] : selNode.enemyPool;
+      selNode.nodeType === 'hub' ||
+      selNode.nodeType === 'shop' ||
+      selNode.nodeType === 'shrine' ||
+      selNode.nodeType === 'campfire'
+        ? []
+        : selNode.enemyPool;
     const shownEnemies = filteredEnemies.slice(0, maxChips);
     const extraCount = filteredEnemies.length - shownEnemies.length;
     const hostileChipsHtml =
@@ -1072,7 +1091,11 @@ export class OverworldUi {
             })
             .join('') +
           (extraCount > 0 ? `<span class="kf-ow-hostile-more">+${extraCount}</span>` : '')
-        : `<span class="kf-ow-hostile-chip safe">SAFE ZONE</span>`;
+        : selNode.nodeType === 'shrine'
+          ? `<span class="kf-ow-hostile-chip shrine" style="border-left-color:#ffd257;">RISK-REWARD ALTAR</span>`
+          : selNode.nodeType === 'campfire'
+            ? `<span class="kf-ow-hostile-chip safe" style="border-left-color:#ff9c2a;">HEARTH &amp; BAZAAR</span>`
+            : `<span class="kf-ow-hostile-chip safe">SAFE ZONE</span>`;
 
     const line = document.createElement('div');
     line.className = 'kf-ow-banner-line';

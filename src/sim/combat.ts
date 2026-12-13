@@ -52,6 +52,7 @@ import {
 } from './modGraph.js';
 import { chance, nextFloat, nextInt, nextRange, pick } from './rng.js';
 import {
+  EMP_BARREL_RADIUS,
   EXPLOSIVE_BARREL_DAMAGE,
   EXPLOSIVE_BARREL_MAX_SELF_DAMAGE,
   EXPLOSIVE_BARREL_RADIUS,
@@ -59,6 +60,8 @@ import {
   damageTilesInRadius,
   findNearestWalkablePos,
   setBarrelDetonationHandler,
+  setEmpBarrelDetonationHandler,
+  setSecretWallRevealHandler,
 } from './tilemap.js';
 import { damageBossIcePillar, onBossDefeated, transitionBossToPhase2 } from './bosses.js';
 
@@ -1371,7 +1374,12 @@ export function spawnPickup(
 export function pickRandomWeaponForNode(state: SimState): number {
   const node = getOverworldNode(state.currentNodeId);
   const runMods = computeRunModifiers(state.activeModifiers);
-  const connoisseur = getSkillEffectValue(state.skillRanks, 'loot_quality_bonus', 0);
+  const connoisseur = getSkillEffectValue(
+    state.skillRanks,
+    'loot_quality_bonus',
+    0,
+    state.player.outcastId,
+  );
   const qualityShift = runMods.dropQualityBonus + connoisseur + state.loopCount * 0.4;
   const loopTierFloorBoost = Math.min(3, state.loopCount);
 
@@ -1408,7 +1416,12 @@ export function pickRandomWeaponForNode(state: SimState): number {
 export function pickRandomModForNode(state: SimState): string {
   const node = getOverworldNode(state.currentNodeId);
   const runMods = computeRunModifiers(state.activeModifiers);
-  const connoisseur = getSkillEffectValue(state.skillRanks, 'loot_quality_bonus', 0);
+  const connoisseur = getSkillEffectValue(
+    state.skillRanks,
+    'loot_quality_bonus',
+    0,
+    state.player.outcastId,
+  );
   const bonusQuality = Math.max(0, runMods.dropQualityBonus + connoisseur);
 
   // Act & Loop weighted tier probabilities (strictly escalating Act 1 -> Act 2 -> Act 3 -> Loop 1+)
@@ -1506,6 +1519,7 @@ export interface EnemyDamageOpts {
   onKillNovaElement?: ElementType;
   fromKillNova?: boolean;
   piercesShield?: boolean;
+  hasBounced?: boolean;
 }
 
 function resolvePrimaryElement(opts: EnemyDamageOpts): ElementType {
@@ -1628,13 +1642,43 @@ export function applyDamageToEnemy(
 
   // Britta Metal Berserk damage amplification (skip on boss-reflected orbs to avoid multiplicative melt spikes)
   if (p.outcastId === 'britta' && p.powerActiveTicks > 0 && !isBossReflected) {
-    const berserkMult = getSkillEffectValue(state.skillRanks, 'berserk_damage_mult', 1.25);
+    const berserkMult = getSkillEffectValue(
+      state.skillRanks,
+      'berserk_damage_mult',
+      1.25,
+      p.outcastId,
+    );
     dmg *= berserkMult;
   }
 
-  // Crit calculation (base 5% + Crit King + Gustaf Shadow Execution guaranteed 4x)
+  // Outcast Innate Passives (combat damage hooks):
+  // - Trulls (Pack Hunter): +6% damage per living enemy within 140px (up to 5 foes)
+  if (p.outcastId === 'trulls' && !isBossReflected) {
+    let nearbyFoes = 0;
+    for (let ti = 0; ti < state.enemies.length; ti++) {
+      const te = state.enemies[ti];
+      if (te.hp > 0 && Math.hypot(te.x - p.x, te.y - p.y) <= 140) {
+        nearbyFoes += 1;
+        if (nearbyFoes >= 5) break;
+      }
+    }
+    if (nearbyFoes > 0) {
+      dmg *= 1 + nearbyFoes * 0.06;
+    }
+  }
+  // - Stellan (Kinetic Ricochet): bounced projectiles deal +22% kinetic bonus damage
+  if (p.outcastId === 'stellan' && opts.hasBounced && !isBossReflected) {
+    dmg *= 1.22;
+  }
+  // - Hilda (Sylvan Resonance): active companions amplify Hilda's elemental/status hits by +12% each
+  if (p.outcastId === 'hilda' && element !== 'none' && !isBossReflected && state.companions.length > 0) {
+    dmg *= 1 + Math.min(4, state.companions.length) * 0.12;
+  }
+
+  // Crit calculation (base 5% + Crit King + Memory Archive + Gustaf Ambush Predator + Shadow Execution)
   let isCrit = Boolean(opts.forceCrit);
   let critMult = opts.critMultOverride ?? 1.75;
+  const fragmentCritBonus = Math.min(0.06, (state.unlockedMemoryFragments?.length ?? 0) * 0.01);
 
   if (
     !isBossReflected &&
@@ -1645,14 +1689,30 @@ export function applyDamageToEnemy(
     (opts.fromProjectile || opts.isMelee)
   ) {
     isCrit = true;
-    const shadowSkill = getSkillEffectValue(state.skillRanks, 'shadow_strike_mult', 1);
+    const shadowSkill = getSkillEffectValue(
+      state.skillRanks,
+      'shadow_strike_mult',
+      1,
+      p.outcastId,
+    );
     critMult = Math.max(4.0, 4.0 * (shadowSkill > 1 ? shadowSkill * 0.55 : 1));
     p.isInvisible = false; // Direct Shadow Execution weapon strike breaks stealth on huge crit
+  } else if (
+    !isBossReflected &&
+    p.outcastId === 'gustaf' &&
+    (opts.fromProjectile || opts.isMelee) &&
+    enemy.defId !== 'training_dummy' &&
+    (enemy.aiState === 'idle' || enemy.hp >= enemy.maxHp - 0.5)
+  ) {
+    // Gustaf Innate Passive (Ambush Predator): first strike on unalerted/full-HP foe is a guaranteed ambush crit
+    isCrit = true;
+    critMult = Math.max(critMult, 1.45);
   } else if (!isCrit && !isBossReflected) {
     const baseCrit =
       0.05 +
+      fragmentCritBonus +
       (p.shopCritBonus ?? 0) +
-      (opts.critChanceBonus ?? getSkillEffectValue(state.skillRanks, 'crit_chance_add', 0));
+      (opts.critChanceBonus ?? getSkillEffectValue(state.skillRanks, 'crit_chance_add', 0, p.outcastId));
     if (chance(state, baseCrit)) {
       isCrit = true;
     }
@@ -1897,7 +1957,7 @@ export function applyDamageToEnemy(
     });
   }
   if (p.outcastId === 'britta' && p.powerActiveTicks > 0) {
-    const healOnHit = getSkillEffectValue(state.skillRanks, 'berserk_heal_on_hit', 0);
+    const healOnHit = getSkillEffectValue(state.skillRanks, 'berserk_heal_on_hit', 0, p.outcastId);
     if (healOnHit > 0 && chance(state, 0.35)) {
       p.hp = Math.min(p.maxHp, p.hp + healOnHit);
     }
@@ -1943,25 +2003,29 @@ export function applyDamageToEnemy(
     }
   }
 
-  // Apply elemental status effects
+  // Apply elemental status effects (Hilda Sylvan Resonance extends status durations by +25%)
+  const statusDurMult = p.outcastId === 'hilda' ? 1.25 : 1.0;
   if ((opts.burnTier ?? 0) > 0 && def.elementResist !== 'burn') {
-    enemy.status.burnTicks = Math.max(enemy.status.burnTicks, 180);
+    enemy.status.burnTicks = Math.max(enemy.status.burnTicks, Math.round(180 * statusDurMult));
     enemy.status.burnTier = Math.max(enemy.status.burnTier, opts.burnTier!);
   }
   if ((opts.freezeTier ?? 0) > 0 && def.elementResist !== 'freeze') {
-    enemy.status.freezeTicks = Math.max(enemy.status.freezeTicks, 150);
+    enemy.status.freezeTicks = Math.max(enemy.status.freezeTicks, Math.round(150 * statusDurMult));
     enemy.status.freezeTier = Math.max(enemy.status.freezeTier, opts.freezeTier!);
   }
   if ((opts.acidTier ?? 0) > 0 && def.elementResist !== 'acid') {
-    enemy.status.acidTicks = Math.max(enemy.status.acidTicks, 210);
+    enemy.status.acidTicks = Math.max(enemy.status.acidTicks, Math.round(210 * statusDurMult));
     enemy.status.acidTier = Math.max(enemy.status.acidTier, opts.acidTier!);
   }
   if ((opts.radioactiveTier ?? 0) > 0 && def.elementResist !== 'radioactive') {
-    enemy.status.radTicks = Math.max(enemy.status.radTicks, 210);
+    enemy.status.radTicks = Math.max(enemy.status.radTicks, Math.round(210 * statusDurMult));
     enemy.status.radTier = Math.max(enemy.status.radTier, opts.radioactiveTier!);
   }
   if ((opts.lightningTier ?? 0) > 0 && def.elementResist !== 'lightning') {
-    enemy.status.shockTicks = Math.max(enemy.status.shockTicks, 45 + opts.lightningTier! * 20);
+    enemy.status.shockTicks = Math.max(
+      enemy.status.shockTicks,
+      Math.round((45 + opts.lightningTier! * 20) * statusDurMult),
+    );
   }
   if ((opts.snareTicksOnHit ?? 0) > 0) {
     enemy.status.snareTicks = Math.max(enemy.status.snareTicks ?? 0, opts.snareTicksOnHit!);
@@ -2178,11 +2242,23 @@ function handleEnemyDeath(
   }
   const killTier: EnemyKillTier = enemy.isBoss ? 'boss' : classifyEnemyKillTier(def);
   state.runStats.killsByTier[killTier] += 1;
+  // Track Outcast & weapon ammo-class mastery kills for Trials
+  if (!state.runStats.killsByOutcast) state.runStats.killsByOutcast = {};
+  state.runStats.killsByOutcast[p.outcastId] = (state.runStats.killsByOutcast[p.outcastId] ?? 0) + 1;
   const activeWeapon = p.weapons[p.activeSlot];
   if (activeWeapon) {
+    const killWepDef = getWeaponDef(activeWeapon.uniqueId);
+    if (!state.runStats.killsByAmmoType) state.runStats.killsByAmmoType = {};
+    state.runStats.killsByAmmoType[killWepDef.ammoType] =
+      (state.runStats.killsByAmmoType[killWepDef.ammoType] ?? 0) + 1;
     activeWeapon.kills += 1;
     // Killing Spree skill shaves cooldown on kill
-    const killCdr = getSkillEffectValue(state.skillRanks, 'kill_cooldown_refund', 0);
+    const killCdr = getSkillEffectValue(
+      state.skillRanks,
+      'kill_cooldown_refund',
+      0,
+      p.outcastId,
+    );
     if (killCdr > 0 && activeWeapon.cooldownTicks > 0) {
       activeWeapon.cooldownTicks = Math.max(
         0,
@@ -2191,9 +2267,27 @@ function handleEnemyDeath(
     }
   }
 
-  // Bonus Power charge on kill
+  // Britta Innate Passive (Cyber-Momentum): kills grant stacking 4s move speed burst (+8% x 3)
+  if (p.outcastId === 'britta') {
+    p.killStreakStacks = Math.min(3, (p.killStreakStacks ?? 0) + 1);
+    p.killStreakTicks = 240;
+  }
+
+  // Bonus Power charge on kill (Trulls Pack Hunter grants +15% power charge per nearby foe)
   if (p.powerActiveTicks <= 0) {
-    p.powerCharge = Math.min(p.powerChargeRequired, p.powerCharge + (enemy.isBoss ? 50 : 8));
+    let powerGain = enemy.isBoss ? 50 : 8;
+    if (p.outcastId === 'trulls') {
+      let nearby = 0;
+      for (let ti = 0; ti < state.enemies.length; ti++) {
+        const te = state.enemies[ti];
+        if (te.hp > 0 && te.id !== enemy.id && Math.hypot(te.x - p.x, te.y - p.y) <= 140) {
+          nearby += 1;
+          if (nearby >= 5) break;
+        }
+      }
+      powerGain = Math.round(powerGain * (1 + nearby * 0.15));
+    }
+    p.powerCharge = Math.min(p.powerChargeRequired, p.powerCharge + powerGain);
   }
 
   state.runStats.score += Math.round(def.scoreValue * runMods.scoreMult * (1 + state.loopCount * 0.35));
@@ -2298,8 +2392,9 @@ function handleEnemyDeath(
     });
   }
 
-  // Loop 1–3 `volatile` Elite Affix: emits a crisp 35-tick expanding telegraphed radial shock/nova blast on death
-  if (!enemy.isBoss && enemy.affixes?.includes('volatile')) {
+  // Loop 1–3 `volatile` Elite Affix OR Run Modifier `mod_berserker_frenzy`:
+  // emits a crisp 35-tick expanding telegraphed radial shock/nova blast on death
+  if (!enemy.isBoss && (enemy.affixes?.includes('volatile') || runMods.volatileDeathNovas)) {
     const novaDmg = Math.round((20 + state.act * 4) * (1 + state.loopCount * 0.15));
     spawnEnemyHazard(state, {
       kind: 'volatile_nova',
@@ -2368,9 +2463,17 @@ function handleEnemyDeath(
   // Drops: XP, Gold, Ammo, HP, Weapons, Mods (paced so 2-3 Act 1 rooms fund Bazaar weapon + boon/mod & Level 2-3)
   const actGoldMult = state.act <= 1 ? 1.28 : state.act === 2 ? 1.15 : 1.0;
   const actXpMult = state.act <= 1 ? 1.12 : state.act === 2 ? 1.05 : 1.0;
+  const einarGoldMult = p.outcastId === 'einar' ? 1.25 : 1.0;
+  const greedGoldMult = runMods.greedMimicAmbush ? 1.5 : 1.0;
+  const waveGoldMult = state.waveState?.goldMult ?? 1.0;
+  const fragmentGoldMult = 1 + Math.min(6, state.unlockedMemoryFragments?.length ?? 0) * 0.02;
   const goldMult =
-    getSkillEffectValue(state.skillRanks, 'gold_gain_mult', 1) *
+    getSkillEffectValue(state.skillRanks, 'gold_gain_mult', 1, p.outcastId) *
     actGoldMult *
+    einarGoldMult *
+    greedGoldMult *
+    waveGoldMult *
+    fragmentGoldMult *
     (goldDropBonus ? 1.85 : 1);
   const goldAmount = Math.max(1, Math.round(def.goldValue * goldMult));
   const xpAmount = Math.max(1, Math.round(def.xpValue * actXpMult));
@@ -2401,6 +2504,9 @@ function handleEnemyDeath(
             targetRangedWeapon.mods,
             targetRangedWeapon.golden,
             state.skillRanks,
+            p.outcastId,
+            targetRangedWeapon.overclockLevel ?? 0,
+            p.weaponTemperBonus ?? 0,
           ).ammoCost,
         )
       : 1;
@@ -2410,7 +2516,7 @@ function handleEnemyDeath(
       p.ammo[activeAmmoType] < p.maxAmmo[activeAmmoType] * 0.4);
   const isDryAmmo = activeAmmoType !== null && p.ammo[activeAmmoType] < minActiveAmmoCost;
 
-  const ammoDropMult = getSkillEffectValue(state.skillRanks, 'ammo_drop_mult', 1);
+  const ammoDropMult = getSkillEffectValue(state.skillRanks, 'ammo_drop_mult', 1, p.outcastId);
   const emergencyAmmoBonus = isLowAmmo ? 0.3 : 0;
   if (isDryAmmo || chance(state, Math.min(0.92, 0.34 * ammoDropMult + emergencyAmmoBonus))) {
     const ammoType: AmmoType = activeAmmoType ?? (nextInt(state, 1, 5) as AmmoType);
@@ -2424,7 +2530,7 @@ function handleEnemyDeath(
     spawnPickup(state, 'hp', enemy.x, enemy.y, { value: 20 });
   }
 
-  const wepDropMult = getSkillEffectValue(state.skillRanks, 'weapon_drop_mult', 1);
+  const wepDropMult = getSkillEffectValue(state.skillRanks, 'weapon_drop_mult', 1, p.outcastId);
   if (def.archetype === 'mimic' || chance(state, Math.min(0.5, 0.15 * wepDropMult))) {
     spawnPickup(state, 'weapon', enemy.x, enemy.y, {
       weaponUniqueId: pickRandomWeaponForNode(state),
@@ -2432,7 +2538,9 @@ function handleEnemyDeath(
     });
   }
 
-  if (def.archetype === 'mimic' || chance(state, 0.16)) {
+  const bonusModChance =
+    (runMods.ironLegionShields ? 0.14 : 0) + (runMods.ragnarokEliteBonus ? 0.1 : 0);
+  if (def.archetype === 'mimic' || chance(state, Math.min(0.65, 0.16 + bonusModChance))) {
     spawnPickup(state, 'mod', enemy.x, enemy.y, {
       modId: pickRandomModForNode(state),
     });
@@ -2486,6 +2594,9 @@ export function applyDamageToPlayer(
       activeWeapon.mods,
       activeWeapon.golden,
       state.skillRanks,
+      p.outcastId,
+      activeWeapon.overclockLevel ?? 0,
+      p.weaponTemperBonus ?? 0,
     );
     if (element !== 'none' && stats.elementImmunities.includes(element)) {
       state.events.push({
@@ -2500,7 +2611,12 @@ export function applyDamageToPlayer(
     cursedIncomingMult = stats.cursedGlassMult;
   }
 
-  let remaining = Math.max(1, Math.round(rawDamage * cursedIncomingMult - p.armor));
+  const acidShredMult = (p.acidShredTicks ?? 0) > 0 ? 1.25 : 1.0;
+  const effectivePlayerArmor = p.armor + ((p.tempArmorTicks ?? 0) > 0 ? p.tempArmor ?? 0 : 0);
+  let remaining = Math.max(
+    1,
+    Math.round(rawDamage * cursedIncomingMult * acidShredMult - effectivePlayerArmor),
+  );
 
   // Absorb with regenerative energy shield first
   if (p.shield > 0) {
@@ -2525,7 +2641,7 @@ export function applyDamageToPlayer(
 
   // Stellan Counterattack skill reduces weapon cooldowns by 30%/50% for 4 seconds when hit
   if (p.outcastId === 'stellan') {
-    const cdr = getSkillEffectValue(state.skillRanks, 'counterattack_cdr', 0);
+    const cdr = getSkillEffectValue(state.skillRanks, 'counterattack_cdr', 0, p.outcastId);
     if (cdr > 0) {
       p.counterattackTicks = 240;
       if (activeWeapon) {
@@ -2551,7 +2667,12 @@ export function applyDamageToPlayer(
 
   if (p.hp <= 0) {
     // Second Chance skill revives once per run
-    const reviveRatio = getSkillEffectValue(state.skillRanks, 'second_chance_ratio', 0);
+    const reviveRatio = getSkillEffectValue(
+      state.skillRanks,
+      'second_chance_ratio',
+      0,
+      p.outcastId,
+    );
     if (reviveRatio > 0 && !p.secondChanceUsed) {
       p.secondChanceUsed = true;
       p.hp = Math.max(1, Math.round(p.maxHp * reviveRatio));
@@ -2662,7 +2783,12 @@ export function triggerExplosion(
       const falloff = Math.max(0.4, 1 - distP / (radius + p.radius + 8));
       applyDamageToPlayer(state, damage * falloff, x, y, element === 'none' ? 'explosive' : element);
     } else if (!selfDamageImmune) {
-      const selfResist = getSkillEffectValue(state.skillRanks, 'self_damage_resist', 0);
+      const selfResist = getSkillEffectValue(
+        state.skillRanks,
+        'self_damage_resist',
+        0,
+        p.outcastId,
+      );
       if (selfResist < 1) {
         const cap = opts.maxSelfDamage ?? 22;
         const baseSelfDmg = Math.min(cap, Math.floor(p.maxHp * 0.25), Math.round(damage * 0.3));
@@ -2695,6 +2821,109 @@ setBarrelDetonationHandler((state, x, y) => {
     false,
     { knockbackMult: 1.45, maxSelfDamage: EXPLOSIVE_BARREL_MAX_SELF_DAMAGE },
   );
+});
+
+const MECHANICAL_ENEMY_IDS = new Set<string>([
+  'laserdrone',
+  'militarywalker',
+  'lab_cyborg',
+  'mil_railgunner',
+  'mil_artillery',
+  'bunker',
+  'bluebunker',
+  'destroyer',
+  'treasurebot',
+  'wireroach',
+  'wireroachegg',
+  'warhead',
+  'boss_loki_body_p1',
+  'boss_loki_body_p2',
+]);
+
+export function isMechanicalEnemyDef(defId: string): boolean {
+  if (MECHANICAL_ENEMY_IDS.has(defId)) return true;
+  const def = ENEMY_BY_ID.get(defId);
+  return def?.archetype === 'turret';
+}
+
+setEmpBarrelDetonationHandler((state, x, y) => {
+  state.events.push({
+    type: 'explosion',
+    x,
+    y,
+    radius: EMP_BARREL_RADIUS,
+    element: 'lightning',
+    intensity: 1.05,
+  });
+  state.events.push({
+    type: 'floating_text',
+    x,
+    y: y - 14,
+    text: 'EMP SURGE!',
+    color: '#38e0ff',
+    scale: 1.25,
+  });
+  addCameraTrauma(state, 0.36, 0, 1);
+
+  let chained = 0;
+  for (let i = 0; i < state.enemies.length; i++) {
+    const e = state.enemies[i];
+    if (e.hp <= 0 || e.aiState === 'burrowed') continue;
+    const dist = Math.hypot(e.x - x, e.y - y);
+    if (dist > EMP_BARREL_RADIUS + e.radius) continue;
+    const isMech = isMechanicalEnemyDef(e.defId);
+    const empDmg = isMech ? 62 : 28;
+    const empStunTicks = isMech ? 120 : 54;
+    e.status.shockTicks = Math.max(e.status.shockTicks, empStunTicks);
+    if (!e.isBoss) {
+      e.staggerTicks = Math.max(e.staggerTicks ?? 0, isMech ? 90 : 30);
+      if (e.aiState === 'telegraph') {
+        e.aiState = 'chase';
+        e.telegraphTotal = 0;
+        e.bossTelegraph = null;
+      }
+    }
+    if (e.shieldHp && e.shieldHp > 0) {
+      e.shieldHp = 0; // EMP strips energy shields cleanly
+      e.shieldRegenDelayTicks = 240;
+    }
+    applyDamageToEnemy(state, e, empDmg, {
+      element: 'lightning',
+      lightningTier: isMech ? 3 : 2,
+      fromAbility: true,
+      piercesShield: true,
+    });
+    if (chained < 6) {
+      recordWeaponLightningArc(state, x, y, e.x, e.y, '#38e0ff', 2.4, 16);
+      chained += 1;
+    }
+    if (isMech) {
+      state.events.push({
+        type: 'floating_text',
+        x: e.x,
+        y: e.y - e.radius - 10,
+        text: 'EMP STUN!',
+        color: '#38e0ff',
+        scale: 1.0,
+      });
+    }
+  }
+  pruneDeadEnemies(state);
+});
+
+setSecretWallRevealHandler((state, x, y) => {
+  // Spawn a guaranteed bonus chest + loose mod & gold cache inside the freshly exposed alcove
+  const roll = nextInt(state, 0, 2);
+  if (roll === 0) {
+    spawnPickup(state, 'chest_weapon', x, y, {});
+    spawnPickup(state, 'mod', x + 10, y + 6, { modId: pickRandomModForNode(state) });
+  } else if (roll === 1) {
+    spawnPickup(state, 'chest_mod', x, y, {});
+    spawnPickup(state, 'gold', x - 10, y + 6, { value: 45 + state.act * 20 });
+  } else {
+    spawnPickup(state, 'chest_gold', x, y, {});
+    spawnPickup(state, 'mod', x + 10, y - 6, { modId: pickRandomModForNode(state) });
+  }
 });
 
 function hasMeleeWallClearance(
@@ -2950,7 +3179,15 @@ function detonateMineProjectile(state: SimState, p: ProjectileState): void {
 
   const activeWep = state.player.weapons[state.player.activeSlot];
   const activeStats = activeWep
-    ? computeEffectiveWeaponStats(getWeaponDef(activeWep.uniqueId), activeWep.mods, activeWep.golden, state.skillRanks)
+    ? computeEffectiveWeaponStats(
+        getWeaponDef(activeWep.uniqueId),
+        activeWep.mods,
+        activeWep.golden,
+        state.skillRanks,
+        state.player.outcastId,
+        activeWep.overclockLevel ?? 0,
+        state.player.weaponTemperBonus ?? 0,
+      )
     : null;
   const selfImmune = Boolean(p.selfDamageImmune || activeStats?.selfDamageImmune);
   const sub = p.mineSubKind ?? 'frag';
@@ -3027,7 +3264,15 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
       } else if (p.projKind === 'lobbed' || p.projKind === 'cluster' || p.projKind === 'flak') {
         const activeWep = player.weapons[player.activeSlot];
         const activeStats = activeWep
-          ? computeEffectiveWeaponStats(getWeaponDef(activeWep.uniqueId), activeWep.mods, activeWep.golden, state.skillRanks)
+          ? computeEffectiveWeaponStats(
+              getWeaponDef(activeWep.uniqueId),
+              activeWep.mods,
+              activeWep.golden,
+              state.skillRanks,
+              player.outcastId,
+              activeWep.overclockLevel ?? 0,
+              player.weaponTemperBonus ?? 0,
+            )
           : null;
         if (p.explosiveTier > 0 || p.projKind === 'lobbed' || p.projKind === 'cluster') {
           triggerExplosion(
@@ -3429,7 +3674,15 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
     const dirY = p.vy / speedLen;
     const activeWep = player.weapons[player.activeSlot];
     const activeStats = activeWep
-      ? computeEffectiveWeaponStats(getWeaponDef(activeWep.uniqueId), activeWep.mods, activeWep.golden, state.skillRanks)
+      ? computeEffectiveWeaponStats(
+          getWeaponDef(activeWep.uniqueId),
+          activeWep.mods,
+          activeWep.golden,
+          state.skillRanks,
+          player.outcastId,
+          activeWep.overclockLevel ?? 0,
+          player.weaponTemperBonus ?? 0,
+        )
       : null;
 
     for (let hIdx = 0; hIdx < hits.length; hIdx++) {
@@ -3478,6 +3731,7 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
         snareTicksOnHit: p.snareTicksOnHit,
         onKillNovaElement: p.onKillNovaElement,
         piercesShield: p.projKind === 'rail' || p.pierceLeft > 0 || p.ethereal,
+        hasBounced: p.hasBounced,
       });
 
       // Explosive, Lobbed, or Ragnarok Nova impact detonation.
@@ -3596,8 +3850,14 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
     const hitP = sweepSegmentVsCircle(p.x, p.y, nx, ny, player.x, player.y, p.radius + player.radius);
     if (hitP && hitP.t <= maxEntityT + 1e-6) {
       // Leifi Horn Shield reflects incoming enemy projectiles back!
+      // Leifi Innate Passive (Aegis Deflect): deflecting grants +2 temp armor & shockwave ring!
       if (player.outcastId === 'leifi' && player.abilityActiveTicks > 0) {
-        const reflectMult = getSkillEffectValue(state.skillRanks, 'horn_shield_reflect_mult', 1.75);
+        const reflectMult = getSkillEffectValue(
+          state.skillRanks,
+          'horn_shield_reflect_mult',
+          1.75,
+          player.outcastId,
+        );
         p.owner = 'player';
         p.vx = -p.vx * 1.25;
         p.vy = -p.vy * 1.25;
@@ -3608,6 +3868,32 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
         p.lifeTicks = Math.max(p.lifeTicks, 60);
         p.color = '#ff9f1c';
         p.hitEnemyIds = undefined;
+        player.tempArmor = Math.min(6, (player.tempArmor ?? 0) + 2);
+        player.tempArmorTicks = 240;
+        for (let ei = 0; ei < state.enemies.length; ei++) {
+          const foe = state.enemies[ei];
+          if (foe.hp <= 0 || foe.aiState === 'burrowed') continue;
+          const sdx = foe.x - player.x;
+          const sdy = foe.y - player.y;
+          const sd = Math.hypot(sdx, sdy);
+          if (sd <= 72 + foe.radius) {
+            const slen = sd || 1;
+            applyDamageToEnemy(state, foe, 16 + state.act * 4, {
+              dirX: sdx / slen,
+              dirY: sdy / slen,
+              knockback: 4.5,
+              fromAbility: true,
+            });
+          }
+        }
+        state.events.push({
+          type: 'explosion',
+          x: player.x,
+          y: player.y,
+          radius: 56,
+          element: 'none',
+          intensity: 0.55,
+        });
         state.events.push({
           type: 'projectile_deflected',
           x: hitP.x,
@@ -3620,7 +3906,7 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
           type: 'floating_text',
           x: player.x,
           y: player.y - 14,
-          text: 'REFLECT!',
+          text: 'AEGIS REFLECT!',
           color: '#ff9f1c',
         });
         consumedByEntity = true;
@@ -3694,6 +3980,7 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
     }
     if (p.bouncesLeft > 0) {
       p.bouncesLeft -= 1;
+      p.hasBounced = true;
       const dot = p.vx * normX + p.vy * normY;
       p.vx = p.vx - 2 * dot * normX;
       p.vy = p.vy - 2 * dot * normY;
@@ -3719,13 +4006,21 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
     });
 
     // Damage destructible interior walls & crates
+    const isHeavyOrdnance =
+      p.owner === 'player' &&
+      (p.explosiveTier > 0 ||
+        p.damageType === 1 ||
+        p.projKind === 'lobbed' ||
+        p.projKind === 'rail' ||
+        p.projKind === 'pulverizer' ||
+        (p.isMelee && (p.meleeStyle === 'slam' || p.meleeStyle === 'grind')));
     const wallDmg =
       p.explosiveTier > 0 || p.damageType === 1 || p.projKind === 'lobbed'
         ? Math.max(35, p.damage * 1.4)
         : p.owner === 'enemy' || p.owner === 'frost'
           ? Math.max(5, p.damage * 0.45)
           : Math.max(8, p.damage * 0.65);
-    damageTile(state, wallHit.tileX, wallHit.tileY, wallDmg);
+    damageTile(state, wallHit.tileX, wallHit.tileY, wallDmg, isHeavyOrdnance);
 
     if (p.owner === 'player' && p.spawnHazardKind) {
       spawnWeaponHazard(state, {
@@ -3769,7 +4064,15 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
         const blastR = p.ragnarokNova ? 64 : 36 + p.explosiveTier * 12;
         const activeWep = player.weapons[player.activeSlot];
         const activeStats = activeWep
-          ? computeEffectiveWeaponStats(getWeaponDef(activeWep.uniqueId), activeWep.mods, activeWep.golden, state.skillRanks)
+          ? computeEffectiveWeaponStats(
+              getWeaponDef(activeWep.uniqueId),
+              activeWep.mods,
+              activeWep.golden,
+              state.skillRanks,
+              player.outcastId,
+              activeWep.overclockLevel ?? 0,
+              player.weaponTemperBonus ?? 0,
+            )
           : null;
         triggerExplosion(
           state,
@@ -3790,6 +4093,7 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
 
     if (p.bouncesLeft > 0) {
       p.bouncesLeft -= 1;
+      p.hasBounced = true;
       const dot = p.vx * wallHit.normalX + p.vy * wallHit.normalY;
       const damp = p.projKind === 'lobbed' ? 0.72 : 1.0;
       p.vx = (p.vx - 2 * dot * wallHit.normalX) * damp;
@@ -4025,13 +4329,15 @@ export function stepStatusEffects(state: SimState): void {
 
 export function collectPickupNow(state: SimState, pk: PickupState): boolean {
   const p = state.player;
-  const hpBonus = getSkillEffectValue(state.skillRanks, 'hp_pickup_bonus', 0);
-  const ammoMult = getSkillEffectValue(state.skillRanks, 'ammo_pickup_mult', 1);
+  const runMods = computeRunModifiers(state.activeModifiers);
+  const hpBonus = getSkillEffectValue(state.skillRanks, 'hp_pickup_bonus', 0, p.outcastId);
+  const ammoMult = getSkillEffectValue(state.skillRanks, 'ammo_pickup_mult', 1, p.outcastId);
 
   switch (pk.kind) {
     case 'hp': {
       if (p.hp >= p.maxHp) return false;
-      const heal = Math.round(pk.value + hpBonus);
+      const rawHeal = pk.value + hpBonus;
+      const heal = Math.max(1, Math.round(rawHeal * (runMods.valhallaHalvedHealing ? 0.5 : 1)));
       p.hp = Math.min(p.maxHp, p.hp + heal);
       state.events.push({ type: 'pickup_collect', kind: 'hp', x: pk.x, y: pk.y, label: `+${heal} HP` });
       state.events.push({ type: 'floating_text', x: pk.x, y: pk.y - 8, text: `+${heal} HP`, color: '#52b788' });
@@ -4040,7 +4346,8 @@ export function collectPickupNow(state: SimState, pk: PickupState): boolean {
     case 'ammo': {
       const type: AmmoType = pk.ammoType ?? 1;
       if (type > 0 && p.ammo[type] >= p.maxAmmo[type]) return false;
-      const gain = Math.max(4, Math.round(pk.value * ammoMult));
+      const gunillaAmmoBonus = p.outcastId === 'gunilla' ? 1.3 : 1;
+      const gain = Math.max(4, Math.round(pk.value * ammoMult * gunillaAmmoBonus));
       if (type > 0) {
         p.ammo[type] = Math.min(p.maxAmmo[type], p.ammo[type] + gain);
       }
@@ -4064,7 +4371,7 @@ export function collectPickupNow(state: SimState, pk: PickupState): boolean {
       const modId = pk.modId && MOD_BY_ID.has(pk.modId) ? pk.modId : pickRandomModForNode(state);
       const mDef = getModDef(modId);
       const activeWeapon = p.weapons[p.activeSlot];
-      const modLimit = getWeaponModLimit(state.skillRanks);
+      const modLimit = getWeaponModLimit(state.skillRanks, activeWeapon?.bonusSockets ?? 0);
       if (activeWeapon && activeWeapon.mods.length < modLimit) {
         activeWeapon.mods.push(modId);
         state.runStats.modsAttached += 1;
@@ -4073,6 +4380,9 @@ export function collectPickupNow(state: SimState, pk: PickupState): boolean {
           activeWeapon.mods,
           activeWeapon.golden,
           state.skillRanks,
+          p.outcastId,
+          activeWeapon.overclockLevel ?? 0,
+          p.weaponTemperBonus ?? 0,
         );
         syncPlayerDerivedStats(state, stats);
         state.events.push({ type: 'pickup_collect', kind: 'mod', x: pk.x, y: pk.y, label: `+${mDef.name}` });
@@ -4141,6 +4451,9 @@ export function collectPickupNow(state: SimState, pk: PickupState): boolean {
           nextActive.mods,
           nextActive.golden,
           state.skillRanks,
+          p.outcastId,
+          nextActive.overclockLevel ?? 0,
+          p.weaponTemperBonus ?? 0,
         );
         syncPlayerDerivedStats(state, stats);
       }
@@ -4151,9 +4464,23 @@ export function collectPickupNow(state: SimState, pk: PickupState): boolean {
     case 'chest_weapon': {
       if (pk.opened) return false;
       pk.opened = true;
-      const wepId = pickRandomWeaponForNode(state);
+      let wepId = pickRandomWeaponForNode(state);
+      // Run Modifier `mod_mythic_hunt`: guarantees Mythic Tier 5-6 arsenal chest payout
+      if (runMods.mythicJuggernauts) {
+        const mythicPool = WEAPONS.filter((w) => w.weaponTier >= 5);
+        if (mythicPool.length > 0) wepId = pick(state, mythicPool).uniqueId;
+      }
       spawnPickup(state, 'weapon', pk.x + 8, pk.y, { weaponUniqueId: wepId });
-      spawnPickup(state, 'gold', pk.x - 8, pk.y, { value: 25 });
+      spawnPickup(state, 'gold', pk.x - 8, pk.y, {
+        value: runMods.greedMimicAmbush ? 42 : 25,
+      });
+      // Run Modifier `mod_greed_of_midgard`: mimic-chest ambush risk + gilded bonus gold
+      if (runMods.greedMimicAmbush && state.enemies.length < MAX_ENEMIES && chance(state, 0.38)) {
+        const mimic = createEnemyState(state, 'weaponmimic', pk.x, pk.y + 10);
+        mimic.aiState = 'chase';
+        state.enemies.push(mimic);
+        state.events.push({ type: 'floating_text', x: pk.x, y: pk.y - 22, text: 'GREED MIMIC!', color: '#ff4d6d', scale: 1.15 });
+      }
       state.events.push({ type: 'pickup_collect', kind: 'chest_weapon', x: pk.x, y: pk.y, label: 'WEAPON CHEST' });
       state.events.push({ type: 'floating_text', x: pk.x, y: pk.y - 14, text: 'WEAPON CHEST!', color: '#00f5d4' });
       return false;
@@ -4163,7 +4490,15 @@ export function collectPickupNow(state: SimState, pk: PickupState): boolean {
       pk.opened = true;
       const modId = pickRandomModForNode(state);
       spawnPickup(state, 'mod', pk.x + 8, pk.y, { modId });
-      spawnPickup(state, 'gold', pk.x - 8, pk.y, { value: 20 });
+      spawnPickup(state, 'gold', pk.x - 8, pk.y, {
+        value: runMods.greedMimicAmbush ? 36 : 20,
+      });
+      if (runMods.greedMimicAmbush && state.enemies.length < MAX_ENEMIES && chance(state, 0.38)) {
+        const mimic = createEnemyState(state, 'modmimic', pk.x, pk.y + 10);
+        mimic.aiState = 'chase';
+        state.enemies.push(mimic);
+        state.events.push({ type: 'floating_text', x: pk.x, y: pk.y - 22, text: 'GREED MIMIC!', color: '#ff4d6d', scale: 1.15 });
+      }
       state.events.push({ type: 'pickup_collect', kind: 'chest_mod', x: pk.x, y: pk.y, label: 'MOD CHEST' });
       state.events.push({ type: 'floating_text', x: pk.x, y: pk.y - 14, text: 'MOD CHEST!', color: '#c77dff' });
       return false;
@@ -4171,8 +4506,15 @@ export function collectPickupNow(state: SimState, pk: PickupState): boolean {
     case 'chest_gold': {
       if (pk.opened) return false;
       pk.opened = true;
-      for (let k = 0; k < 4; k++) {
+      const coinCount = runMods.greedMimicAmbush ? 6 : 4;
+      for (let k = 0; k < coinCount; k++) {
         spawnPickup(state, 'gold', pk.x, pk.y, { value: 20 + state.act * 10 });
+      }
+      if (runMods.greedMimicAmbush && state.enemies.length < MAX_ENEMIES && chance(state, 0.38)) {
+        const mimic = createEnemyState(state, 'moneymimic', pk.x, pk.y + 10);
+        mimic.aiState = 'chase';
+        state.enemies.push(mimic);
+        state.events.push({ type: 'floating_text', x: pk.x, y: pk.y - 22, text: 'GREED MIMIC!', color: '#ff4d6d', scale: 1.15 });
       }
       state.events.push({ type: 'pickup_collect', kind: 'chest_gold', x: pk.x, y: pk.y, label: 'GOLD CHEST' });
       state.events.push({ type: 'floating_text', x: pk.x, y: pk.y - 14, text: 'TREASURE!', color: '#ffd700' });
@@ -4323,6 +4665,9 @@ function stepHoldModDetach(state: SimState, input: InputFrame): void {
         active.mods,
         active.golden,
         state.skillRanks,
+        p.outcastId,
+        active.overclockLevel ?? 0,
+        p.weaponTemperBonus ?? 0,
       );
       syncPlayerDerivedStats(state, stats);
     }
@@ -4370,10 +4715,18 @@ export function stepPickups(state: SimState, input: InputFrame): void {
   const p = state.player;
   const activeWeapon = p.weapons[p.activeSlot];
   const activeStats = activeWeapon
-    ? computeEffectiveWeaponStats(getWeaponDef(activeWeapon.uniqueId), activeWeapon.mods, activeWeapon.golden, state.skillRanks)
+    ? computeEffectiveWeaponStats(
+        getWeaponDef(activeWeapon.uniqueId),
+        activeWeapon.mods,
+        activeWeapon.golden,
+        state.skillRanks,
+        p.outcastId,
+        activeWeapon.overclockLevel ?? 0,
+        p.weaponTemperBonus ?? 0,
+      )
     : null;
 
-  const skillRange = getSkillEffectValue(state.skillRanks, 'pickup_range_mult', 1);
+  const skillRange = getSkillEffectValue(state.skillRanks, 'pickup_range_mult', 1, p.outcastId);
   const magnetRadius = 56 * skillRange * (activeStats?.pickupRangeMult ?? 1);
 
   const nearestInteractId = input.interactPressed

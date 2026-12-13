@@ -73,6 +73,7 @@ import {
   equipWeaponByUniqueId,
   getSkillEffectValue,
   hashSimState,
+  openBazaarFromCampfire,
   setFreezeStormIntensity,
   setPlayerOutcast,
   spawnBossById,
@@ -80,8 +81,10 @@ import {
   stepSim,
   syncPlayerDerivedStats,
   triggerActiveBossPhase2,
+  triggerNextInfiniteWave,
   upgradeWeaponGolden,
   useCampfireAction,
+  useShrineChoice,
 } from '../sim/index.js';
 import {
   PackManager,
@@ -300,6 +303,30 @@ export class GameApp {
           this.saveManager.save();
           this.flushSimEvents();
         }
+        return ok;
+      },
+      onOpenBazaarFromCampfire: () => {
+        const ok = openBazaarFromCampfire(this.state);
+        if (ok) this.flushSimEvents();
+        return ok;
+      },
+      onUseShrineChoice: (choice) => {
+        const ok = useShrineChoice(this.state, choice);
+        if (ok) {
+          this.recordEquippedWeapons();
+          this.flushSimEvents();
+        }
+        return ok;
+      },
+      onCloseShrineModal: () => {
+        if (this.state.shrineState) {
+          this.state.shrineState.modalOpen = false;
+          this.flushInputOnGameplayResume();
+        }
+      },
+      onTriggerNextInfiniteWave: () => {
+        const ok = triggerNextInfiniteWave(this.state);
+        if (ok) this.flushSimEvents();
         return ok;
       },
       onUpdateRenderSettings: (partial) => this.updateRenderSettingsInternal(partial),
@@ -715,11 +742,27 @@ export class GameApp {
         case 'enemy_death':
           if (ev.defId !== 'training_dummy') {
             save.totalKills += 1;
+            if (!save.killsByOutcast) save.killsByOutcast = {};
+            const oid = this.state.player.outcastId;
+            save.killsByOutcast[oid] = (save.killsByOutcast[oid] ?? 0) + 1;
+            const activeWep = this.state.player.weapons[this.state.player.activeSlot];
+            if (activeWep) {
+              const aType = getWeaponDef(activeWep.uniqueId).ammoType;
+              if (!save.killsByAmmoType) save.killsByAmmoType = {};
+              save.killsByAmmoType[aType] = (save.killsByAmmoType[aType] ?? 0) + 1;
+            }
             dirty = true;
             shouldCheckChallenges = true;
           }
           if (this.saveManager.recordDiscoveredEnemy(ev.defId)) {
             dirty = false; // already saved inside recordDiscoveredEnemy
+          }
+          break;
+        case 'wall_shatter':
+          if ((this.state.runStats.secretWallsOpened ?? 0) > (save.secretWallsOpened ?? 0)) {
+            save.secretWallsOpened = this.state.runStats.secretWallsOpened ?? 0;
+            dirty = true;
+            shouldCheckChallenges = true;
           }
           break;
         case 'boss_spawn':
@@ -732,6 +775,9 @@ export class GameApp {
           const prevSkins = new Set(save.unlockedSkins);
           const isNewBoss = !save.defeatedBosses.includes(ev.bossId);
           this.saveManager.recordDefeatedBoss(ev.bossId);
+          this.state.unlockedMemoryFragments = [
+            ...(save.unlockedMemoryFragments ?? save.defeatedBosses),
+          ];
           const newSkins = save.unlockedSkins.filter((sid) => !prevSkins.has(sid));
           this.appendRunUnlocks(
             buildRunUnlockReveals({
@@ -842,15 +888,18 @@ export class GameApp {
     const save = this.saveManager.getData();
     this.state.skillRanks = { ...save.skillRanks };
     this.state.activeModifiers = [...save.activeModifiers];
+    this.state.unlockedMemoryFragments = [
+      ...(save.unlockedMemoryFragments ?? save.defeatedBosses),
+    ];
     this.state.player.skillPoints = save.unspentSkillPoints;
 
     // Recompute player maxHp & derived stats from loaded skill ranks
     const outcast = getOutcastDef(save.selectedOutcast);
-    const hpBonus = getSkillEffectValue(this.state.skillRanks, 'max_hp_add', 0);
+    const hpBonus = getSkillEffectValue(this.state.skillRanks, 'max_hp_add', 0, outcast.id);
     this.state.player.maxHp = outcast.maxHp + hpBonus;
     this.state.player.hp = this.state.player.maxHp;
 
-    const ammoMult = getSkillEffectValue(this.state.skillRanks, 'max_ammo_mult', 1);
+    const ammoMult = getSkillEffectValue(this.state.skillRanks, 'max_ammo_mult', 1, outcast.id);
     for (let a = 1; a <= 5; a++) {
       const idx = a as AmmoType;
       const cap = Math.round(BASE_MAX_AMMO[idx] * ammoMult);
@@ -865,6 +914,9 @@ export class GameApp {
         active.mods,
         active.golden,
         this.state.skillRanks,
+        outcast.id,
+        active.overclockLevel ?? 0,
+        this.state.player.weaponTemperBonus ?? 0,
       );
       syncPlayerDerivedStats(this.state, stats);
     }
@@ -873,13 +925,19 @@ export class GameApp {
     }
   }
 
+  private resolveUnlockedSkin(outcastId: OutcastId): SkinId {
+    const save = this.saveManager.getData();
+    const raw = save.selectedSkins[outcastId] ?? 'original';
+    return save.unlockedSkins.includes(raw) ? raw : 'original';
+  }
+
   private startNewRun(): void {
     const save = this.saveManager.getData();
     save.totalRuns += 1;
     this.runCountedCurrentSession = true;
     this.saveManager.save();
 
-    const skin = save.selectedSkins[save.selectedOutcast] ?? 'original';
+    const skin = this.resolveUnlockedSkin(save.selectedOutcast);
     this.state = createInitialSimState(
       (Date.now() & 0x7fffffff) || 1337,
       save.selectedOutcast,
@@ -909,7 +967,7 @@ export class GameApp {
     save.totalRuns += 1;
     this.saveManager.save();
 
-    const skin = save.selectedSkins[save.selectedOutcast] ?? 'original';
+    const skin = this.resolveUnlockedSkin(save.selectedOutcast);
     this.state = createInitialSimState(
       (Date.now() & 0x7fffffff) || 1337,
       save.selectedOutcast,
@@ -1011,18 +1069,23 @@ export class GameApp {
   private selectOutcastInternal(outcastId: OutcastId): void {
     const save = this.saveManager.getData();
     save.selectedOutcast = outcastId;
-    const skin = save.selectedSkins[outcastId] ?? 'original';
+    const skin = this.resolveUnlockedSkin(outcastId);
     setPlayerOutcast(this.state, outcastId, skin);
     this.recordEquippedWeapons();
     this.saveManager.save();
     this.flushSimEvents();
   }
 
-  private selectSkinInternal(skinId: SkinId): void {
+  private selectSkinInternal(skinId: SkinId): boolean {
     const save = this.saveManager.getData();
+    if (!save.unlockedSkins.includes(skinId)) {
+      this.audio.playUi('error');
+      return false;
+    }
     this.state.player.skinId = skinId;
     save.selectedSkins[this.state.player.outcastId] = skinId;
     this.saveManager.save();
+    return true;
   }
 
   private allocateSkillInternal(nodeId: string): boolean {

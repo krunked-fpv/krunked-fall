@@ -60,7 +60,13 @@ import {
 } from '../sim/bosses';
 import { isTrainingNodeId } from '../sim/freezeStorm';
 import { computeEffectiveWeaponStats } from '../sim/modGraph';
-import { EXIT_PROMPT_RADIUS, getExitHatchPromptText, getHubReturnHatchPromptText } from '../sim/step';
+import {
+  EXIT_PROMPT_RADIUS,
+  getExitHatchPromptText,
+  getHubReturnHatchPromptText,
+  getShockGridPhase,
+  getSporeVentPhase,
+} from '../sim/step';
 import { isExplosiveBarrelCoord } from '../sim/tilemap';
 import { isChargeReleaseArchetype, resolveWeaponArchetype } from '../sim/weaponExec';
 import {
@@ -2665,7 +2671,11 @@ export class WebGL2Renderer {
     const isSolidWall = (tx: number, ty: number): boolean => {
       if (tx < 0 || ty < 0 || tx >= map.width || ty >= map.height) return true;
       const tk = map.tiles[ty * map.width + tx] as TileKind;
-      return tk === TileKind.WallDestructible || tk === TileKind.WallBedrock;
+      return (
+        tk === TileKind.WallDestructible ||
+        tk === TileKind.WallBedrock ||
+        tk === TileKind.CrackedSecretWall
+      );
     };
 
     // Subtle sub-biome tint nudge when multiple sub-biomes share an art family
@@ -2722,8 +2732,12 @@ export class WebGL2Renderer {
           continue;
         }
 
-        // Draw seamless biome floor underneath walkable / rubble / crate tiles
-        if (kind !== TileKind.WallDestructible && kind !== TileKind.WallBedrock) {
+        // Draw seamless biome floor underneath walkable / rubble / crate / hazard tiles
+        if (
+          kind !== TileKind.WallDestructible &&
+          kind !== TileKind.WallBedrock &&
+          kind !== TileKind.CrackedSecretWall
+        ) {
           const sp = this.packManager.resolveSpriteWithFallback(floorBiomeKey, 'tile_floor', hash8);
           let u0 = sp.u0;
           let u1 = sp.u1;
@@ -2766,6 +2780,73 @@ export class WebGL2Renderer {
               ru0, rub.v0, ru1, rub.v1,
               1, 1, 1, 1,
             );
+          } else if (kind === TileKind.IceSlick) {
+            // Crystalline low-friction ice sheen + specular diagonal facet lines
+            const glint = 0.56 + 0.14 * Math.sin(timeSec * 3.4 + tx * 0.7 + ty * 0.9);
+            batch.drawQuad(white.pageTexture, wx + 1, wy + 1, ts - 2, ts - 2, white.u0, white.v0, white.u1, white.v1, 0.56, 0.90, 1.0, glint);
+            batch.drawQuad(white.pageTexture, wx + 2, wy + 2, ts - 4, 2, white.u0, white.v0, white.u1, white.v1, 0.92, 0.98, 1.0, 0.65);
+            batch.drawQuad(white.pageTexture, wx + 3, wy + 7, 6, 1, white.u0, white.v0, white.u1, white.v1, 0.95, 1.0, 1.0, 0.58);
+            batch.drawQuad(white.pageTexture, wx + 8, wy + 11, 5, 1, white.u0, white.v0, white.u1, white.v1, 0.85, 0.98, 1.0, 0.45);
+          } else if (kind === TileKind.AcidFloor) {
+            // Bubbling corrosive acid floor patch
+            const bubble = 0.74 + 0.16 * Math.sin(timeSec * 6.0 + tileHash);
+            batch.drawQuad(white.pageTexture, wx + 1, wy + 1, ts - 2, ts - 2, white.u0, white.v0, white.u1, white.v1, 0.14, 0.42, 0.12, 0.85);
+            batch.drawQuad(white.pageTexture, wx + 2, wy + 2, ts - 4, ts - 4, white.u0, white.v0, white.u1, white.v1, 0.46, 0.96, 0.22, bubble * 0.68);
+            const bx = wx + 3 + ((tileHash + animFrame4 * 3) % 9);
+            const by = wy + 3 + (((tileHash >>> 4) + animFrame4 * 2) % 9);
+            batch.drawQuad(white.pageTexture, bx, by, 2, 2, white.u0, white.v0, white.u1, white.v1, 0.86, 1.0, 0.52, 0.9);
+          } else if (kind === TileKind.SporeVent) {
+            // Rhythmic telegraphed toxic spore vent grate + erupting spore plume
+            const phase = getSporeVentPhase(state.tick, tx, ty);
+            batch.drawQuad(white.pageTexture, wx + 2, wy + 2, ts - 4, ts - 4, white.u0, white.v0, white.u1, white.v1, 0.16, 0.22, 0.18, 0.94);
+            batch.drawQuad(white.pageTexture, wx + 4, wy + 4, ts - 8, ts - 8, white.u0, white.v0, white.u1, white.v1, 0.06, 0.10, 0.08, 0.96);
+            if (phase === 'warmup') {
+              const pGlow = 0.5 + 0.4 * Math.sin(timeSec * 18);
+              batch.drawQuad(white.pageTexture, wx + 4, wy + 4, ts - 8, ts - 8, white.u0, white.v0, white.u1, white.v1, 0.78, 0.98, 0.26, pGlow);
+            } else if (phase === 'active') {
+              const wu = (white.u0 + white.u1) * 0.5;
+              const wv = (white.v0 + white.v1) * 0.5;
+              batch.drawArcRibbon(white.pageTexture, wu, wv, wx + ts * 0.5, wy + ts * 0.5, 0, 20, 0, Math.PI * 2, 18, 0.56, 0.98, 0.24, 0.34);
+              batch.drawArcRibbon(white.pageTexture, wu, wv, wx + ts * 0.5, wy + ts * 0.5, 16, 21, 0, Math.PI * 2, 18, 0.84, 1.0, 0.38, 0.72);
+            } else {
+              batch.drawQuad(white.pageTexture, wx + 6, wy + 6, 4, 4, white.u0, white.v0, white.u1, white.v1, 0.32, 0.62, 0.22, 0.7);
+            }
+          } else if (kind === TileKind.ShockGrid) {
+            // Rhythmic industrial electric floor strip (dormant -> dimmed amber/cyan warmup -> bright zap)
+            const phase = getShockGridPhase(state.tick, tx, ty);
+            batch.drawQuad(white.pageTexture, wx + 1, wy + 1, ts - 2, ts - 2, white.u0, white.v0, white.u1, white.v1, 0.14, 0.18, 0.24, 0.92);
+            const railR = phase === 'active' ? 0.32 : phase === 'warmup' ? 0.96 : 0.24;
+            const railG = phase === 'active' ? 0.94 : phase === 'warmup' ? 0.76 : 0.42;
+            const railB = phase === 'active' ? 1.0 : phase === 'warmup' ? 0.22 : 0.56;
+            const railA = phase === 'active' ? 0.96 : phase === 'warmup' ? 0.65 + 0.28 * Math.sin(timeSec * 22) : 0.55;
+            batch.drawQuad(white.pageTexture, wx + 2, wy + 3, ts - 4, 2, white.u0, white.v0, white.u1, white.v1, railR, railG, railB, railA);
+            batch.drawQuad(white.pageTexture, wx + 2, wy + 7, ts - 4, 2, white.u0, white.v0, white.u1, white.v1, railR, railG, railB, railA);
+            batch.drawQuad(white.pageTexture, wx + 2, wy + 11, ts - 4, 2, white.u0, white.v0, white.u1, white.v1, railR, railG, railB, railA);
+            if (phase === 'active') {
+              batch.drawQuad(white.pageTexture, wx + 1, wy + 1, ts - 2, ts - 2, white.u0, white.v0, white.u1, white.v1, 0.52, 0.96, 1.0, 0.34);
+            }
+          } else if (kind === TileKind.SpikePlate) {
+            // Recessed metallic Norse rune spike pressure plate
+            const plate = map.spikePlates?.find((pl) => pl.tx === tx && pl.ty === ty);
+            const armed = (plate?.armTicks ?? 0) > 0;
+            const active = (plate?.activeTicks ?? 0) > 0;
+            batch.drawQuad(white.pageTexture, wx + 1, wy + 1, ts - 2, ts - 2, white.u0, white.v0, white.u1, white.v1, 0.22, 0.24, 0.30, 0.92);
+            batch.drawQuad(white.pageTexture, wx + 2, wy + 2, ts - 4, ts - 4, white.u0, white.v0, white.u1, white.v1, 0.12, 0.14, 0.18, 0.94);
+            if (active) {
+              // Extended razor spikes flashing crimson-silver
+              for (const [sx, sy] of [[3, 3], [10, 3], [3, 10], [10, 10], [6, 6]] as const) {
+                batch.drawQuad(white.pageTexture, wx + sx, wy + sy, 3, 3, white.u0, white.v0, white.u1, white.v1, 0.98, 0.94, 0.96, 0.98);
+                batch.drawQuad(white.pageTexture, wx + sx + 1, wy + sy - 2, 1, 2, white.u0, white.v0, white.u1, white.v1, 1.0, 0.32, 0.38, 0.98);
+              }
+            } else if (armed) {
+              const warn = 0.6 + 0.38 * Math.sin(timeSec * 28);
+              batch.drawQuad(white.pageTexture, wx + 2, wy + 2, ts - 4, ts - 4, white.u0, white.v0, white.u1, white.v1, 1.0, 0.42, 0.18, warn);
+            } else {
+              // Subtle dark spike holes
+              for (const [sx, sy] of [[4, 4], [10, 4], [4, 10], [10, 10]] as const) {
+                batch.drawQuad(white.pageTexture, wx + sx, wy + sy, 2, 2, white.u0, white.v0, white.u1, white.v1, 0.42, 0.46, 0.56, 0.8);
+              }
+            }
           }
         }
       }
@@ -2839,7 +2920,13 @@ export class WebGL2Renderer {
       for (let tx = minTx; tx <= maxTx; tx++) {
         const idx = rowOffset + tx;
         const kind = map.tiles[idx] as TileKind;
-        if (kind !== TileKind.WallDestructible && kind !== TileKind.WallBedrock) continue;
+        if (
+          kind !== TileKind.WallDestructible &&
+          kind !== TileKind.WallBedrock &&
+          kind !== TileKind.CrackedSecretWall
+        ) {
+          continue;
+        }
         if (isSolidWall(tx, ty + 1)) continue;
         const wx = tx * ts;
         const tileHash = ((tx * 73856093) ^ (ty * 19349663)) >>> 0;
@@ -3010,6 +3097,60 @@ export class WebGL2Renderer {
           dwellTicks: state.exitDwellTicks ?? 0,
           label: getExitHatchPromptText(state, this.hubInteractGlyph) ?? (isEndRun ? 'END RUN' : 'EXIT'),
         });
+      }
+      // Infinite Survival Next-Wave Altar & Norse Shrine Altar floor markers
+      if (state.waveState?.mode === 'infinite' && state.waveState.awaitingNextWave) {
+        const wp = this.packManager.getWhitePixel();
+        const wpu = (wp.u0 + wp.u1) * 0.5;
+        const wpv = (wp.v0 + wp.v1) * 0.5;
+        const nx = Math.round(state.waveState.nextWaveX);
+        const ny = Math.round(state.waveState.nextWaveY);
+        const pulse = 0.78 + 0.22 * Math.sin(timeSec * 6.2);
+        batch.drawArcRibbon(wp.pageTexture, wpu, wpv, nx, ny, 0, 15, 0, Math.PI * 2, 24, 0.10, 0.04, 0.20, 0.85);
+        batch.drawArcRibbon(wp.pageTexture, wpu, wpv, nx, ny, 10, 16, 0, Math.PI * 2, 26, 0.76, 0.44, 1.0, 0.88 * pulse);
+        const lbl = `[E] WAVE ${state.waveState.wave + 1}`;
+        this.drawPixelText(batch, lbl, nx, ny - 26, 1, 0.94, 0.80, 1.0, 1, true, 1);
+      }
+      if (state.shrineState) {
+        const wp = this.packManager.getWhitePixel();
+        const wpu = (wp.u0 + wp.u1) * 0.5;
+        const wpv = (wp.v0 + wp.v1) * 0.5;
+        const ax = Math.round(state.shrineState.altarX);
+        const ay = Math.round(state.shrineState.altarY);
+        const resolved = state.shrineState.resolved;
+        const pulse = 0.75 + 0.25 * Math.sin(timeSec * 4.5);
+        batch.drawArcRibbon(wp.pageTexture, wpu, wpv, ax, ay, 0, 22, 0, Math.PI * 2, 28, 0.08, 0.06, 0.14, 0.84);
+        batch.drawArcRibbon(
+          wp.pageTexture,
+          wpu,
+          wpv,
+          ax,
+          ay,
+          14,
+          21,
+          0,
+          Math.PI * 2,
+          28,
+          resolved ? 0.35 : 1.0,
+          resolved ? 0.55 : 0.72,
+          resolved ? 0.50 : 0.26,
+          resolved ? 0.45 : 0.9 * pulse,
+        );
+        batch.drawQuad(wp.pageTexture, ax - 7, ay - 10, 14, 14, wp.u0, wp.v0, wp.u1, wp.v1, 0.28, 0.26, 0.36, 1.0);
+        batch.drawQuad(wp.pageTexture, ax - 5, ay - 8, 10, 4, wp.u0, wp.v0, wp.u1, wp.v1, resolved ? 0.35 : 1.0, resolved ? 0.7 : 0.82, resolved ? 0.6 : 0.35, 0.95);
+        this.drawPixelText(
+          batch,
+          resolved ? 'SHRINE CLAIMED' : '[E] NORSE ALTAR',
+          ax,
+          ay - 26,
+          1,
+          resolved ? 0.65 : 1.0,
+          resolved ? 0.85 : 0.88,
+          resolved ? 0.75 : 0.46,
+          1,
+          true,
+          1,
+        );
       }
       for (const hatch of hatches) {
         const wp = this.packManager.getWhitePixel();
@@ -3343,7 +3484,11 @@ export class WebGL2Renderer {
     const isWallAt = (tx: number, ty: number): boolean => {
       if (tx < 0 || ty < 0 || tx >= map.width || ty >= map.height) return false;
       const k = map.tiles[ty * map.width + tx] as TileKind;
-      return k === TileKind.WallDestructible || k === TileKind.WallBedrock;
+      return (
+        k === TileKind.WallDestructible ||
+        k === TileKind.WallBedrock ||
+        k === TileKind.CrackedSecretWall
+      );
     };
     const drawOvalShadow = (x: number, y: number, scaleX: number, scaleY: number) => {
       batch.drawSprite(
@@ -3387,7 +3532,11 @@ export class WebGL2Renderer {
     for (let ty = minTy; ty <= maxTy; ty++) {
       for (let tx = minTx; tx <= maxTx; tx++) {
         const k = map.tiles[ty * map.width + tx] as TileKind;
-        if (k === TileKind.WallDestructible || k === TileKind.WallBedrock) {
+        if (
+          k === TileKind.WallDestructible ||
+          k === TileKind.WallBedrock ||
+          k === TileKind.CrackedSecretWall
+        ) {
           const openS = ty + 1 < map.height && !isWallAt(tx, ty + 1);
           const openE = tx + 1 < map.width && !isWallAt(tx + 1, ty);
           if (openS) {
@@ -3432,7 +3581,7 @@ export class WebGL2Renderer {
               0.01, 0.01, 0.04, 1.0, 0, FX_MODE_SHADOW,
             );
           }
-        } else if (k === TileKind.CoverCrate) {
+        } else if (k === TileKind.CoverCrate || k === TileKind.EmpBarrel) {
           drawCenteredOvalShadow(tx * ts + ts * 0.5, (ty + 1) * ts - 1, 0.86, 0.44);
         }
       }
@@ -3692,8 +3841,15 @@ export class WebGL2Renderer {
       let hasCrate = false;
       for (let tx = minTx; tx <= maxTx; tx++) {
         const k = map.tiles[rowOffset + tx] as TileKind;
-        if (k === TileKind.WallDestructible || k === TileKind.WallBedrock) hasWall = true;
-        else if (k === TileKind.CoverCrate) hasCrate = true;
+        if (
+          k === TileKind.WallDestructible ||
+          k === TileKind.WallBedrock ||
+          k === TileKind.CrackedSecretWall
+        ) {
+          hasWall = true;
+        } else if (k === TileKind.CoverCrate || k === TileKind.EmpBarrel) {
+          hasCrate = true;
+        }
         if (hasWall && hasCrate) break;
       }
       if (hasWall) {
@@ -4832,13 +4988,23 @@ export class WebGL2Renderer {
     const isSolidWall = (tx: number, y: number): boolean => {
       if (tx < 0 || y < 0 || tx >= map.width || y >= map.height) return true;
       const tk = map.tiles[y * map.width + tx] as TileKind;
-      return tk === TileKind.WallDestructible || tk === TileKind.WallBedrock;
+      return (
+        tk === TileKind.WallDestructible ||
+        tk === TileKind.WallBedrock ||
+        tk === TileKind.CrackedSecretWall
+      );
     };
 
     for (let tx = minTx; tx <= maxTx; tx++) {
       const idx = rowOffset + tx;
       const kind = map.tiles[idx] as TileKind;
-      if (kind !== TileKind.WallDestructible && kind !== TileKind.WallBedrock) continue;
+      if (
+        kind !== TileKind.WallDestructible &&
+        kind !== TileKind.WallBedrock &&
+        kind !== TileKind.CrackedSecretWall
+      ) {
+        continue;
+      }
       const wx = tx * ts;
       const tileHash = ((tx * 73856093) ^ (ty * 19349663)) >>> 0;
       const nWall = isSolidWall(tx, ty - 1);
@@ -4938,8 +5104,60 @@ export class WebGL2Renderer {
         }
       }
 
-      // Progressive crack overlays at <66% and <33% HP
-      if (kind === TileKind.WallDestructible) {
+      // Progressive crack overlays at <66% and <33% HP + subtle glowing golden fissure seam on CrackedSecretWall
+      if (kind === TileKind.CrackedSecretWall) {
+        const crackSp = this.packManager.resolveSpriteWithFallback(
+          wallBrokenBiomeKey,
+          'tile_wall_broken',
+          0,
+        );
+        batch.drawQuad(
+          crackSp.pageTexture,
+          wx,
+          wy - wallDepth,
+          ts,
+          ts,
+          crackSp.u0,
+          crackSp.v0,
+          crackSp.u1,
+          crackSp.v1,
+          1.25,
+          1.05,
+          0.55,
+          0.95,
+        );
+        // Subtle pulsing golden fissure seam signaling destructible secret alcove
+        batch.drawQuad(
+          white.pageTexture,
+          wx + 5,
+          wy - wallDepth + 4,
+          6,
+          2,
+          white.u0,
+          white.v0,
+          white.u1,
+          white.v1,
+          1.0,
+          0.84,
+          0.32,
+          0.62,
+        );
+        batch.drawQuad(
+          white.pageTexture,
+          wx + 7,
+          wy - wallDepth + 6,
+          2,
+          7,
+          white.u0,
+          white.v0,
+          white.u1,
+          white.v1,
+          1.0,
+          0.84,
+          0.32,
+          0.55,
+        );
+      } else if (kind === TileKind.WallDestructible) {
         const maxHp = map.tileMaxHp[idx];
         const hp = map.tileHp[idx];
         if (maxHp > 0 && hp < maxHp) {
@@ -4998,17 +5216,19 @@ export class WebGL2Renderer {
     const wy = ty * ts;
     const rowOffset = ty * map.width;
     for (let tx = minTx; tx <= maxTx; tx++) {
-      if ((map.tiles[rowOffset + tx] as TileKind) !== TileKind.CoverCrate) continue;
+      const tk = map.tiles[rowOffset + tx] as TileKind;
+      if (tk !== TileKind.CoverCrate && tk !== TileKind.EmpBarrel) continue;
       const wx = tx * ts;
       const tileHash = ((tx * 73856093) ^ (ty * 19349663)) >>> 0;
       const mod = tileHash % 5;
-      const isBarrel = isExplosiveBarrelCoord(tx, ty);
+      const isEmp = tk === TileKind.EmpBarrel;
+      const isBarrel = !isEmp && isExplosiveBarrelCoord(tx, ty);
       let crate: ResolvedSprite;
       if (isCustomMode) {
-        crate = this.packManager.resolveSprite('tile_crate', isBarrel ? 1 : 0);
+        crate = this.packManager.resolveSprite('tile_crate', isBarrel || isEmp ? 1 : 0);
       } else if (isHub) {
         crate = this.packManager.resolveSpriteWithFallback('tile_crate_metal', 'tile_crate', 0);
-      } else if (isBarrel) {
+      } else if (isBarrel || isEmp) {
         crate = this.packManager.resolveSpriteWithFallback('prop_barrel', 'tile_crate', 1);
       } else if (artFamily === 'darkcity' ? mod !== 1 : mod === 2) {
         crate = this.packManager.resolveSpriteWithFallback('tile_crate_metal', 'tile_crate', 0);
@@ -5030,9 +5250,9 @@ export class WebGL2Renderer {
         crate.v0,
         crate.u1,
         crate.v1,
-        1,
-        1,
-        1,
+        isEmp ? 0.36 : 1,
+        isEmp ? 0.94 : 1,
+        isEmp ? 1.35 : 1,
         1,
       );
     }
@@ -6698,7 +6918,15 @@ export class WebGL2Renderer {
 
     // Laser Sight beam (reads computed effectiveStats.laserSight so mod_scope works!) + active mod signifiers
     const effectiveStats = activeDef
-      ? computeEffectiveWeaponStats(activeDef, activeWeapon.mods, activeWeapon.golden, state.skillRanks)
+      ? computeEffectiveWeaponStats(
+          activeDef,
+          activeWeapon.mods,
+          activeWeapon.golden,
+          state.skillRanks,
+          state.player.outcastId,
+          activeWeapon.overclockLevel ?? 0,
+          state.player.weaponTemperBonus ?? 0,
+        )
       : null;
     const activeArch = activeDef ? resolveWeaponArchetype(activeDef) : 'standard';
 
@@ -7386,25 +7614,59 @@ export class WebGL2Renderer {
       }
     }
 
-    // Sampled glowing Lava & Toxic Acid tiles within visible viewport
+    // Sampled glowing Lava, Acid, Spore Vents, Shock Grids, EMP Barrels & Cracked Secret Walls within viewport
     const artFam = resolveBiomeArtFamily(state.screenMode === 'hub' ? 'hub' : state.map.biomeId);
-    if (biome.hasLavaLake || state.act === 3 || artFam === 'sewer' || artFam === 'forest' || artFam === 'darkcity') {
+    {
       const map = state.map;
       const ts = map.tileSize || TILE_SIZE;
       const minTx = Math.max(0, Math.floor(viewLeft / ts));
       const maxTx = Math.min(map.width - 1, Math.ceil((viewLeft + viewW) / ts));
       const minTy = Math.max(0, Math.floor(viewTop / ts));
       const maxTy = Math.min(map.height - 1, Math.ceil((viewTop + viewH) / ts));
-      for (let ty = minTy; ty <= maxTy; ty += 2) {
-        for (let tx = minTx; tx <= maxTx; tx += 2) {
+      for (let ty = minTy; ty <= maxTy; ty++) {
+        for (let tx = minTx; tx <= maxTx; tx++) {
           const tk = map.tiles[ty * map.width + tx] as TileKind;
-          if (tk === TileKind.Lava) {
+          if (tk === TileKind.Lava && ((tx + ty) & 1) === 0) {
             batch.drawLight(tx * ts + 8, ty * ts + 8, 66, 1.0, 0.40, 0.10, 0.72, 1.8, tx + ty);
             batch.drawLight(tx * ts + 8, ty * ts + 8, 24, 1.0, 0.78, 0.26, 0.52, 2.25, tx - ty);
-          } else if (tk === TileKind.PitOrWater && (artFam === 'sewer' || artFam === 'forest' || artFam === 'darkcity')) {
+          } else if (
+            tk === TileKind.PitOrWater &&
+            ((tx + ty) & 1) === 0 &&
+            (artFam === 'sewer' || artFam === 'forest' || artFam === 'darkcity')
+          ) {
             batch.drawLight(tx * ts + 8, ty * ts + 8, 52, 0.38, 0.98, 0.26, 0.58, 1.9, tx + ty);
+          } else if (tk === TileKind.SporeVent) {
+            const sp = getSporeVentPhase(state.tick, tx, ty);
+            if (sp !== 'dormant') {
+              batch.drawLight(tx * ts + 8, ty * ts + 8, sp === 'active' ? 68 : 42, 0.52, 1.0, 0.24, sp === 'active' ? 0.78 : 0.42, 1.7, tx + ty);
+            }
+          } else if (tk === TileKind.ShockGrid) {
+            const gp = getShockGridPhase(state.tick, tx, ty);
+            if (gp !== 'dormant') {
+              batch.drawLight(
+                tx * ts + 8,
+                ty * ts + 8,
+                gp === 'active' ? 64 : 38,
+                gp === 'active' ? 0.24 : 1.0,
+                gp === 'active' ? 0.92 : 0.76,
+                gp === 'active' ? 1.0 : 0.24,
+                gp === 'active' ? 0.82 : 0.36,
+                1.7,
+                tx - ty,
+              );
+            }
+          } else if (tk === TileKind.EmpBarrel) {
+            batch.drawLight(tx * ts + 8, ty * ts + 8, 58, 0.22, 0.88, 1.0, 0.68, 1.7, tx + ty);
+          } else if (tk === TileKind.CrackedSecretWall) {
+            batch.drawLight(tx * ts + 8, ty * ts + 4, 48, 1.0, 0.82, 0.28, 0.52, 1.6, tx + ty);
           }
         }
+      }
+      if (state.waveState?.mode === 'infinite' && state.waveState.awaitingNextWave) {
+        batch.drawLight(state.waveState.nextWaveX, state.waveState.nextWaveY, 132, 0.76, 0.38, 1.0, 0.86, 1.5, 1.2);
+      }
+      if (state.shrineState && !state.shrineState.resolved) {
+        batch.drawLight(state.shrineState.altarX, state.shrineState.altarY, 165, 1.0, 0.74, 0.28, 0.92, 1.45, 0.8);
       }
     }
 

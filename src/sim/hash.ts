@@ -78,6 +78,8 @@ function mixWeapon(h: number, w: WeaponInstance | null): number {
   h = mixU32(h, w.meleeEchoTicks ?? 0);
   h = mixU32(h, w.meleeEchoStep ?? 0);
   h = mixU32(h, w.grindFuelTick ?? 0);
+  h = mixU32(h, w.overclockLevel ?? 0);
+  h = mixU32(h, w.bonusSockets ?? 0);
   return h;
 }
 
@@ -196,6 +198,13 @@ export function hashSimState(state: SimState): string {
   h = mixByte(h, p.secondChanceUsed ? 1 : 0);
   h = mixU32(h, p.counterattackTicks ?? 0);
   h = mixU32(h, p.mooseMuscleClears ?? 0);
+  h = mixU32(h, p.killStreakStacks ?? 0);
+  h = mixU32(h, p.killStreakTicks ?? 0);
+  h = mixFloat(h, p.tempArmor ?? 0);
+  h = mixU32(h, p.tempArmorTicks ?? 0);
+  h = mixFloat(h, p.weaponTemperBonus ?? 0);
+  h = mixU32(h, p.acidShredTicks ?? 0);
+  h = mixU32(h, p.shockSlowTicks ?? 0);
   if (p.modDetach) {
     h = mixByte(h, 1);
     h = mixString(h, p.modDetach.targetKind);
@@ -313,6 +322,7 @@ export function hashSimState(state: SimState): string {
     h = mixU32(h, pr.snareTicksOnHit ?? 0);
     h = mixString(h, pr.meleeStyle ?? '');
     h = mixFloat(h, pr.orbitAngle ?? 0);
+    h = mixByte(h, pr.hasBounced ? 1 : 0);
     const hitIds = pr.hitEnemyIds;
     if (hitIds && hitIds.length > 0) {
       h = mixU32(h, hitIds.length);
@@ -381,6 +391,25 @@ export function hashSimState(state: SimState): string {
     if (m.tileHp[i] !== 0) {
       h = mixU32(h, (i << 16) ^ m.tileHp[i]);
     }
+  }
+  const spikePlates = m.spikePlates ?? [];
+  h = mixU32(h, spikePlates.length);
+  for (let i = 0; i < spikePlates.length; i++) {
+    const sp = spikePlates[i];
+    h = mixU32(h, sp.tx);
+    h = mixU32(h, sp.ty);
+    h = mixU32(h, sp.armTicks);
+    h = mixU32(h, sp.activeTicks);
+    h = mixU32(h, sp.cooldownTicks);
+  }
+  if (m.secretWall) {
+    h = mixByte(h, 1);
+    h = mixU32(h, m.secretWall.tx);
+    h = mixU32(h, m.secretWall.ty);
+    h = mixByte(h, m.secretWall.revealed ? 1 : 0);
+    h = mixU32(h, m.secretWall.alcoveTiles.length);
+  } else {
+    h = mixByte(h, 0);
   }
 
   // Freeze storm state
@@ -623,6 +652,36 @@ export function hashSimState(state: SimState): string {
   h = mixU32(h, buys?.dash ?? 0);
   h = mixU32(h, buys?.ammoCap ?? 0);
   h = mixU32(h, buys?.power ?? 0);
+  h = mixU32(h, state.shopRerollCount ?? 0);
+  if (state.waveState) {
+    const ws = state.waveState;
+    h = mixByte(h, 1);
+    h = mixString(h, ws.mode);
+    h = mixU32(h, ws.wave);
+    h = mixU32(h, ws.maxWaves ?? 0);
+    h = mixU32(h, ws.wavesCleared);
+    h = mixByte(h, ws.awaitingNextWave ? 1 : 0);
+    h = mixU32(h, ws.intermissionTicks);
+    h = mixFloat(h, ws.nextWaveX);
+    h = mixFloat(h, ws.nextWaveY);
+    h = mixU32(h, ws.nextWaveDwellTicks);
+    h = mixFloat(h, ws.goldMult);
+  } else {
+    h = mixByte(h, 0);
+  }
+  if (state.shrineState) {
+    const ss = state.shrineState;
+    h = mixByte(h, 1);
+    h = mixFloat(h, ss.altarX);
+    h = mixFloat(h, ss.altarY);
+    h = mixByte(h, ss.resolved ? 1 : 0);
+    h = mixByte(h, ss.modalOpen ? 1 : 0);
+    h = mixString(h, ss.choiceTaken ?? '');
+    h = mixU32(h, ss.gambleCost);
+    h = mixU32(h, ss.bloodCostHp);
+  } else {
+    h = mixByte(h, 0);
+  }
   const claimedCampfires = state.claimedCampfireRewards
     ? [...state.claimedCampfireRewards].sort()
     : [];
@@ -649,6 +708,8 @@ export function hashSimState(state: SimState): string {
   h = mixU32(h, rs.modsAttached);
   h = mixU32(h, rs.score);
   h = mixU32(h, rs.goldCollected ?? 0);
+  h = mixU32(h, rs.secretWallsOpened ?? 0);
+  h = mixU32(h, rs.infiniteWavesCleared ?? 0);
   if (rs.killsByTier) {
     h = mixU32(h, rs.killsByTier.normal);
     h = mixU32(h, rs.killsByTier.elite);

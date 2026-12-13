@@ -14,6 +14,7 @@ import type {
   RuntimeMetrics,
   SaveData,
   ScreenMode,
+  ShrineChoiceId,
   SimState,
   SkinId,
   UiNavActions,
@@ -64,7 +65,11 @@ export interface UiManagerCallbacks {
   onDetachMod(modSlotIdx: number, slot: 0 | 1): boolean;
   onGoldenUpgrade(slot: 0 | 1): boolean;
   onBuyShopOffer(offerId: string): boolean;
-  onUseCampfire(action: 'heal' | 'ammo' | 'upgrade' | 'skill'): boolean;
+  onUseCampfire(action: 'heal' | 'ammo' | 'upgrade' | 'skill' | 'dismantle' | 'temper'): boolean;
+  onOpenBazaarFromCampfire?(): boolean;
+  onUseShrineChoice?(choice: ShrineChoiceId): boolean;
+  onCloseShrineModal?(): void;
+  onTriggerNextInfiniteWave?(): boolean;
   onUpdateRenderSettings(partial: Partial<RenderSettings>): void;
   onUpdateAudioSettings(partial: Partial<AudioSettings>): void;
   onUpdateControllerSettings(partial: Partial<ControllerSettings>): void;
@@ -163,9 +168,21 @@ export function formatTransitionDescriptor(
       accent: 'gold',
     };
   }
+  if (node.nodeType === 'shrine') {
+    return {
+      title: node.displayName,
+      subtitle: `${actLabel} · NORSE SHRINE ALTAR`,
+      accent: 'gold',
+    };
+  }
   return {
     title: `${node.displayName} · ${actLabel}${loopSuffix}`,
-    subtitle: node.nodeType === 'arena' ? 'COMBAT ARENA' : 'BIFROST DROP',
+    subtitle:
+      node.nodeType === 'arena'
+        ? '3-WAVE COMBAT ARENA'
+        : node.nodeType === 'infinite'
+          ? 'ENDLESS SURVIVAL'
+          : 'BIFROST DROP',
     accent: 'bifrost',
   };
 }
@@ -351,6 +368,9 @@ export class UiManager {
       onBuyShopOffer: callbacks.onBuyShopOffer,
       onSwapWeapon: callbacks.onSwapWeapon,
       onUseCampfire: callbacks.onUseCampfire,
+      onOpenBazaarFromCampfire: callbacks.onOpenBazaarFromCampfire,
+      onUseShrineChoice: callbacks.onUseShrineChoice,
+      onCloseShrineModal: callbacks.onCloseShrineModal,
       onUpdateRenderSettings: callbacks.onUpdateRenderSettings,
       onUpdateAudioSettings: callbacks.onUpdateAudioSettings,
       onUpdateControllerSettings: callbacks.onUpdateControllerSettings,
@@ -628,6 +648,11 @@ export class UiManager {
       this.cb.onLeaveToOverworld();
       return;
     }
+    if (state.screenMode === 'combat' && state.shrineState?.modalOpen) {
+      this.cb.onCloseShrineModal?.();
+      this.cb.onResumeGameplayInput?.();
+      return;
+    }
     if (state.screenMode === 'overworld') {
       this.cb.onReturnToHub();
       return;
@@ -672,6 +697,11 @@ export class UiManager {
       this.cb.onLeaveToOverworld();
       return;
     }
+    if (state.screenMode === 'combat' && state.shrineState?.modalOpen) {
+      this.cb.onCloseShrineModal?.();
+      this.cb.onResumeGameplayInput?.();
+      return;
+    }
     if (state.paused && (state.screenMode === 'combat' || state.screenMode === 'hub')) {
       this.cb.onResumeGame();
     }
@@ -693,6 +723,11 @@ export class UiManager {
       this.cb.onLeaveToOverworld();
       return;
     }
+    if (state.screenMode === 'combat' && state.shrineState?.modalOpen) {
+      this.cb.onCloseShrineModal?.();
+      this.cb.onResumeGameplayInput?.();
+      return;
+    }
     if (state.paused) {
       this.cb.onResumeGame();
     }
@@ -702,6 +737,7 @@ export class UiManager {
     if (this.playtestDrawer.isOpen()) return true;
     if (this.systemOverlay !== 'none') return true;
     if (state.paused) return true;
+    if (state.screenMode === 'combat' && state.shrineState?.modalOpen) return true;
     if (state.screenMode === 'hub' && state.hubPanel !== 'none') return true;
     if (state.screenMode !== 'combat' && state.screenMode !== 'hub') return true;
     return false;
@@ -851,6 +887,7 @@ export class UiManager {
     if (state.screenMode === 'workbench') return 'workbench';
     if (state.screenMode === 'shop') return 'shop';
     if (state.screenMode === 'campfire') return 'campfire';
+    if (state.screenMode === 'combat' && state.shrineState?.modalOpen) return 'shrine';
     if (state.screenMode === 'victory') return 'victory';
     if (state.screenMode === 'gameover') return 'gameover';
     if (state.paused && (state.screenMode === 'combat' || state.screenMode === 'hub')) {

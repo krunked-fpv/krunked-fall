@@ -897,16 +897,34 @@ export class CombatHud {
         ? `${powerKeyTag} READY`
         : `${powerKeyTag} ${Math.floor(pwrRatio * 100)}%`;
 
-    // Top-Right sleek gold + stage/foe tag
+    // Top-Right sleek gold + stage/foe tag (with Arena / Infinite wave telemetry)
     this.goldValEl.textContent = `${p.gold}`;
     const loopTag = state.loopCount > 0 ? ` · L${state.loopCount}` : '';
-    this.stageTextEl.textContent = `ACT ${state.act} · ${node.displayName}${loopTag}`;
+    const ws = state.waveState;
+    const waveTag =
+      ws?.mode === 'arena'
+        ? ` · WAVE ${ws.wave}/${ws.maxWaves ?? 3}`
+        : ws?.mode === 'infinite'
+          ? ` · WAVE ${ws.wave} (${Math.round(ws.goldMult * 100)}%G)`
+          : '';
+    this.stageTextEl.textContent = `ACT ${state.act} · ${node.displayName}${waveTag}${loopTag}`;
     const isTrainingNode = node.nodeType === 'training';
     let livingFoes = 0;
     for (let i = 0; i < state.enemies.length; i++) {
       if (state.enemies[i].hp > 0) livingFoes += 1;
     }
-    if (state.map.exitUnlocked) {
+    if (node.nodeType === 'shrine') {
+      this.foesTextEl.className = 'kf-hud-foes clear';
+      this.foesTextEl.textContent = state.shrineState?.resolved
+        ? 'ALTAR CLAIMED · EXIT OPEN'
+        : 'NORSE SHRINE · [E]';
+    } else if (ws?.mode === 'infinite' && ws.awaitingNextWave && state.map.exitUnlocked) {
+      this.foesTextEl.className = 'kf-hud-foes clear';
+      this.foesTextEl.textContent = `WAVE ${ws.wave} CLEAR · EXTRACT OR STAY`;
+    } else if (ws?.mode === 'arena' && ws.intermissionTicks > 0) {
+      this.foesTextEl.className = 'kf-hud-foes clear';
+      this.foesTextEl.textContent = `WAVE ${ws.wave + 1}/${ws.maxWaves ?? 3} INCOMING`;
+    } else if (state.map.exitUnlocked) {
       this.foesTextEl.className = 'kf-hud-foes clear';
       this.foesTextEl.textContent =
         state.map.exitKind === 'end_run'
@@ -959,9 +977,11 @@ export class CombatHud {
       this.clearBannerEl.classList.remove('pop');
     }
 
-    // Deterministic centered Stage Intro Banner driven by sim `stageBannerTicks`
+    // Deterministic centered Stage / Wave Banner driven by sim `stageBannerTicks` or `waveState.bannerTicks`
     const bannerTicks = state.stageBannerTicks ?? 0;
     const bannerTitle = state.stageBannerTitle ?? '';
+    const waveBannerTicks = ws?.bannerTicks ?? 0;
+    const waveBannerText = ws?.bannerText ?? '';
     if (state.screenMode === 'combat' && bannerTicks > 0 && bannerTitle) {
       const totalBanner = STAGE_BANNER_DURATION_TICKS;
       const elapsed = totalBanner - bannerTicks;
@@ -979,6 +999,21 @@ export class CombatHud {
       this.stageIntroEl.style.display = 'flex';
       this.stageIntroEl.style.opacity = opacity.toFixed(2);
       this.stageIntroEl.style.transform = `translate3d(-50%, ${slideY}px, 0)`;
+    } else if (state.screenMode === 'combat' && ws && waveBannerTicks > 0 && waveBannerText) {
+      const opacity = Math.max(0, Math.min(1, waveBannerTicks / 24));
+      const subLabel =
+        ws.mode === 'arena'
+          ? `ARENA GAUNTLET · ACT ${state.act}`
+          : `ENDLESS SURVIVAL · ${Math.round(ws.goldMult * 100)}% GOLD`;
+      if (this.stageIntroActEl.textContent !== subLabel) {
+        this.stageIntroActEl.textContent = subLabel;
+      }
+      if (this.stageIntroTitleEl.textContent !== waveBannerText) {
+        this.stageIntroTitleEl.textContent = waveBannerText;
+      }
+      this.stageIntroEl.style.display = 'flex';
+      this.stageIntroEl.style.opacity = opacity.toFixed(2);
+      this.stageIntroEl.style.transform = 'translate3d(-50%, 0px, 0)';
     } else if (this.stageIntroEl.style.display !== 'none') {
       this.stageIntroEl.style.display = 'none';
     }
@@ -1085,13 +1120,30 @@ export class CombatHud {
     // Overhead Hold-to-Detach ([F]) Progress Bar
     this.updateDetachProgressBar(state, worldToScreen);
 
-    // Contextual Exit Prompt (suppressed while inline loot card is anchored above a pickup)
+    // Contextual Exit / Infinite Next-Wave / Shrine Altar Prompt
     let promptText = '';
     const nearHubReturn =
       state.map.hubReturnX !== undefined &&
       state.map.hubReturnY !== undefined &&
       Math.hypot(p.x - state.map.hubReturnX, p.y - state.map.hubReturnY) <= EXIT_INTERACT_RADIUS;
-    if (!showingGroundCard && nearHubReturn) {
+    const nearShrineAltar =
+      state.shrineState &&
+      !state.shrineState.resolved &&
+      !state.shrineState.modalOpen &&
+      Math.hypot(p.x - state.shrineState.altarX, p.y - state.shrineState.altarY) <= 44;
+    const nearNextWaveAltar =
+      ws &&
+      ws.mode === 'infinite' &&
+      ws.awaitingNextWave &&
+      Math.hypot(p.x - ws.nextWaveX, p.y - ws.nextWaveY) <= EXIT_INTERACT_RADIUS;
+    if (!showingGroundCard && nearShrineAltar) {
+      promptText = `${interactTag} COMMUNE WITH NORSE SHRINE ALTAR`;
+    } else if (!showingGroundCard && nearNextWaveAltar && ws) {
+      const nextMult = Math.round((1 + ws.wave * 0.25) * 100);
+      const dwell = ws.nextWaveDwellTicks ?? 0;
+      const dwellHint = dwell > 0 ? ` · ${Math.round((dwell / 33) * 100)}%` : ' (OR STAND)';
+      promptText = `${interactTag} START WAVE ${ws.wave + 1} (${nextMult}% GOLD)${dwellHint}`;
+    } else if (!showingGroundCard && nearHubReturn) {
       const dwell = state.hubReturnDwellTicks ?? 0;
       const dwellHint = dwell > 0 ? ` · ${Math.round((dwell / 33) * 100)}%` : ' (OR STAND)';
       promptText = `${interactTag} RETURN TO HUB${dwellHint}`;
@@ -1101,7 +1153,9 @@ export class CombatHud {
       promptText =
         state.map.exitKind === 'end_run'
           ? `${interactTag} DESCEND END RUN HATCH${dwellHint}`
-          : `${interactTag} DESCEND EXIT HATCH${dwellHint}`;
+          : ws?.mode === 'infinite'
+            ? `${interactTag} EXTRACT & CASH OUT${dwellHint}`
+            : `${interactTag} DESCEND EXIT HATCH${dwellHint}`;
     } else if (!showingGroundCard && nearestFloor) {
       if (nearestFloor.kind === 'weapon' && nearestFloor.weaponUniqueId !== undefined) {
         const wDef = getWeaponDef(nearestFloor.weaponUniqueId);
@@ -1229,7 +1283,7 @@ export class CombatHud {
     const p = state.player;
     const activeWep = p.weapons[p.activeSlot] ?? p.weapons[0];
     const activeDef = activeWep ? getWeaponDef(activeWep.uniqueId) : null;
-    const modLimit = getWeaponModLimit(state.skillRanks);
+    const modLimit = getWeaponModLimit(state.skillRanks, activeWep?.bonusSockets ?? 0);
 
     if (pk.kind === 'weapon' && pk.weaponUniqueId !== undefined) {
       const wDef = getWeaponDef(pk.weaponUniqueId);
@@ -1277,6 +1331,7 @@ export class CombatHud {
               activeWep.mods,
               activeWep.golden,
               state.skillRanks,
+              state.player.outcastId,
             ).rows
           : [];
 
@@ -1377,6 +1432,7 @@ export class CombatHud {
           activeWep.golden,
           pk.modId,
           state.skillRanks,
+          state.player.outcastId,
         );
         const catVis = getModCategoryVisual(mDef.category);
 

@@ -152,6 +152,13 @@ export const enum TileKind {
   Lava = 4,
   Rubble = 5,
   CoverCrate = 6,
+  IceSlick = 7,
+  AcidFloor = 8,
+  SporeVent = 9,
+  ShockGrid = 10,
+  SpikePlate = 11,
+  CrackedSecretWall = 12,
+  EmpBarrel = 13,
 }
 
 // ============================================================================
@@ -332,6 +339,8 @@ export interface OutcastDef {
   powerDesc: string;
   powerChargeRequired: number;
   powerDurationTicks: number;
+  passiveName: string;
+  passiveDesc: string;
   accentColor: string;
   skillNodeIds: string[];
 }
@@ -464,6 +473,8 @@ export interface RunModifierDef {
   id: string;
   name: string;
   description: string;
+  ruleTwistLabel: string;
+  ruleTwistDesc: string;
   enemyHpMult: number;
   enemySpeedMult: number;
   dropQualityBonus: number;
@@ -474,8 +485,19 @@ export interface RunModifierDef {
 export interface ChallengeDef {
   id: string;
   description: string;
-  targetType: 'kills' | 'mod' | 'node' | 'boss' | 'loop';
+  targetType:
+    | 'kills'
+    | 'mod'
+    | 'node'
+    | 'boss'
+    | 'loop'
+    | 'outcast_kills'
+    | 'weapon_class_kills'
+    | 'secret_walls'
+    | 'infinite_waves';
   targetValue: number | string;
+  outcastId?: OutcastId;
+  ammoType?: AmmoType;
   rewardGold: number;
   rewardSkillPoints: number;
 }
@@ -536,6 +558,8 @@ export interface WeaponInstance {
   meleeEchoTicks?: number;
   meleeEchoStep?: number;
   grindFuelTick?: number;
+  overclockLevel?: number;
+  bonusSockets?: number;
 }
 
 export interface StatusEffects {
@@ -741,6 +765,49 @@ export interface BossHazardState {
   shockwaves?: BossShockwaveRing[];
 }
 
+export interface SpikePlateState {
+  tx: number;
+  ty: number;
+  armTicks: number;
+  activeTicks: number;
+  cooldownTicks: number;
+}
+
+export interface SecretWallState {
+  tx: number;
+  ty: number;
+  alcoveTiles: Array<{ tx: number; ty: number }>;
+  revealed: boolean;
+}
+
+export interface WaveEncounterState {
+  mode: 'arena' | 'infinite';
+  wave: number;
+  maxWaves: number | null;
+  wavesCleared: number;
+  awaitingNextWave: boolean;
+  intermissionTicks: number;
+  nextWaveX: number;
+  nextWaveY: number;
+  nextWaveDwellTicks: number;
+  bannerTicks: number;
+  bannerText: string;
+  goldMult: number;
+}
+
+export type ShrineChoiceId = 'blood_altar' | 'loki_gamble' | 'forge_blessing';
+
+export interface ShrineEncounterState {
+  altarX: number;
+  altarY: number;
+  resolved: boolean;
+  modalOpen: boolean;
+  choiceTaken?: ShrineChoiceId;
+  resultText?: string;
+  gambleCost: number;
+  bloodCostHp: number;
+}
+
 export interface TileMapState {
   width: number;
   height: number;
@@ -757,6 +824,8 @@ export interface TileMapState {
   exitKind?: 'exit' | 'end_run';
   hubReturnX?: number;
   hubReturnY?: number;
+  spikePlates?: SpikePlateState[];
+  secretWall?: SecretWallState | null;
 }
 
 export interface PlayerState {
@@ -823,6 +892,13 @@ export interface PlayerState {
   secondChanceUsed?: boolean;
   counterattackTicks?: number;
   mooseMuscleClears?: number;
+  killStreakStacks?: number;
+  killStreakTicks?: number;
+  tempArmor?: number;
+  tempArmorTicks?: number;
+  weaponTemperBonus?: number;
+  acidShredTicks?: number;
+  shockSlowTicks?: number;
 }
 
 export interface EnemyState {
@@ -961,6 +1037,7 @@ export interface ProjectileState {
   meleeReflectSpeedMult?: number;
   meleeSlamRadius?: number;
   cursedGlass?: boolean;
+  hasBounced?: boolean;
 }
 
 export interface PickupState {
@@ -1053,7 +1130,10 @@ export interface ShopOffer {
     | 'upgrade_max_hp'
     | 'upgrade_dash'
     | 'upgrade_ammo_cap'
-    | 'upgrade_power';
+    | 'upgrade_power'
+    | 'reroll_stalls'
+    | 'overclock_forge'
+    | 'cursed_rune_gamble';
   stall?: ShopStallKind;
   name: string;
   description?: string;
@@ -1261,6 +1341,10 @@ export interface RunStats {
   killerName?: string | null;
   killerBossId?: BossId | null;
   runUnlocks?: RunUnlockEntry[];
+  secretWallsOpened?: number;
+  infiniteWavesCleared?: number;
+  killsByOutcast?: Partial<Record<OutcastId, number>>;
+  killsByAmmoType?: Partial<Record<AmmoType, number>>;
 }
 
 export interface RoomTransitionState {
@@ -1306,7 +1390,11 @@ export interface SimState {
   shopOffers: ShopOffer[];
   shopStockCache?: ShopStockCache | null;
   shopUpgradeBuys?: ShopUpgradeCounts;
+  shopRerollCount?: number;
   claimedCampfireRewards?: string[];
+  waveState?: WaveEncounterState | null;
+  shrineState?: ShrineEncounterState | null;
+  unlockedMemoryFragments?: BossId[];
   contactHitLastTicks?: Record<string, number>;
   combatDryTicks?: number;
   lastKillHitstopTick?: number;
@@ -1441,7 +1529,12 @@ export interface SaveData {
   discoveredWeapons: number[];
   discoveredEnemies: string[];
   defeatedBosses: BossId[];
+  unlockedMemoryFragments?: BossId[];
   completedChallenges: string[];
+  killsByOutcast?: Partial<Record<OutcastId, number>>;
+  killsByAmmoType?: Partial<Record<AmmoType, number>>;
+  secretWallsOpened?: number;
+  bestInfiniteWave?: number;
   activeModifiers: string[];
   renderSettings: RenderSettings;
   audioSettings: AudioSettings;

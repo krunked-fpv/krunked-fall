@@ -35,6 +35,7 @@ import {
 } from './combat.js';
 import {
   computeEffectiveWeaponStats,
+  computeRunModifiers,
   getSkillEffectValue,
   isMeleeWeaponDef,
   type EffectiveWeaponStats,
@@ -1449,7 +1450,15 @@ export function tryFireWeapon(
 
   const def = getWeaponDef(weapon.uniqueId);
   const arch = resolveWeaponArchetype(def);
-  const stats = computeEffectiveWeaponStats(def, weapon.mods, weapon.golden, state.skillRanks);
+  const stats = computeEffectiveWeaponStats(
+    def,
+    weapon.mods,
+    weapon.golden,
+    state.skillRanks,
+    p.outcastId,
+    weapon.overclockLevel ?? 0,
+    p.weaponTemperBonus ?? 0,
+  );
   const chargeRatio = opts.chargeRatio ?? 0.5;
 
   // Spin-up gating for rotary windup weapons (miniguns & saws — NOT charge-release bows/hammers!)
@@ -1507,19 +1516,32 @@ export function tryFireWeapon(
     }
   }
 
-  // Outcast fire-rate bonuses (Britta Metal Berserk, Gunilla Dual Wield, Stellan Counterattack)
+  // Outcast fire-rate bonuses (Britta Metal Berserk, Gunilla Dual Wield, Stellan Counterattack) + Hyper Tempo Run Modifier
   let outcastCdr = 1;
   if (p.outcastId === 'britta' && p.powerActiveTicks > 0) {
     outcastCdr *= 0.55;
   }
   if (p.outcastId === 'gunilla' && p.abilityActiveTicks > 0) {
-    outcastCdr *= getSkillEffectValue(state.skillRanks, 'dual_wield_cooldown_mult', 0.92);
+    outcastCdr *= getSkillEffectValue(
+      state.skillRanks,
+      'dual_wield_cooldown_mult',
+      0.92,
+      p.outcastId,
+    );
   }
   if (p.outcastId === 'stellan' && (p.counterattackTicks ?? 0) > 0) {
-    const counterCdr = getSkillEffectValue(state.skillRanks, 'counterattack_cdr', 0);
+    const counterCdr = getSkillEffectValue(
+      state.skillRanks,
+      'counterattack_cdr',
+      0,
+      p.outcastId,
+    );
     if (counterCdr > 0) {
       outcastCdr *= Math.max(0.35, 1 - counterCdr);
     }
+  }
+  if (computeRunModifiers(state.activeModifiers).hyperTempoAdrenaline) {
+    outcastCdr *= 0.87;
   }
 
   let computedCooldown = stats.cooldown * windupMult * outcastCdr;
@@ -1567,7 +1589,15 @@ function stepPendingMeleeEchoes(
     weapon.meleeEchoRemaining = 0;
     return;
   }
-  const stats = computeEffectiveWeaponStats(def, weapon.mods, weapon.golden, state.skillRanks);
+  const stats = computeEffectiveWeaponStats(
+    def,
+    weapon.mods,
+    weapon.golden,
+    state.skillRanks,
+    state.player.outcastId,
+    weapon.overclockLevel ?? 0,
+    state.player.weaponTemperBonus ?? 0,
+  );
   const arch = resolveWeaponArchetype(def) as MeleeWeaponArchetype;
   const visuals = getProjectileVisuals(def, stats, arch);
   const stepIdx = weapon.meleeEchoStep ?? 1;
@@ -1646,7 +1676,15 @@ export function stepWeapons(
   let offhandLive = false;
   if (isDualWielding && offhandWeapon && offhandWeapon.overheatedLockTicks <= 0) {
     const offDef = getWeaponDef(offhandWeapon.uniqueId);
-    const offStats = computeEffectiveWeaponStats(offDef, offhandWeapon.mods, offhandWeapon.golden, state.skillRanks);
+    const offStats = computeEffectiveWeaponStats(
+      offDef,
+      offhandWeapon.mods,
+      offhandWeapon.golden,
+      state.skillRanks,
+      p.outcastId,
+      offhandWeapon.overclockLevel ?? 0,
+      p.weaponTemperBonus ?? 0,
+    );
     offhandLive =
       offDef.ammoType === 0 ||
       isMagicLeafFree ||
@@ -1726,7 +1764,15 @@ export function stepWeapons(
     // Continue queued burst shots
     let firedBurstThisTick = false;
     if (activeWeapon.burstRemaining > 0 && activeWeapon.burstTicks <= 0 && activeWeapon.overheatedLockTicks <= 0) {
-      const stats = computeEffectiveWeaponStats(activeDef, activeWeapon.mods, activeWeapon.golden, state.skillRanks);
+      const stats = computeEffectiveWeaponStats(
+        activeDef,
+        activeWeapon.mods,
+        activeWeapon.golden,
+        state.skillRanks,
+        p.outcastId,
+        activeWeapon.overclockLevel ?? 0,
+        p.weaponTemperBonus ?? 0,
+      );
       if (consumeBurstFollowupAmmo(activeWeapon, activeDef, stats)) {
         activeWeapon.burstRemaining -= 1;
         activeWeapon.burstTicks = stats.burstCooldown;
@@ -1884,7 +1930,15 @@ export function stepWeapons(
 
       let offhandBurstFiredThisTick = false;
       if (offhandWeapon.burstRemaining > 0 && offhandWeapon.burstTicks <= 0 && offhandWeapon.overheatedLockTicks <= 0) {
-        const stats = computeEffectiveWeaponStats(offhandDef, offhandWeapon.mods, offhandWeapon.golden, state.skillRanks);
+        const stats = computeEffectiveWeaponStats(
+          offhandDef,
+          offhandWeapon.mods,
+          offhandWeapon.golden,
+          state.skillRanks,
+          p.outcastId,
+          offhandWeapon.overclockLevel ?? 0,
+          p.weaponTemperBonus ?? 0,
+        );
         if (consumeBurstFollowupAmmo(offhandWeapon, offhandDef, stats)) {
           offhandWeapon.burstRemaining -= 1;
           offhandWeapon.burstTicks = stats.burstCooldown;
@@ -1906,7 +1960,15 @@ export function stepWeapons(
           p.bufferedInput.fire = 0;
 
           if (justStartedCharge && offhandArch === 'slam' && weaponReflectsProjectiles(offhandDef)) {
-            const offStats = computeEffectiveWeaponStats(offhandDef, offhandWeapon.mods, offhandWeapon.golden, state.skillRanks);
+            const offStats = computeEffectiveWeaponStats(
+              offhandDef,
+              offhandWeapon.mods,
+              offhandWeapon.golden,
+              state.skillRanks,
+              p.outcastId,
+              offhandWeapon.overclockLevel ?? 0,
+              p.weaponTemperBonus ?? 0,
+            );
             spawnSlamParryBrace(offhandDef, offStats);
           }
         } else if (!wantsFire && offhandWeapon.wasFireHeld) {

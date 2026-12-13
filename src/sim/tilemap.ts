@@ -14,12 +14,18 @@ import { getBiomePalette } from '../data/index.js';
 
 export const DEFAULT_DESTRUCTIBLE_WALL_HP = 78;
 export const DEFAULT_COVER_CRATE_HP = 52;
+export const DEFAULT_EMP_BARREL_HP = 36;
+export const DEFAULT_SECRET_WALL_HP = 45;
 export const EXPLOSIVE_BARREL_RADIUS = 64;
 export const EXPLOSIVE_BARREL_DAMAGE = 58;
 export const EXPLOSIVE_BARREL_MAX_SELF_DAMAGE = 14;
+export const EMP_BARREL_RADIUS = 112;
 
 export type BarrelDetonationHandler = (state: SimState, worldX: number, worldY: number) => void;
+export type SecretWallRevealHandler = (state: SimState, worldX: number, worldY: number) => void;
 let barrelDetonationHandler: BarrelDetonationHandler | null = null;
+let empBarrelDetonationHandler: BarrelDetonationHandler | null = null;
+let secretWallRevealHandler: SecretWallRevealHandler | null = null;
 
 /**
  * Registers the deterministic combat explosion callback invoked when an
@@ -27,6 +33,30 @@ let barrelDetonationHandler: BarrelDetonationHandler | null = null;
  */
 export function setBarrelDetonationHandler(handler: BarrelDetonationHandler): void {
   barrelDetonationHandler = handler;
+}
+
+/**
+ * Registers the deterministic EMP shock-chain callback invoked when a blue
+ * EMP barrel tile is detonated in Lab / Industrial / Darkcity biomes.
+ */
+export function setEmpBarrelDetonationHandler(handler: BarrelDetonationHandler): void {
+  empBarrelDetonationHandler = handler;
+}
+
+/**
+ * Registers the deterministic secret-alcove reward callback invoked when a
+ * Cracked Secret-Stash Wall is breached by explosives, drills, hammers, or heavy ordnance.
+ */
+export function setSecretWallRevealHandler(handler: SecretWallRevealHandler): void {
+  secretWallRevealHandler = handler;
+}
+
+/**
+ * Returns true if `(tileX, tileY)` holds an armed blue EMP barrel.
+ */
+export function isEmpBarrelTile(map: TileMapState, tileX: number, tileY: number): boolean {
+  if (map.biomeId === 'hub' || isOuterPerimeter(map, tileX, tileY)) return false;
+  return getTileAt(map, tileX, tileY) === TileKind.EmpBarrel;
 }
 
 /**
@@ -118,7 +148,9 @@ export function isSolidTile(kind: TileKind): boolean {
   return (
     kind === TileKind.WallDestructible ||
     kind === TileKind.WallBedrock ||
-    kind === TileKind.CoverCrate
+    kind === TileKind.CoverCrate ||
+    kind === TileKind.CrackedSecretWall ||
+    kind === TileKind.EmpBarrel
   );
 }
 
@@ -129,11 +161,24 @@ export function isBlockingForMover(kind: TileKind, isFlier = false): boolean {
 }
 
 export function isWalkableTile(kind: TileKind): boolean {
-  return kind === TileKind.Floor || kind === TileKind.Rubble;
+  return (
+    kind === TileKind.Floor ||
+    kind === TileKind.Rubble ||
+    kind === TileKind.IceSlick ||
+    kind === TileKind.AcidFloor ||
+    kind === TileKind.SporeVent ||
+    kind === TileKind.ShockGrid ||
+    kind === TileKind.SpikePlate
+  );
 }
 
 export function isDestructibleTile(kind: TileKind): boolean {
-  return kind === TileKind.WallDestructible || kind === TileKind.CoverCrate;
+  return (
+    kind === TileKind.WallDestructible ||
+    kind === TileKind.CoverCrate ||
+    kind === TileKind.CrackedSecretWall ||
+    kind === TileKind.EmpBarrel
+  );
 }
 
 export function worldToTile(coord: number, tileSize = TILE_SIZE): number {
@@ -175,6 +220,14 @@ export function setTileAt(
     const hp = customHp ?? DEFAULT_COVER_CRATE_HP;
     map.tileHp[idx] = hp;
     map.tileMaxHp[idx] = hp;
+  } else if (kind === TileKind.EmpBarrel) {
+    const hp = customHp ?? DEFAULT_EMP_BARREL_HP;
+    map.tileHp[idx] = hp;
+    map.tileMaxHp[idx] = hp;
+  } else if (kind === TileKind.CrackedSecretWall) {
+    const hp = customHp ?? DEFAULT_SECRET_WALL_HP;
+    map.tileHp[idx] = hp;
+    map.tileMaxHp[idx] = hp;
   } else {
     map.tileHp[idx] = 0;
     map.tileMaxHp[idx] = 0;
@@ -193,6 +246,7 @@ export function damageTile(
   tileX: number,
   tileY: number,
   damage: number,
+  isHeavyBreach = false,
 ): boolean {
   const map = state.map;
   if (damage <= 0) return false;
@@ -207,15 +261,29 @@ export function damageTile(
     return false;
   }
 
+  // Cracked Secret-Stash Walls require explosives, drills, hammers/melee slam, or heavy ordnance
+  // (damage >= 22 or explicit isHeavyBreach flag); light peashooter shots cannot breach them.
+  if (kind === TileKind.CrackedSecretWall && !isHeavyBreach && damage < 22) {
+    return false;
+  }
+
   const maxHp = Math.max(
     1,
     map.tileMaxHp[idx] ||
-      (kind === TileKind.CoverCrate ? DEFAULT_COVER_CRATE_HP : DEFAULT_DESTRUCTIBLE_WALL_HP),
+      (kind === TileKind.CoverCrate
+        ? DEFAULT_COVER_CRATE_HP
+        : kind === TileKind.EmpBarrel
+          ? DEFAULT_EMP_BARREL_HP
+          : kind === TileKind.CrackedSecretWall
+            ? DEFAULT_SECRET_WALL_HP
+            : DEFAULT_DESTRUCTIBLE_WALL_HP),
   );
   const prevHp = map.tileHp[idx] > 0 ? map.tileHp[idx] : maxHp;
   const prevRatio = prevHp / maxHp;
 
-  const dmgInt = Math.max(1, Math.round(damage));
+  const effectiveDamage =
+    kind === TileKind.CrackedSecretWall && isHeavyBreach ? Math.max(damage * 2, maxHp) : damage;
+  const dmgInt = Math.max(1, Math.round(effectiveDamage));
   const nextHp = Math.max(0, prevHp - dmgInt);
   map.tileHp[idx] = nextHp;
   map.tileMaxHp[idx] = maxHp;
@@ -228,6 +296,8 @@ export function damageTile(
     kind === TileKind.CoverCrate &&
     map.biomeId !== 'hub' &&
     isExplosiveBarrelCoord(tileX, tileY);
+  const isEmpBarrel = state.screenMode !== 'hub' && kind === TileKind.EmpBarrel && map.biomeId !== 'hub';
+  const isSecretWall = kind === TileKind.CrackedSecretWall;
 
   if (nextHp <= 0) {
     map.tiles[idx] = TileKind.Rubble;
@@ -240,10 +310,55 @@ export function damageTile(
       tileY,
       x: cx,
       y: cy,
-      color: isBarrel ? '#e04f3a' : kind === TileKind.CoverCrate ? '#b07d4f' : palette.wallFaceColor,
+      color: isEmpBarrel
+        ? '#38e0ff'
+        : isSecretWall
+          ? '#ffd166'
+          : isBarrel
+            ? '#e04f3a'
+            : kind === TileKind.CoverCrate
+              ? '#b07d4f'
+              : palette.wallFaceColor,
     });
     if (isBarrel && barrelDetonationHandler) {
       barrelDetonationHandler(state, cx, cy);
+    } else if (isEmpBarrel && empBarrelDetonationHandler) {
+      empBarrelDetonationHandler(state, cx, cy);
+    } else if (isSecretWall) {
+      let rewardX = cx;
+      let rewardY = cy;
+      if (map.secretWall && !map.secretWall.revealed && map.secretWall.tx === tileX && map.secretWall.ty === tileY) {
+        map.secretWall.revealed = true;
+        let sumX = 0;
+        let sumY = 0;
+        let carved = 0;
+        for (const a of map.secretWall.alcoveTiles) {
+          if (isOuterPerimeter(map, a.tx, a.ty)) continue;
+          const aIdx = a.ty * map.width + a.tx;
+          map.tiles[aIdx] = TileKind.Rubble;
+          map.tileHp[aIdx] = 0;
+          map.tileMaxHp[aIdx] = 0;
+          sumX += tileToWorldCenter(a.tx, map.tileSize);
+          sumY += tileToWorldCenter(a.ty, map.tileSize);
+          carved += 1;
+        }
+        if (carved > 0) {
+          rewardX = sumX / carved;
+          rewardY = sumY / carved;
+        }
+      }
+      state.runStats.secretWallsOpened = (state.runStats.secretWallsOpened ?? 0) + 1;
+      state.events.push({
+        type: 'floating_text',
+        x: rewardX,
+        y: rewardY - 12,
+        text: 'SECRET STASH!',
+        color: '#ffd166',
+        scale: 1.2,
+      });
+      if (secretWallRevealHandler) {
+        secretWallRevealHandler(state, rewardX, rewardY);
+      }
     }
     return true;
   }
@@ -259,15 +374,15 @@ export function damageTile(
       ratio: nextRatio,
     });
     if (
-      isBarrel &&
+      (isBarrel || isEmpBarrel) &&
       Math.hypot(state.player.x - cx, state.player.y - cy) <= EXPLOSIVE_BARREL_RADIUS + 14
     ) {
       state.events.push({
         type: 'floating_text',
         x: cx,
         y: cy - 12,
-        text: 'DANGER!',
-        color: '#ff9f1c',
+        text: isEmpBarrel ? 'EMP DANGER!' : 'DANGER!',
+        color: isEmpBarrel ? '#38e0ff' : '#ff9f1c',
         scale: 0.9,
       });
     }
@@ -306,7 +421,7 @@ export function damageTilesInRadius(
       if (dSq > rSq) continue;
       const dist = Math.sqrt(dSq);
       const falloff = Math.max(0.35, 1 - dist / (radius + ts));
-      if (damageTile(state, tx, ty, damage * falloff)) {
+      if (damageTile(state, tx, ty, damage * falloff, true)) {
         shattered += 1;
       }
     }

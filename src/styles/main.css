@@ -5930,6 +5930,18 @@ input[type='range'].kf-gp-focus {
     inset 0 -2px 0 #573507;
 }
 
+.kf-ow-pin.type-shrine:not(.locked) .kf-ow-pin-core {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #7c3aed;
+  color: #fff3b8;
+  box-shadow:
+    0 2px 0 #000000,
+    inset 0 2px 0 #d8b4fe,
+    inset 0 -2px 0 #3b1366;
+}
+
 .kf-ow-pin.type-boss .kf-ow-pin-core {
   width: 28px;
   height: 28px;
@@ -8954,14 +8966,37 @@ input[type='range'].kf-gp-focus {
 }
 
 .kf-campfire-grid {
+  display: grid;
   height: 100%;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 8px;
   align-items: stretch;
 }
 
 .kf-campfire-grid > .kf-card {
   height: 100%;
   box-sizing: border-box;
+  padding: 8px 10px;
+  gap: 5px;
+  overflow: hidden;
+}
+
+.kf-shrine-grid {
+  display: grid;
+  height: 100%;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+  gap: 10px;
+  align-items: stretch;
+}
+
+.kf-shrine-grid > .kf-card {
+  height: 100%;
+  box-sizing: border-box;
+  padding: 12px;
+  gap: 8px;
+  overflow: hidden;
 }
 
 .kf-pause-dossier {
@@ -9304,6 +9339,15 @@ input[type='range'].kf-gp-focus {
 .kf-shop-row-desc {
   font-size: 11.5px;
   line-height: 1.25;
+}
+
+.kf-shop-mod-card .kf-shop-row-desc {
+  font-size: 10.25px;
+  line-height: 1.2;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .kf-shop-upg-stat {
@@ -9870,6 +9914,52 @@ input[type='range'].kf-gp-focus {
   overflow: hidden;
 }
 
+.kf-memory-perk-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 11px;
+  background: rgba(24, 34, 52, 0.86);
+  border: 1px solid rgba(255, 210, 87, 0.35);
+  border-left: 3px solid var(--kf-amber);
+  border-radius: 4px;
+}
+
+.kf-memory-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.kf-memory-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  background: rgba(14, 21, 34, 0.88);
+  border: 1px solid rgba(110, 140, 178, 0.25);
+  border-left: 3px solid var(--kf-amber);
+  border-radius: 4px;
+  box-sizing: border-box;
+}
+
+.kf-memory-card.locked {
+  opacity: 0.72;
+}
+
+.kf-memory-portrait {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 12, 20, 0.94);
+  border: 1px solid rgba(255, 210, 87, 0.4);
+  border-radius: 4px;
+}
+
 /* Jotunn-Matic 3000: 8 Outcasts + locked 204px telemetry/Cryo-Chamber + all 10 skins in view */
 .kf-outcast-grid {
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -9983,25 +10073,32 @@ input[type='range'].kf-gp-focus {
 }
 
 .kf-outcast-kit-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   flex: 0 0 66px;
   height: 66px;
-  gap: 8px;
+  gap: 6px;
   overflow: hidden;
 }
 
 .kf-kit-box {
   height: 100%;
   box-sizing: border-box;
-  padding: 5px 8px;
+  padding: 5px 7px;
   gap: 2px;
   overflow: hidden;
 }
 
+.kf-kit-box.passive {
+  border-color: rgba(61, 242, 153, 0.35);
+  background: rgba(10, 32, 26, 0.62);
+}
+
 .kf-kit-box > div:last-child {
-  font-size: 10.5px !important;
-  line-height: 1.26 !important;
+  font-size: 10px !important;
+  line-height: 1.22 !important;
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
@@ -10084,6 +10181,18 @@ input[type='range'].kf-gp-focus {
 
 .kf-skin-card:hover {
   transform: none;
+}
+
+.kf-skin-card.locked {
+  opacity: 0.78;
+  border-style: dashed;
+}
+
+.kf-skin-card.previewing {
+  opacity: 1;
+  border-style: solid;
+  border-color: var(--kf-amber);
+  box-shadow: inset 0 0 0 1px rgba(255, 210, 87, 0.55);
 }
 
 /* Yggdrasil Skill Tree: locked constellation & fixed inspector column */

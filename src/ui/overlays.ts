@@ -15,6 +15,7 @@ import {
   type RunUnlockEntry,
   type SaveData,
   type ShopOffer,
+  type ShrineChoiceId,
   type SimState,
   type SkinId,
   type TargetFps,
@@ -145,6 +146,7 @@ export type ModalOverlayKind =
   | 'workbench'
   | 'shop'
   | 'campfire'
+  | 'shrine'
   | 'pause'
   | 'options'
   | 'keybinds'
@@ -166,7 +168,10 @@ export interface OverlaysCallbacks {
   onGoldenUpgrade(slot: 0 | 1): boolean;
   onBuyShopOffer(offerId: string): boolean;
   onSwapWeapon?(): void;
-  onUseCampfire(action: 'heal' | 'ammo' | 'upgrade' | 'skill'): boolean;
+  onUseCampfire(action: 'heal' | 'ammo' | 'upgrade' | 'skill' | 'dismantle' | 'temper'): boolean;
+  onOpenBazaarFromCampfire?(): boolean;
+  onUseShrineChoice?(choice: ShrineChoiceId): boolean;
+  onCloseShrineModal?(): void;
   onUpdateRenderSettings(partial: Partial<RenderSettings>): void;
   onUpdateAudioSettings(partial: Partial<AudioSettings>): void;
   onUpdateControllerSettings(partial: Partial<ControllerSettings>): void;
@@ -419,6 +424,7 @@ export class Overlays {
           this.lastKind === 'workbench' ||
           this.lastKind === 'shop' ||
           this.lastKind === 'campfire' ||
+          this.lastKind === 'shrine' ||
           this.lastKind === 'pause' ||
           this.lastKind === 'options' ||
           this.lastKind === 'keybinds'
@@ -535,6 +541,9 @@ export class Overlays {
       case 'campfire':
         this.buildCampfire(state, isFreshOpen);
         break;
+      case 'shrine':
+        this.buildShrine(state, isFreshOpen);
+        break;
       case 'pause':
         this.buildPause(state, isFreshOpen, controllerStatus, prompts);
         break;
@@ -580,12 +589,18 @@ export class Overlays {
         return [
           kind,
           this.workbenchSlot,
+          p.outcastId,
           p.gold,
+          p.weaponTemperBonus ?? 0,
           p.weapons[0]?.uniqueId,
           p.weapons[0]?.golden ? 'g' : 'n',
+          p.weapons[0]?.overclockLevel ?? 0,
+          p.weapons[0]?.bonusSockets ?? 0,
           p.weapons[0]?.mods.join(','),
           p.weapons[1]?.uniqueId ?? 'none',
           p.weapons[1]?.golden ? 'g' : 'n',
+          p.weapons[1]?.overclockLevel ?? 0,
+          p.weapons[1]?.bonusSockets ?? 0,
           p.weapons[1]?.mods.join(',') ?? '',
           p.backpackMods.join(','),
           devKey,
@@ -594,17 +609,21 @@ export class Overlays {
         return [
           kind,
           state.currentNodeId,
+          p.outcastId,
           p.gold,
           p.activeSlot,
+          state.shopRerollCount ?? 0,
           p.weapons[0]?.uniqueId ?? 'none',
+          p.weapons[0]?.overclockLevel ?? 0,
           p.weapons[0]?.mods.join(',') ?? '',
           p.weapons[1]?.uniqueId ?? 'none',
+          p.weapons[1]?.overclockLevel ?? 0,
           p.weapons[1]?.mods.join(',') ?? '',
           p.maxHp,
           p.abilityMaxCharges,
           p.shopCritBonus ?? 0,
           p.shopAmmoCapBonus ?? 0,
-          state.shopOffers.map((o) => `${o.id}:${o.purchased ? 1 : 0}`).join(','),
+          state.shopOffers.map((o) => `${o.id}:${o.purchased ? 1 : 0}:${o.price}`).join(','),
           devKey,
         ].join('|');
       case 'campfire':
@@ -612,8 +631,23 @@ export class Overlays {
           kind,
           p.hp,
           p.maxHp,
+          p.gold,
           p.skillPoints,
+          p.weaponTemperBonus ?? 0,
+          p.weapons[0]?.uniqueId ?? 'none',
+          p.weapons[1]?.uniqueId ?? 'none',
           p.weapons[p.activeSlot]?.golden ? 'g' : 'n',
+        ].join('|');
+      case 'shrine':
+        return [
+          kind,
+          state.currentNodeId,
+          p.hp,
+          p.maxHp,
+          p.gold,
+          state.shrineState?.resolved ? '1' : '0',
+          state.shrineState?.choiceTaken ?? 'none',
+          state.shrineState?.modalOpen ? '1' : '0',
         ].join('|');
       case 'pause':
         return [kind, state.screenMode, state.currentNodeId, p.outcastId, p.skinId, Math.ceil(p.hp), p.gold, p.kills, devKey].join('|');
@@ -705,7 +739,7 @@ export class Overlays {
     }
     const inst = p.weapons[this.workbenchSlot] ?? p.weapons[0];
     const def = getWeaponDef(inst.uniqueId);
-    const modLimit = getWeaponModLimit(state.skillRanks);
+    const modLimit = getWeaponModLimit(state.skillRanks, inst.bonusSockets ?? 0);
     const goldenCost = Math.max(150, (def.goldenCost || 4) * 50);
 
     const curStats = computeEffectiveWeaponStats(
@@ -713,6 +747,9 @@ export class Overlays {
       inst.mods,
       inst.golden,
       state.skillRanks,
+      p.outcastId,
+      inst.overclockLevel ?? 0,
+      p.weaponTemperBonus ?? 0,
     );
 
     if (this.previewModId !== null && !p.backpackMods.includes(this.previewModId)) {
@@ -882,7 +919,15 @@ export class Overlays {
       ) {
         const removingId = inst.mods[this.previewDetachIdx];
         const remaining = inst.mods.filter((_, idx) => idx !== this.previewDetachIdx);
-        nextStats = computeEffectiveWeaponStats(def, remaining, inst.golden, state.skillRanks);
+        nextStats = computeEffectiveWeaponStats(
+          def,
+          remaining,
+          inst.golden,
+          state.skillRanks,
+          p.outcastId,
+          inst.overclockLevel ?? 0,
+          p.weaponTemperBonus ?? 0,
+        );
         labelText = `PREVIEWING − ${getModDef(removingId).name}`;
         labelColor = '#ff8599';
       } else if (
@@ -895,6 +940,9 @@ export class Overlays {
           [...inst.mods, this.previewModId],
           inst.golden,
           state.skillRanks,
+          p.outcastId,
+          inst.overclockLevel ?? 0,
+          p.weaponTemperBonus ?? 0,
         );
         labelText = `PREVIEWING + ${getModDef(this.previewModId).name}`;
         labelColor = 'var(--kf-amber)';
@@ -1132,9 +1180,9 @@ export class Overlays {
     prompts?: GamepadGlyphSet,
   ): void {
     const p = state.player;
-    const modLimit = getWeaponModLimit(state.skillRanks);
     const activeWep = p.weapons[p.activeSlot] ?? p.weapons[0];
     const activeDef = activeWep ? getWeaponDef(activeWep.uniqueId) : null;
+    const modLimit = getWeaponModLimit(state.skillRanks, activeWep?.bonusSockets ?? 0);
     const hasOpenSocket = Boolean(activeWep && activeWep.mods.length < modLimit);
 
     if (isFreshOpen) {
@@ -1154,7 +1202,8 @@ export class Overlays {
         state.shopOffers.find((o) => !o.purchased)?.id ?? state.shopOffers[0]?.id ?? null;
     }
 
-    const resolveStall = (o: ShopOffer): 'weapons' | 'upgrades' | 'mods' => {
+    const resolveStall = (o: ShopOffer): 'weapons' | 'upgrades' | 'mods' | 'header' => {
+      if (o.kind === 'reroll_stalls' && !o.stall) return 'header';
       if (o.stall) return o.stall;
       if (o.kind === 'weapon') return 'weapons';
       if (o.kind === 'mod') return 'mods';
@@ -1164,6 +1213,7 @@ export class Overlays {
     const weaponOffers = state.shopOffers.filter((o) => resolveStall(o) === 'weapons');
     const upgradeOffers = state.shopOffers.filter((o) => resolveStall(o) === 'upgrades');
     const modOffers = state.shopOffers.filter((o) => resolveStall(o) === 'mods');
+    const rerollOffer = state.shopOffers.find((o) => o.kind === 'reroll_stalls') ?? null;
 
     const TIER_COLS = ['#92a6bf', '#c4d2e0', '#3df299', '#38e0ff', '#c278ff', '#ff9c2a', '#ff3d5e'];
     const activeDevice = controllerStatus?.activeDevice ?? 'keyboard';
@@ -1240,6 +1290,29 @@ export class Overlays {
     goldBadge.dataset.testid = 'shop-gold-balance';
     goldBadge.innerHTML = `${svgIcon('gold', 15)}<span>${p.gold}G</span>`;
     headerRight.appendChild(goldBadge);
+
+    if (rerollOffer) {
+      const canReroll = p.gold >= rerollOffer.price;
+      const rerollBtn = this.makeHtmlBtn(
+        `${svgIcon('loop', 13)}<span>REROLL ${rerollOffer.price}G</span>`,
+        canReroll ? 'kf-btn kf-btn-sm kf-btn-gold' : 'kf-btn kf-btn-sm',
+        () => {
+          if (this.cb.onBuyShopOffer(rerollOffer.id)) {
+            this.playConfirm();
+            this.shopDialogueMood = 'enter';
+            this.shopDialogueSeed += 1;
+            this.shopDialogueOverride = 'Fresh cargo off the Bifrost sled—pick your poison!';
+            this.lastSig = '';
+          } else {
+            this.playError();
+          }
+        },
+      );
+      rerollBtn.disabled = !canReroll;
+      rerollBtn.dataset.testid = 'shop-reroll-btn';
+      rerollBtn.title = rerollOffer.description ?? 'Restock all weapons & mods';
+      headerRight.appendChild(rerollBtn);
+    }
 
     const leaveBtn = this.makeHtmlBtn(
       `${svgIcon('bifrost', 14)}<span>OVERWORLD</span>${leaveKey ? `<span class="kf-kbd">${leaveKey}</span>` : ''}`,
@@ -1323,6 +1396,30 @@ export class Overlays {
             badge: 'RESUPPLY',
             statLine: 'ALL RESERVES → 100% ▲',
           };
+        case 'overclock_forge': {
+          const curOc = activeWep?.overclockLevel ?? 0;
+          const grantSock = curOc === 0 || curOc === 2;
+          return {
+            icon: 'spark',
+            color: '#ffd257',
+            badge: 'LOOP FORGE',
+            statLine: `OC LV.${curOc} → ${curOc + 1} · +14% DMG${grantSock ? ' · +1 SOCKET' : ''} ▲`,
+          };
+        }
+        case 'cursed_rune_gamble':
+          return {
+            icon: 'rune',
+            color: '#c278ff',
+            badge: 'CURSED RUNE',
+            statLine: 'RANDOM TIER 3 RUNE · REPEATABLE ▲',
+          };
+        case 'reroll_stalls':
+          return {
+            icon: 'loop',
+            color: '#38e0ff',
+            badge: 'RESTOCK',
+            statLine: `REFRESH ALL STALLS · ROLL #${(state.shopRerollCount ?? 0) + 1}`,
+          };
         default:
           return {
             icon: 'star',
@@ -1382,6 +1479,7 @@ export class Overlays {
                 activeWep.mods,
                 activeWep.golden,
                 state.skillRanks,
+                p.outcastId,
               ).rows
             : [];
         const pills = rows
@@ -1421,7 +1519,14 @@ export class Overlays {
         const catVis = getModCategoryVisual(mDef.category);
         const preview =
           activeWep && activeDef
-            ? computeModAttachPreview(activeDef, activeWep.mods, activeWep.golden, offer.modId, state.skillRanks)
+            ? computeModAttachPreview(
+                activeDef,
+                activeWep.mods,
+                activeWep.golden,
+                offer.modId,
+                state.skillRanks,
+                p.outcastId,
+              )
             : null;
         const pills = (preview?.rows ?? [])
           .slice(0, 4)
@@ -1484,7 +1589,8 @@ export class Overlays {
       this.shopSelectedOfferId = offer.id;
       renderInspector(offer);
       if (updateLine && changed) {
-        const mood = resolveStall(offer);
+        const rawStall = resolveStall(offer);
+        const mood: ShopDialogueMood = rawStall === 'header' ? 'upgrades' : rawStall;
         this.shopDialogueMood = mood;
         this.shopDialogueSeed += 1;
         this.shopDialogueOverride = null;
@@ -1727,6 +1833,11 @@ export class Overlays {
     const p = state.player;
     const activeWep = p.weapons[p.activeSlot];
     const activeDef = activeWep ? getWeaponDef(activeWep.uniqueId) : null;
+    const salvageSlot: 0 | 1 = p.weapons[1] !== null ? 1 : 0;
+    const salvageWep = p.weapons[salvageSlot];
+    const salvageDef = salvageWep ? getWeaponDef(salvageWep.uniqueId) : null;
+    const salvageGold = 140 + state.act * 45;
+    const temperHpCost = Math.max(12, Math.round(p.maxHp * 0.15));
 
     const modal = document.createElement('div');
     modal.className = `kf-panel kf-panel-gold kf-modal kf-modal-md${isFreshOpen ? ' kf-entering' : ''}`;
@@ -1739,10 +1850,28 @@ export class Overlays {
         <div class="kf-modal-icon-badge gold">${svgIcon('flame', 18)}</div>
         <div>
           <div class="kf-modal-title" style="color:var(--kf-amber);">MIDGARD CAMPFIRE HEARTH</div>
-          <span class="kf-modal-subtitle">CHOOSE ONE BOON BEFORE CONTINUING</span>
+          <span class="kf-modal-subtitle">CHOOSE A HEARTH BOON, BLOOD SACRIFICE, OR VISIT BAZAAR (${p.gold}G)</span>
         </div>
       </div>
     `;
+    const headerActions = document.createElement('div');
+    headerActions.style.display = 'flex';
+    headerActions.style.alignItems = 'center';
+    headerActions.style.gap = '8px';
+
+    if (this.cb.onOpenBazaarFromCampfire) {
+      const bazaarBtn = this.makeHtmlBtn(
+        `${svgIcon('shop', 13)}<span>BAZAAR</span>`,
+        'kf-btn kf-btn-sm kf-btn-gold',
+        () => {
+          this.playConfirm();
+          this.cb.onOpenBazaarFromCampfire?.();
+        },
+      );
+      bazaarBtn.dataset.testid = 'campfire-bazaar-btn';
+      headerActions.appendChild(bazaarBtn);
+    }
+
     const skipBtn = this.makeHtmlBtn(
       `<span>LEAVE</span>${svgIcon('chevronRight', 13)}`,
       'kf-btn kf-btn-sm',
@@ -1751,17 +1880,20 @@ export class Overlays {
         this.cb.onLeaveToOverworld();
       },
     );
-    header.appendChild(skipBtn);
+    skipBtn.dataset.testid = 'campfire-leave-btn';
+    headerActions.appendChild(skipBtn);
+    header.appendChild(headerActions);
 
     const body = document.createElement('div');
     body.className = 'kf-modal-body';
 
     const choices: Array<{
-      action: 'heal' | 'ammo' | 'upgrade' | 'skill';
+      action: 'heal' | 'ammo' | 'upgrade' | 'skill' | 'temper' | 'dismantle';
       icon: IconName;
       badgeCls: string;
       title: string;
       desc: string;
+      cta: string;
       btnClass: string;
     }> = [
       {
@@ -1770,53 +1902,206 @@ export class Overlays {
         badgeCls: 'emerald',
         title: 'REST & FULL HEAL',
         desc: `Restore full HP (${Math.ceil(p.hp)}/${p.maxHp}) and recharge energy shields.`,
-        btnClass: 'kf-btn kf-btn-emerald',
+        cta: 'REST',
+        btnClass: 'kf-btn kf-btn-sm kf-btn-emerald',
       },
       {
         action: 'ammo',
         icon: 'ammo',
         badgeCls: 'gold',
-        title: 'AMMO RESUPPLY CRATE',
-        desc: 'Refill all 5 finite ammunition reserves (Bullets, Shells, Bolts, Explosives, Energy) to 100%.',
-        btnClass: 'kf-btn kf-btn-gold',
+        title: 'AMMO RESUPPLY',
+        desc: 'Refill all 5 finite ammo reserves (Bullets, Shells, Bolts, Explosives, Energy) to 100%.',
+        cta: 'REFILL',
+        btnClass: 'kf-btn kf-btn-sm kf-btn-gold',
       },
       {
         action: 'upgrade',
         icon: 'star',
         badgeCls: '',
-        title: activeWep?.golden ? 'FORGE FREE MOD CRATE' : 'FORGE GOLDEN UPGRADE',
+        title: activeWep?.golden ? 'FORGE MOD CRATE' : 'GOLDEN FORGE',
         desc: activeWep?.golden
-          ? 'Receive a high-tier weapon mod or Norse rune in your backpack.'
-          : `Upgrade ${activeDef?.name ?? 'active weapon'} to GOLDEN (+35% DMG, +15% ROF, -20% Overheat)!`,
-        btnClass: 'kf-btn kf-btn-primary',
+          ? 'Forge a high-tier weapon mod or Norse rune straight into your backpack.'
+          : `Upgrade ${activeDef?.name ?? 'weapon'} to GOLDEN (+35% DMG, +15% ROF).`,
+        cta: 'FORGE',
+        btnClass: 'kf-btn kf-btn-sm kf-btn-primary',
       },
       {
         action: 'skill',
         icon: 'tree',
         badgeCls: 'rune',
-        title: 'MEDITATE BY THE FLAME',
-        desc: 'Gain +1 Yggdrasil Skill Point immediately for permanent Outcast upgrades.',
-        btnClass: 'kf-btn kf-btn-gold',
+        title: 'MEDITATE (+1 SP)',
+        desc: 'Gain +1 Yggdrasil Skill Point immediately for permanent Outcast branch power.',
+        cta: 'MEDITATE',
+        btnClass: 'kf-btn kf-btn-sm kf-btn-gold',
+      },
+      {
+        action: 'temper',
+        icon: 'flame',
+        badgeCls: 'crimson',
+        title: 'BLOOD TEMPER',
+        desc: `Sacrifice ${temperHpCost} Max HP for permanent +18% weapon damage this run.`,
+        cta: `-${temperHpCost} MAX HP`,
+        btnClass: 'kf-btn kf-btn-sm kf-btn-danger',
+      },
+      {
+        action: 'dismantle',
+        icon: 'workbench',
+        badgeCls: 'gold',
+        title: 'DISMANTLE GEAR',
+        desc: `Salvage ${salvageDef?.name ?? 'spare weapon'} for +${salvageGold}G and a bonus Mod (mods kept).`,
+        cta: `+${salvageGold}G`,
+        btnClass: 'kf-btn kf-btn-sm kf-btn-gold',
       },
     ];
 
     const grid = document.createElement('div');
-    grid.className = 'kf-grid-2 kf-campfire-grid';
+    grid.className = 'kf-campfire-grid';
 
     for (const c of choices) {
       const card = document.createElement('div');
-      card.className = 'kf-card';
+      card.className = 'kf-card kf-campfire-card';
       card.innerHTML = `
-        <div style="display:flex;align-items:center;gap:10px;">
-          <div class="kf-modal-icon-badge ${c.badgeCls}" style="width:34px;height:34px;">${svgIcon(c.icon, 18)}</div>
-          <strong style="font-family:var(--kf-font-display);font-size:14px;letter-spacing:0.08em;color:#fff;">${c.title}</strong>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <div class="kf-modal-icon-badge ${c.badgeCls}" style="width:28px;height:28px;">${svgIcon(c.icon, 15)}</div>
+          <strong style="font-family:var(--kf-font-display);font-size:12px;letter-spacing:0.06em;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${c.title}</strong>
         </div>
-        <div style="font-size:12px;color:var(--kf-text-dim);flex:1;line-height:1.45;">${c.desc}</div>
+        <div style="font-size:11px;color:var(--kf-text-dim);flex:1;line-height:1.32;">${c.desc}</div>
       `;
-      const btn = this.makeBtn('CLAIM BOON', c.btnClass, () => {
-        this.playConfirm();
-        this.cb.onUseCampfire(c.action);
+      const btn = this.makeBtn(c.cta, c.btnClass, () => {
+        if (this.cb.onUseCampfire(c.action)) {
+          this.playConfirm();
+        } else {
+          this.playError();
+        }
       });
+      btn.dataset.testid = `campfire-action-${c.action}`;
+      card.appendChild(btn);
+      grid.appendChild(card);
+    }
+
+    body.appendChild(grid);
+    modal.append(header, body);
+    this.backdrop.appendChild(modal);
+  }
+
+  // ==========================================================================
+  // 3B. NORSE RISK-REWARD SHRINE ALTAR (ACTS 1–3)
+  // ==========================================================================
+
+  private buildShrine(state: SimState, isFreshOpen: boolean): void {
+    const p = state.player;
+    const ss = state.shrineState;
+    if (!ss) return;
+    const node = getOverworldNode(state.currentNodeId);
+
+    const modal = document.createElement('div');
+    modal.className = `kf-panel kf-panel-gold kf-modal kf-modal-md${isFreshOpen ? ' kf-entering' : ''}`;
+    modal.dataset.testid = 'shrine-modal';
+
+    const header = document.createElement('div');
+    header.className = 'kf-modal-header';
+    header.innerHTML = `
+      <div class="kf-modal-title-group">
+        <div class="kf-modal-icon-badge gold">${svgIcon('rune', 18)}</div>
+        <div>
+          <div class="kf-modal-title" style="color:var(--kf-amber);">${node.displayName} · NORSE ALTAR</div>
+          <span class="kf-modal-subtitle">CHOOSE ONE OFFERING · HP ${Math.ceil(p.hp)}/${p.maxHp} · GOLD ${p.gold}G</span>
+        </div>
+      </div>
+    `;
+    const closeBtn = this.makeHtmlBtn(
+      `${svgIcon('close', 13)}<span>STEP BACK</span><span class="kf-kbd">ESC</span>`,
+      'kf-btn kf-btn-sm',
+      () => {
+        this.cb.onPlayUiClick();
+        this.cb.onCloseShrineModal?.();
+      },
+    );
+    closeBtn.dataset.testid = 'shrine-close-btn';
+    header.appendChild(closeBtn);
+
+    const body = document.createElement('div');
+    body.className = 'kf-modal-body';
+
+    const canAffordGamble = p.gold >= ss.gambleCost;
+    const choices: Array<{
+      id: ShrineChoiceId;
+      icon: IconName;
+      badgeCls: string;
+      tag: string;
+      tagCls: string;
+      title: string;
+      costLine: string;
+      desc: string;
+      cta: string;
+      btnClass: string;
+      disabled?: boolean;
+    }> = [
+      {
+        id: 'blood_altar',
+        icon: 'skull',
+        badgeCls: 'crimson',
+        tag: 'HIGH RISK',
+        tagCls: 'kf-pill-crimson',
+        title: 'BLOOD ALTAR',
+        costLine: `COST: −${ss.bloodCostHp} MAX HP`,
+        desc: `Offer 20% of your Max HP to forge a Tier+${Math.min(6, Math.max(2, node.act + 1 + state.loopCount))} weapon fitted with 2 attached Mods right at the altar.`,
+        cta: `SACRIFICE ${ss.bloodCostHp} MAX HP`,
+        btnClass: 'kf-btn kf-btn-sm kf-btn-danger',
+      },
+      {
+        id: 'loki_gamble',
+        icon: 'rune',
+        badgeCls: 'rune',
+        tag: '65% / 35% WAGER',
+        tagCls: 'kf-pill-gold',
+        title: "LOKI'S GAMBLE",
+        costLine: `WAGER: ${ss.gambleCost}G`,
+        desc: '65% chance to win a rare Tier 3 Transformer Rune into your backpack. 35% chance to take a 20 HP shock curse + consolation mod.',
+        cta: canAffordGamble ? `WAGER ${ss.gambleCost}G` : `NEED ${ss.gambleCost}G`,
+        btnClass: 'kf-btn kf-btn-sm kf-btn-gold',
+        disabled: !canAffordGamble,
+      },
+      {
+        id: 'forge_blessing',
+        icon: 'heart',
+        badgeCls: 'emerald',
+        title: 'FORGE BLESSING',
+        tag: 'SAFE BOON',
+        tagCls: 'kf-pill-emerald',
+        costLine: 'COST: FREE',
+        desc: 'Restore +50% HP, fully recharge energy shields, replenish 50% of all ammo reserves, and unlock the exit safely.',
+        cta: 'ACCEPT BLESSING',
+        btnClass: 'kf-btn kf-btn-sm kf-btn-emerald',
+      },
+    ];
+
+    const grid = document.createElement('div');
+    grid.className = 'kf-shrine-grid';
+
+    for (const c of choices) {
+      const card = document.createElement('div');
+      card.className = 'kf-card kf-shrine-card';
+      card.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+          <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+            <div class="kf-modal-icon-badge ${c.badgeCls}" style="width:30px;height:30px;">${svgIcon(c.icon, 16)}</div>
+            <strong style="font-family:var(--kf-font-display);font-size:13px;letter-spacing:0.06em;color:#fff;">${c.title}</strong>
+          </div>
+          <span class="kf-pill ${c.tagCls}" style="font-size:9px;padding:1px 6px;">${c.tag}</span>
+        </div>
+        <div style="font-family:var(--kf-font);font-size:11px;font-weight:800;color:var(--kf-amber);letter-spacing:0.06em;">${c.costLine}</div>
+        <div style="font-size:11.5px;color:var(--kf-text-dim);flex:1;line-height:1.42;">${c.desc}</div>
+      `;
+      const btn = this.makeBtn(c.cta, c.btnClass, () => {
+        if (this.cb.onUseShrineChoice?.(c.id)) {
+          this.playConfirm();
+        } else {
+          this.playError();
+        }
+      });
+      btn.disabled = Boolean(c.disabled || ss.resolved);
+      btn.dataset.testid = `shrine-choice-${c.id}`;
       card.appendChild(btn);
       grid.appendChild(card);
     }

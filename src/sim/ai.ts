@@ -7,12 +7,13 @@
 // aim lock on the closing 30% of telegraphs, post-attack recovery pauses,
 // light-enemy hit-stagger, and crisp pack separation.
 
-import type {
-  EnemyDef,
-  EnemyState,
-  PlayerState,
-  ProjectileState,
-  SimState,
+import {
+  TileKind,
+  type EnemyDef,
+  type EnemyState,
+  type PlayerState,
+  type ProjectileState,
+  type SimState,
 } from '../contracts/index.js';
 import { getEnemyDef, getOverworldNode } from '../data/index.js';
 import { hasLineOfSight, resolveCircleVsTilemap } from './collision.js';
@@ -1426,8 +1427,25 @@ export function stepEnemies(state: SimState): void {
       e.vx = res.vx;
       e.vy = res.vy;
     } else {
-      e.vx = e.vx * 0.7 + (desiredVx + sepX) * 0.3;
-      e.vy = e.vy * 0.7 + (desiredVy + sepY) * 0.3;
+      const onIce =
+        !isFlier &&
+        getTileAt(
+          state.map,
+          worldToTile(e.x, state.map.tileSize),
+          worldToTile(e.y, state.map.tileSize),
+        ) === TileKind.IceSlick;
+      const keepVel = onIce ? 0.91 : 0.7;
+      const steerVel = onIce ? 0.14 : 0.3;
+      e.vx = e.vx * keepVel + (desiredVx + sepX) * steerVel;
+      e.vy = e.vy * keepVel + (desiredVy + sepY) * steerVel;
+      if (onIce) {
+        const iceMax = Math.max(2.6, moveSpeed * 1.42);
+        const curSpd = Math.hypot(e.vx, e.vy);
+        if (curSpd > iceMax) {
+          e.vx = (e.vx / curSpd) * iceMax;
+          e.vy = (e.vy / curSpd) * iceMax;
+        }
+      }
       const res = resolveCircleVsTilemap(state.map, e.x, e.y, e.vx, e.vy, e.radius, isFlier);
       e.x = res.x;
       e.y = res.y;

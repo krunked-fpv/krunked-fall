@@ -6,6 +6,7 @@
 
 import type {
   ElementType,
+  OutcastId,
   SimState,
   WeaponDef,
 } from '../contracts/index.js';
@@ -104,22 +105,39 @@ export interface RunModifierSummary {
   dropQualityBonus: number;
   freezeRateMult: number;
   scoreMult: number;
+  // Track 3 — 10 Rule-Twisting Behavioral Mutators
+  ragnarokEliteBonus: boolean;
+  volatileDeathNovas: boolean;
+  earlyFrostCrystal: boolean;
+  mythicJuggernauts: boolean;
+  valhallaHalvedHealing: boolean;
+  roamingFrostZones: boolean;
+  ironLegionShields: boolean;
+  hyperTempoAdrenaline: boolean;
+  greedMimicAmbush: boolean;
+  shadowDualAffix: boolean;
 }
 
 /**
  * Computes the effective value for a Yggdrasil skill `effectKey` given current
- * `skillRanks`. If unallocated, returns `defaultValue`.
+ * `skillRanks`, strictly scoped by `outcastId` when provided so Outcast-exclusive
+ * crown skills NEVER leak across clone swaps.
+ * If unallocated (or belonging to a different Outcast), returns `defaultValue`.
  */
 export function getSkillEffectValue(
   skillRanks: Record<string, number>,
   effectKey: string,
   defaultValue: number,
+  outcastId?: OutcastId,
 ): number {
   for (let i = 0; i < SKILL_NODES.length; i++) {
     const node = SKILL_NODES[i];
     if (node.effectKey !== effectKey) continue;
+    if (outcastId !== undefined && node.outcastId !== 'shared' && node.outcastId !== outcastId) {
+      continue;
+    }
     const rank = skillRanks[node.id] ?? 0;
-    if (rank <= 0) return defaultValue;
+    if (rank <= 0) continue;
     const clampedRank = Math.min(rank, node.valuesPerRank.length);
     return node.valuesPerRank[clampedRank - 1] ?? defaultValue;
   }
@@ -129,8 +147,15 @@ export function getSkillEffectValue(
 /**
  * Returns the maximum number of mods attachable to a single weapon.
  */
-export function getWeaponModLimit(skillRanks: Record<string, number>): number {
-  return BASE_WEAPON_MOD_LIMIT + Math.floor(getSkillEffectValue(skillRanks, 'weapon_mod_limit_add', 0));
+export function getWeaponModLimit(
+  skillRanks: Record<string, number>,
+  bonusSockets = 0,
+): number {
+  return (
+    BASE_WEAPON_MOD_LIMIT +
+    Math.floor(getSkillEffectValue(skillRanks, 'weapon_mod_limit_add', 0)) +
+    Math.max(0, Math.floor(bonusSockets))
+  );
 }
 
 /**
@@ -142,6 +167,8 @@ export function computeRunModifiers(activeModifierIds: readonly string[]): RunMo
   let dropQualityBonus = 0;
   let freezeRateMult = 1;
   let scoreMult = 1;
+
+  const activeSet = new Set<string>(activeModifierIds);
 
   for (let i = 0; i < activeModifierIds.length; i++) {
     const mod = RUN_MODIFIER_BY_ID.get(activeModifierIds[i]);
@@ -162,6 +189,16 @@ export function computeRunModifiers(activeModifierIds: readonly string[]): RunMo
     dropQualityBonus,
     freezeRateMult: Math.min(RUN_MOD_MAX_FREEZE_RATE_MULT, freezeRateMult),
     scoreMult: Math.min(RUN_MOD_MAX_SCORE_MULT, scoreMult),
+    ragnarokEliteBonus: activeSet.has('mod_ragnarok_tide'),
+    volatileDeathNovas: activeSet.has('mod_berserker_frenzy'),
+    earlyFrostCrystal: activeSet.has('mod_fimbulwinter_surge'),
+    mythicJuggernauts: activeSet.has('mod_mythic_hunt'),
+    valhallaHalvedHealing: activeSet.has('mod_valhalla_gauntlet'),
+    roamingFrostZones: activeSet.has('mod_blizzard_rush'),
+    ironLegionShields: activeSet.has('mod_iron_legion'),
+    hyperTempoAdrenaline: activeSet.has('mod_hyper_tempo'),
+    greedMimicAmbush: activeSet.has('mod_greed_of_midgard'),
+    shadowDualAffix: activeSet.has('mod_shadow_of_krunked'),
   };
 }
 
@@ -194,6 +231,9 @@ export function computeEffectiveWeaponStats(
   modIds: readonly string[],
   golden = false,
   skillRanks: Record<string, number> = {},
+  outcastId?: OutcastId,
+  overclockLevel = 0,
+  temperBonus = 0,
 ): EffectiveWeaponStats {
   const isMelee = isMeleeWeaponDef(weaponDef);
 
@@ -422,16 +462,34 @@ export function computeEffectiveWeaponStats(
     overheatMult *= 0.8;
   }
 
-  // Yggdrasil Skill Tree bonuses
-  const skillCooldownMult = getSkillEffectValue(skillRanks, 'weapon_cooldown_mult', 1);
-  const gunNutMult = getSkillEffectValue(skillRanks, 'ammo_drop_mult', 1);
+  // Overclock Forge & Campfire Temper weapon scaling
+  if (overclockLevel > 0) {
+    damageMult *= 1 + Math.min(8, overclockLevel) * 0.12;
+  }
+  if (temperBonus > 0) {
+    damageMult *= 1 + Math.min(0.9, temperBonus);
+  }
+
+  // Yggdrasil Skill Tree bonuses (strictly scoped by active outcastId when provided)
+  const skillCooldownMult = getSkillEffectValue(skillRanks, 'weapon_cooldown_mult', 1, outcastId);
+  const gunNutMult = getSkillEffectValue(skillRanks, 'ammo_drop_mult', 1, outcastId);
   const gunNutReloadMult =
     gunNutMult > 1 ? Math.max(0.82, 1 - (gunNutMult - 1) * 0.24) : 1;
-  const skillSpreadMult = getSkillEffectValue(skillRanks, 'weapon_spread_mult', 1);
-  const skillCritAdd = getSkillEffectValue(skillRanks, 'crit_chance_add', 0);
-  const skillSelfResist = getSkillEffectValue(skillRanks, 'self_damage_resist', 0);
+  const skillSpreadMult = getSkillEffectValue(skillRanks, 'weapon_spread_mult', 1, outcastId);
+  const skillCritAdd = getSkillEffectValue(skillRanks, 'crit_chance_add', 0, outcastId);
+  const skillSelfResist = getSkillEffectValue(skillRanks, 'self_damage_resist', 0, outcastId);
   if (skillSelfResist >= 1) {
     selfDamageImmune = true;
+  }
+
+  // Outcast Innate Passives wired cleanly into weapon execution stats:
+  // - Gunilla (Trigger Discipline): +14% weapon fire tempo & -25% overheat buildup (+30% ammo pickup yield in combat.ts)
+  // - Stellan (Kinetic Ricochet): +1 innate projectile bounce on ranged weapons
+  if (outcastId === 'gunilla') {
+    cooldownMult *= 0.88;
+    overheatMult *= 0.75;
+  } else if (outcastId === 'stellan' && !isMelee) {
+    extraBouncesAdd += 1;
   }
 
   let meleeReachMult = 1;
@@ -444,8 +502,8 @@ export function computeEffectiveWeaponStats(
   let meleeCritBonus = 0;
 
   if (isMelee) {
-    const ghostBladeMult = getSkillEffectValue(skillRanks, 'melee_size_mult', 1);
-    const sweepingMult = getSkillEffectValue(skillRanks, 'snare_radius_mult', 1);
+    const ghostBladeMult = getSkillEffectValue(skillRanks, 'melee_size_mult', 1, outcastId);
+    const sweepingMult = getSkillEffectValue(skillRanks, 'snare_radius_mult', 1, outcastId);
     projectileScaleMult *= ghostBladeMult * (1 + (sweepingMult - 1) * 0.5);
 
     // Eliminate melee no-ops: translate ranged mod stats into authentic melee mechanics
@@ -796,13 +854,26 @@ export function computeWeaponComparison(
   equippedMods: readonly string[],
   equippedGolden: boolean,
   skillRanks: Record<string, number> = {},
+  outcastId?: OutcastId,
 ): {
   equipped: EffectiveWeaponStats;
   candidate: EffectiveWeaponStats;
   rows: StatComparisonRow[];
 } {
-  const equipped = computeEffectiveWeaponStats(equippedDef, equippedMods, equippedGolden, skillRanks);
-  const candidate = computeEffectiveWeaponStats(candidateDef, candidateMods, candidateGolden, skillRanks);
+  const equipped = computeEffectiveWeaponStats(
+    equippedDef,
+    equippedMods,
+    equippedGolden,
+    skillRanks,
+    outcastId,
+  );
+  const candidate = computeEffectiveWeaponStats(
+    candidateDef,
+    candidateMods,
+    candidateGolden,
+    skillRanks,
+    outcastId,
+  );
 
   const rows: StatComparisonRow[] = [
     makeComparisonRow('damage', 'DAMAGE', equipped.damage, candidate.damage, 0, true),
@@ -830,9 +901,10 @@ export function computeModAttachPreview(
   golden: boolean,
   modId: string,
   skillRanks: Record<string, number> = {},
+  outcastId?: OutcastId,
 ): ModAttachPreview {
-  const current = computeEffectiveWeaponStats(weaponDef, currentMods, golden, skillRanks);
-  const next = computeEffectiveWeaponStats(weaponDef, [...currentMods, modId], golden, skillRanks);
+  const current = computeEffectiveWeaponStats(weaponDef, currentMods, golden, skillRanks, outcastId);
+  const next = computeEffectiveWeaponStats(weaponDef, [...currentMods, modId], golden, skillRanks, outcastId);
 
   const allRows: StatComparisonRow[] = [
     makeComparisonRow('projectiles', 'PROJECTILES', current.projectileAmount, next.projectileAmount, 0, true),

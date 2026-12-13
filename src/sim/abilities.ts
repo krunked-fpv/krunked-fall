@@ -123,7 +123,7 @@ export function triggerOutcastAbility(state: SimState, input: InputFrame): boole
   if (p.abilityCharges <= 0) return false;
 
   const outcast = getOutcastDef(p.outcastId);
-  const cdMult = getSkillEffectValue(state.skillRanks, 'ability_cooldown_mult', 1);
+  const cdMult = getSkillEffectValue(state.skillRanks, 'ability_cooldown_mult', 1, p.outcastId);
   const effectiveCd = Math.max(20, Math.round(outcast.abilityCooldownTicks * cdMult));
 
   p.abilityCharges -= 1;
@@ -150,7 +150,7 @@ export function triggerOutcastAbility(state: SimState, input: InputFrame): boole
 
     case 'leifi': {
       // Horn Shield: full invulnerability at reduced movement speed + reflection
-      const extraTicks = getSkillEffectValue(state.skillRanks, 'horn_shield_ticks_add', 0);
+      const extraTicks = getSkillEffectValue(state.skillRanks, 'horn_shield_ticks_add', 0, p.outcastId);
       p.abilityActiveTicks = 90 + Math.round(extraTicks);
       p.isInvulnerable = true;
       break;
@@ -158,7 +158,7 @@ export function triggerOutcastAbility(state: SimState, input: InputFrame): boole
 
     case 'gustaf': {
       // Ghost Walk: invisibility, enemy phasing, and speed surge
-      const bonus = getSkillEffectValue(state.skillRanks, 'ghost_walk_bonus', 1);
+      const bonus = getSkillEffectValue(state.skillRanks, 'ghost_walk_bonus', 1, p.outcastId);
       const dur = Math.round(150 * bonus);
       p.abilityActiveTicks = dur;
       p.isInvisible = true;
@@ -177,7 +177,9 @@ export function triggerOutcastAbility(state: SimState, input: InputFrame): boole
         damage: Math.round(11 + state.act * 2.5),
         fireCooldown: 16,
       });
-      const drillCount = Math.floor(getSkillEffectValue(state.skillRanks, 'turret_spawns_drill', 0));
+      const drillCount = Math.floor(
+        getSkillEffectValue(state.skillRanks, 'turret_spawns_drill', 0, p.outcastId),
+      );
       for (let d = 0; d < drillCount; d++) {
         spawnCompanion(state, 'drill', p.x, p.y, {
           angle: p.aimAngle + d * 0.4,
@@ -186,7 +188,7 @@ export function triggerOutcastAbility(state: SimState, input: InputFrame): boole
           damage: 18 + state.act * 4,
         });
       }
-      const mineDmg = getSkillEffectValue(state.skillRanks, 'mine_blast_damage', 0);
+      const mineDmg = getSkillEffectValue(state.skillRanks, 'mine_blast_damage', 0, p.outcastId);
       if (mineDmg > 0) {
         triggerExplosion(state, p.x, p.y, 58, mineDmg, 'explosive', 'player', true);
       }
@@ -202,8 +204,8 @@ export function triggerOutcastAbility(state: SimState, input: InputFrame): boole
 
     case 'trulls': {
       // Whirlpool: enemy-pulling vortex companion
-      const radiusMult = getSkillEffectValue(state.skillRanks, 'whirlpool_radius_mult', 1);
-      const acidDps = getSkillEffectValue(state.skillRanks, 'whirlpool_acid_dps', 0);
+      const radiusMult = getSkillEffectValue(state.skillRanks, 'whirlpool_radius_mult', 1, p.outcastId);
+      const acidDps = getSkillEffectValue(state.skillRanks, 'whirlpool_acid_dps', 0, p.outcastId);
       const aimDist = Math.min(110, Math.hypot(input.aimWorldX - p.x, input.aimWorldY - p.y));
       const wx = p.x + Math.cos(p.aimAngle) * aimDist;
       const wy = p.y + Math.sin(p.aimAngle) * aimDist;
@@ -220,7 +222,7 @@ export function triggerOutcastAbility(state: SimState, input: InputFrame): boole
 
     case 'stellan': {
       // Ball of Doom: orbiting spiked wrecking ball destroying enemies, walls, & enemy shots
-      const extraTicks = getSkillEffectValue(state.skillRanks, 'doom_ball_ticks_add', 0);
+      const extraTicks = getSkillEffectValue(state.skillRanks, 'doom_ball_ticks_add', 0, p.outcastId);
       const dur = 270 + Math.round(extraTicks);
       spawnCompanion(state, 'doom_ball', p.x + 36, p.y, {
         angle: p.aimAngle,
@@ -229,7 +231,7 @@ export function triggerOutcastAbility(state: SimState, input: InputFrame): boole
         damage: 28 + state.act * 6,
         fireCooldown: 0,
       });
-      const overdrive = getSkillEffectValue(state.skillRanks, 'overdrive_speed_mult', 1);
+      const overdrive = getSkillEffectValue(state.skillRanks, 'overdrive_speed_mult', 1, p.outcastId);
       if (overdrive > 1) {
         p.speedBonusTicks = Math.max(p.speedBonusTicks, 240);
       }
@@ -239,7 +241,7 @@ export function triggerOutcastAbility(state: SimState, input: InputFrame): boole
 
     case 'hilda': {
       // Summon Seedling: autonomous chasing/attacking seedling companion (+ optional Entangling Roots)
-      const powerMult = getSkillEffectValue(state.skillRanks, 'seedling_power_mult', 1);
+      const powerMult = getSkillEffectValue(state.skillRanks, 'seedling_power_mult', 1, p.outcastId);
       spawnCompanion(state, 'seedling', p.x + Math.cos(p.aimAngle) * 16, p.y + Math.sin(p.aimAngle) * 16, {
         angle: p.aimAngle,
         radius: 7,
@@ -247,7 +249,7 @@ export function triggerOutcastAbility(state: SimState, input: InputFrame): boole
         damage: Math.round((10 + state.act * 2.5) * powerMult),
         fireCooldown: 20,
       });
-      const rootSlow = getSkillEffectValue(state.skillRanks, 'roots_slow_ticks', 0);
+      const rootSlow = getSkillEffectValue(state.skillRanks, 'roots_slow_ticks', 0, p.outcastId);
       if (rootSlow > 0) {
         for (let i = 0; i < state.enemies.length; i++) {
           const e = state.enemies[i];
@@ -286,7 +288,7 @@ export function triggerOutcastAbility(state: SimState, input: InputFrame): boole
 export function triggerOutcastPower(state: SimState, _input: InputFrame): boolean {
   const p = state.player;
   const outcast = getOutcastDef(p.outcastId);
-  const costMult = getSkillEffectValue(state.skillRanks, 'power_cost_mult', 1);
+  const costMult = getSkillEffectValue(state.skillRanks, 'power_cost_mult', 1, p.outcastId);
   const required = Math.max(30, Math.round(outcast.powerChargeRequired * costMult));
   p.powerChargeRequired = required;
 
@@ -333,7 +335,7 @@ export function triggerOutcastPower(state: SimState, _input: InputFrame): boolea
       // Shadow Execution: spectral stealth + massive 4x crit shadow cleave
       p.isInvisible = true;
       p.speedBonusTicks = Math.max(p.speedBonusTicks, 200);
-      const strikeMult = getSkillEffectValue(state.skillRanks, 'shadow_strike_mult', 2.0);
+      const strikeMult = getSkillEffectValue(state.skillRanks, 'shadow_strike_mult', 2.0, p.outcastId);
       state.events.push({
         type: 'melee_slash',
         x: p.x + Math.cos(p.aimAngle) * 24,
@@ -373,7 +375,7 @@ export function triggerOutcastPower(state: SimState, _input: InputFrame): boolea
 
     case 'gunilla': {
       // Magic Leaf: immediate heal + speed boost + rapid ammo regeneration frenzy
-      const regenMult = getSkillEffectValue(state.skillRanks, 'magic_leaf_regen_mult', 1);
+      const regenMult = getSkillEffectValue(state.skillRanks, 'magic_leaf_regen_mult', 1, p.outcastId);
       const heal = 35 + (regenMult > 1 ? 15 : 0);
       p.hp = Math.min(p.maxHp, p.hp + heal);
       p.speedBonusTicks = Math.max(p.speedBonusTicks, outcast.powerDurationTicks);
@@ -389,7 +391,7 @@ export function triggerOutcastPower(state: SimState, _input: InputFrame): boolea
 
     case 'trulls': {
       // Snare Overload: massive chain-lightning AoE snare burst stunning foes, clearing nearby bullets & surging vitality
-      const radiusMult = getSkillEffectValue(state.skillRanks, 'snare_radius_mult', 1);
+      const radiusMult = getSkillEffectValue(state.skillRanks, 'snare_radius_mult', 1, p.outcastId);
       const radius = Math.round(135 * radiusMult);
       const dmg = 68 + state.act * 16;
       p.iframes = Math.max(p.iframes, 28);
@@ -429,7 +431,7 @@ export function triggerOutcastPower(state: SimState, _input: InputFrame): boolea
     case 'hilda': {
       // Overgrowth: burst heal + 3 enraged thorn-firing seedlings
       p.hp = Math.min(p.maxHp, p.hp + 35);
-      const powerMult = getSkillEffectValue(state.skillRanks, 'seedling_power_mult', 1);
+      const powerMult = getSkillEffectValue(state.skillRanks, 'seedling_power_mult', 1, p.outcastId);
       for (let k = 0; k < 3; k++) {
         const ang = (Math.PI * 2 * k) / 3;
         spawnCompanion(state, 'seedling', p.x + Math.cos(ang) * 20, p.y + Math.sin(ang) * 20, {
@@ -470,7 +472,7 @@ export function triggerOutcastPower(state: SimState, _input: InputFrame): boolea
 export function stepOutcastAbilities(state: SimState, input: InputFrame): void {
   const p = state.player;
   const outcast = getOutcastDef(p.outcastId);
-  const cdMult = getSkillEffectValue(state.skillRanks, 'ability_cooldown_mult', 1);
+  const cdMult = getSkillEffectValue(state.skillRanks, 'ability_cooldown_mult', 1, p.outcastId);
   const effectiveCd = Math.max(20, Math.round(outcast.abilityCooldownTicks * cdMult));
 
   // Ability charge recharge (hold recharge during active duration buffs so Horn Shield /
@@ -538,7 +540,7 @@ export function stepOutcastAbilities(state: SimState, input: InputFrame): void {
 
     // Gunilla Magic Leaf: rapid ammo regeneration across all ranged ammo types
     if (p.outcastId === 'gunilla') {
-      const regenMult = getSkillEffectValue(state.skillRanks, 'magic_leaf_regen_mult', 1);
+      const regenMult = getSkillEffectValue(state.skillRanks, 'magic_leaf_regen_mult', 1, p.outcastId);
       const interval = Math.max(6, Math.round(14 / regenMult));
       if (state.tick % interval === 0) {
         for (let a = 1; a <= 5; a++) {
@@ -562,7 +564,7 @@ export function stepOutcastAbilities(state: SimState, input: InputFrame): void {
   // Britta Pneumatic Dash contact impact & wall crushing
   if (p.dashTicks > 0 && p.outcastId === 'britta') {
     damageTilesInRadius(state, p.x + p.dashVx, p.y + p.dashVy, p.radius + 10, 75);
-    const bonusDashDmg = getSkillEffectValue(state.skillRanks, 'dash_damage_add', 0);
+    const bonusDashDmg = getSkillEffectValue(state.skillRanks, 'dash_damage_add', 0, p.outcastId);
     for (let i = 0; i < state.enemies.length; i++) {
       const e = state.enemies[i];
       if (
@@ -653,6 +655,7 @@ function fireCompanionShot(
   angle: number,
   speed: number,
   color: string,
+  damageMult = 1,
 ): void {
   if (!reserveProjectileSlot(state, 'player')) return;
   const proj: ProjectileState = {
@@ -665,7 +668,7 @@ function fireCompanionShot(
     vx: Math.cos(angle) * speed,
     vy: Math.sin(angle) * speed,
     radius: 3.5,
-    damage: comp.damage,
+    damage: Math.max(1, Math.round(comp.damage * damageMult)),
     damageType: 0,
     speed,
     lifeTicks: 55,
@@ -716,8 +719,12 @@ export function updateCompanions(state: SimState): void {
         if (target) {
           c.angle = Math.atan2(target.y - c.y, target.x - c.x);
           if (c.fireCooldown <= 0) {
-            fireCompanionShot(state, c, c.angle, 8.5, '#fee440');
-            const turretEnduranceRank = state.skillRanks['einar_turret_endurance'] ?? 0;
+            // Einar Innate Passive (Master Salvager): turrets gain +15% damage while Einar is nearby
+            const einarTurretSynergy =
+              p.outcastId === 'einar' && Math.hypot(p.x - c.x, p.y - c.y) <= 150 ? 1.15 : 1.0;
+            fireCompanionShot(state, c, c.angle, 8.5, '#fee440', einarTurretSynergy);
+            const turretEnduranceRank =
+              p.outcastId === 'einar' ? state.skillRanks['einar_turret_endurance'] ?? 0 : 0;
             const fireRateMult = 1 + turretEnduranceRank * 0.15;
             c.fireCooldown = Math.max(11, Math.round(22 / fireRateMult));
           }
@@ -799,7 +806,7 @@ export function updateCompanions(state: SimState): void {
       case 'whirlpool': {
         c.angle += 0.22;
         if (c.fireCooldown > 0) c.fireCooldown -= 1;
-        const acidDps = getSkillEffectValue(state.skillRanks, 'whirlpool_acid_dps', 0);
+        const acidDps = getSkillEffectValue(state.skillRanks, 'whirlpool_acid_dps', 0, p.outcastId);
         const pullRadius = c.radius * 1.65;
         // Vortex eye swallows incoming enemy projectiles crossing the whirlpool core
         const swallowRadius = c.radius * 0.68;
@@ -951,7 +958,7 @@ export function updateCompanions(state: SimState): void {
 
         if (visibleTarget && c.fireCooldown <= 0) {
           fireCompanionShot(state, c, c.angle, 7.2, '#52b788');
-          const rateMult = getSkillEffectValue(state.skillRanks, 'seedling_firerate_mult', 1);
+          const rateMult = getSkillEffectValue(state.skillRanks, 'seedling_firerate_mult', 1, p.outcastId);
           c.fireCooldown = Math.max(10, Math.round(24 / rateMult));
         }
         break;

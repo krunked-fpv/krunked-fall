@@ -10,6 +10,7 @@ dist/
 *.bak
 *.tmp
 .env*
+debug.log
 scratch/
 coverage/
 .DS_Store

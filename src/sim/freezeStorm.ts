@@ -12,7 +12,7 @@ import type {
   SimState,
 } from '../contracts/index.js';
 import { getOverworldNode } from '../data/index.js';
-import { emitLokiComment, reserveProjectileSlot } from './combat.js';
+import { emitLokiComment, reserveProjectileSlot, spawnEnemyHazard } from './combat.js';
 import { computeRunModifiers } from './modGraph.js';
 import { nextRange } from './rng.js';
 import { findNearestWalkablePos } from './tilemap.js';
@@ -50,7 +50,7 @@ export function resetFreezeStorm(
   state.freezeStorm = createInitialFreezeStormState(thresholdTicks);
 }
 
-function spawnFrostCrystal(state: SimState): FrostCrystalState | null {
+export function spawnFrostCrystal(state: SimState): FrostCrystalState | null {
   const fs = state.freezeStorm;
   if (fs.crystals.length >= MAX_FROST_CRYSTALS) return null;
 
@@ -167,6 +167,35 @@ export function stepFreezeStorm(state: SimState): void {
   const runMods = computeRunModifiers(state.activeModifiers);
   const rate = Math.max(0.25, runMods.freezeRateMult);
   fs.timerTicks += rate;
+
+  // Run Modifier `mod_fimbulwinter_surge`: spawns an early frost crystal mid-room after 3s
+  if (runMods.earlyFrostCrystal && fs.crystals.length === 0 && fs.timerTicks >= 180) {
+    spawnFrostCrystal(state);
+  }
+
+  // Run Modifier `mod_blizzard_rush`: periodically spawns roaming frost hazard zones during combat
+  if (runMods.roamingFrostZones && state.tick > 0 && state.tick % 210 === 90) {
+    const p = state.player;
+    const ang = nextRange(state, 0, Math.PI * 2);
+    const dist = nextRange(state, 46, 92);
+    const safe = findNearestWalkablePos(
+      state.map,
+      p.x + Math.cos(ang) * dist,
+      p.y + Math.sin(ang) * dist,
+    );
+    spawnEnemyHazard(state, {
+      kind: 'spore',
+      x: safe.x,
+      y: safe.y,
+      radius: 28,
+      damage: 7 + state.act * 2,
+      lifeTicks: 220,
+      tickInterval: 24,
+      warmupTicks: 30,
+      color: '#72efdd',
+      sourceDefId: 'blizzard_zone',
+    });
+  }
 
   // Early warning at 75% of threshold
   if (!fs.warningShown && fs.timerTicks >= fs.thresholdTicks * 0.75) {

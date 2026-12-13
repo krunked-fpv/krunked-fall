@@ -13,6 +13,7 @@
 
 import {
   AMMO_NAMES,
+  type BossId,
   type ControllerStatus,
   type HubPanel,
   type OutcastId,
@@ -23,8 +24,8 @@ import {
 } from '../contracts/index.js';
 import type { GamepadGlyphSet } from '../input/index.js';
 import {
+  ALL_TRIALS,
   BOSSES,
-  CHALLENGES,
   ENEMIES,
   HUB_LOKI_DIALOGUES,
   INTRO_LORE_LINES,
@@ -59,6 +60,47 @@ const TIER_COLORS: readonly string[] = [
   '#ff9c2a',
   '#ff3d5e',
 ];
+
+const MEMORY_ARCHIVE_ENTRIES: Readonly<
+  Record<BossId, { title: string; actLabel: string; lore: string; color: string }>
+> = {
+  fenrir: {
+    title: 'FENRIR REACTOR SHARD',
+    actLabel: 'ACT I · DARK CITY',
+    lore: 'Telemetry from the breached bunker core: the beast chewed straight through Gleipnir titanium cables and drank the coolant isotopes whole.',
+    color: '#9ef01a',
+  },
+  skadi: {
+    title: 'FROST CROWN ECHO',
+    actLabel: 'ACT I · JOTUNHEIM',
+    lore: 'Carved glacial runes record the first Fimbulwinter spire ignition—Skadi tuned every blizzard relay to shatter mortal shields in seconds.',
+    color: '#48cae4',
+  },
+  loki_body: {
+    title: 'CHASSIS CORE LOG',
+    actLabel: 'ACT II · LOST TEMPLE',
+    lore: 'A headless cyber-frame still obeying corrupted war-protocols. "Put my crown back on that torso," Loki mutters, "and I promise zero backstabs."',
+    color: '#c77dff',
+  },
+  hel: {
+    title: 'HELHEIM GATE SIGIL',
+    actLabel: 'ACT II · HELHEIM',
+    lore: 'The cipher key to the underworld clone vaults. Every Outcast printed in Three-Rock carries a faint resonance signature from Hel’s necropolis.',
+    color: '#ff4d8d',
+  },
+  surtur: {
+    title: 'MUSPEL EMBER CODEX',
+    actLabel: 'ACT III · MUSPELHEIM',
+    lore: 'A scorched black-box tablet pulled from Surtur’s smelter sword. The fire giant forged the sky-splitter relays that ignited the Nine Realms.',
+    color: '#ff7b24',
+  },
+  krunked: {
+    title: 'MONOLITH SHARD',
+    actLabel: 'ACT III · CITADEL',
+    lore: 'Final encrypted fragment from the Fallen All-Father’s throne. The Bifrost Loop never ended—it merely reset the board for stronger Outcasts.',
+    color: '#ffd257',
+  },
+};
 
 function stripBrackets(raw: string): string {
   const t = raw.trim();
@@ -180,6 +222,7 @@ export class HubUi {
   // Local modal UI states (preserved across re-renders)
   private selectedLokiTopic = HUB_LOKI_DIALOGUES[0]?.id ?? 'who_am_i';
   private selectedSkillNodeId = 'skill_fortitude';
+  private previewSkinId: SkinId | null = null;
   private weaponSearch = '';
   private weaponTierFilter = 'all';
   private weaponAmmoFilter = 'all';
@@ -259,6 +302,7 @@ export class HubUi {
       this.lastHudSig = '';
       this.lastModalSig = '';
       this.lastOpenPanel = 'none';
+      this.previewSkinId = null;
       this.insideBackdropDown = false;
       this.jotunnPreviewCanvas = null;
       this.jotunnPreviewFrame = -1;
@@ -323,6 +367,7 @@ export class HubUi {
         this.modalBackdrop.innerHTML = '';
         this.lastModalSig = '';
         this.lastOpenPanel = 'none';
+        this.previewSkinId = null;
         this.jotunnPreviewCanvas = null;
         this.jotunnPreviewFrame = -1;
         this.lokiCanvas = null;
@@ -345,7 +390,7 @@ export class HubUi {
         const outcast = getOutcastDef(p.outcastId);
         drawSpriteToCanvas(this.jotunnPreviewCanvas, outcast.spriteKey, {
           frameIndex: animFrame,
-          skinId: p.skinId,
+          skinId: this.previewSkinId ?? p.skinId,
           padding: 4,
         });
       }
@@ -580,7 +625,7 @@ export class HubUi {
         icon: 'challenges',
         label: 'TRIALS',
         keyHint: showDigitHints ? '7' : undefined,
-        badge: `${save.completedChallenges.length}/${CHALLENGES.length}`,
+        badge: `${save.completedChallenges.length}/${ALL_TRIALS.length}`,
         extraClass: state.hubPanel === 'challenges' ? 'active' : '',
         testId: 'hub-dock-challenges',
         action: () => this.cb.onOpenPanel('challenges'),
@@ -641,10 +686,12 @@ export class HubUi {
       ranksSig,
       state.activeModifiers.join(','),
       save.unlockedSkins.join(','),
+      (save.unlockedMemoryFragments ?? []).join(','),
       save.discoveredWeapons.length,
       save.discoveredEnemies.length,
       save.defeatedBosses.join(','),
       save.completedChallenges.join(','),
+      this.previewSkinId ?? '',
       this.selectedLokiTopic,
       this.selectedSkillNodeId,
       this.weaponSearch,
@@ -728,7 +775,7 @@ export class HubUi {
       },
       challenges: {
         title: 'TRIALS',
-        sub: `${save.completedChallenges.length} / ${CHALLENGES.length} TRIALS COMPLETED`,
+        sub: `${save.completedChallenges.length} / ${ALL_TRIALS.length} CAMPAIGN & MASTERY TRIALS COMPLETED`,
         panelClass: 'kf-panel-gold',
         badgeClass: 'gold',
         icon: 'challenges',
@@ -830,7 +877,7 @@ export class HubUi {
 
     switch (panelKey) {
       case 'loki':
-        this.buildLokiBody(body, state);
+        this.buildLokiBody(body, state, save);
         break;
       case 'jotunn_matic':
         this.buildJotunnMaticBody(body, state, save);
@@ -860,20 +907,36 @@ export class HubUi {
   // 1. LOKI'S HEAD
   // ==========================================================================
 
-  private buildLokiBody(body: HTMLElement, state: SimState): void {
+  private buildLokiBody(body: HTMLElement, state: SimState, save: SaveData): void {
     const layout = document.createElement('div');
     layout.className = 'kf-loki-layout';
 
     const topicsCol = document.createElement('div');
     topicsCol.className = 'kf-loki-topics';
 
-    const allTopics: Array<{ id: string; prompt: string; lines: readonly string[]; isLore?: boolean }> = [
+    const unlockedMem = new Set<BossId>(
+      save.unlockedMemoryFragments ?? save.defeatedBosses ?? [],
+    );
+
+    const allTopics: Array<{
+      id: string;
+      prompt: string;
+      lines: readonly string[];
+      isLore?: boolean;
+      isMemoryArchive?: boolean;
+    }> = [
       ...HUB_LOKI_DIALOGUES,
       {
         id: 'intro_lore',
         prompt: 'CHRONICLE: HOW RAGNAROK BEGAN',
         lines: INTRO_LORE_LINES,
         isLore: true,
+      },
+      {
+        id: 'memory_archive',
+        prompt: `MEMORY FRAGMENTS ARCHIVE (${unlockedMem.size}/${BOSSES.length})`,
+        lines: [],
+        isMemoryArchive: true,
       },
     ];
 
@@ -934,16 +997,66 @@ export class HubUi {
     portraitRow.append(tank, speakerInfo);
     speechCol.appendChild(portraitRow);
 
-    activeTopic.lines.forEach((line, idx) => {
-      const p = document.createElement('div');
-      p.className = 'kf-loki-line';
-      if (activeTopic.isLore) {
-        p.innerHTML = `<span style="font-family:var(--kf-font);font-size:10px;color:var(--kf-emerald);margin-right:8px;opacity:0.8;">[${String(idx + 1).padStart(2, '0')}]</span>${line}`;
-      } else {
-        p.textContent = `"${line}"`;
+    if (activeTopic.isMemoryArchive) {
+      const memCount = unlockedMem.size;
+      const perkBanner = document.createElement('div');
+      perkBanner.className = 'kf-memory-perk-banner';
+      perkBanner.dataset.testid = 'loki-memory-archive';
+      perkBanner.innerHTML = `
+        <div>
+          <strong style="font-family:var(--kf-font-display);font-size:12px;color:var(--kf-amber);letter-spacing:0.1em;">RECOVERED BOSS MEMORY ARCHIVE</strong>
+          <div style="font-size:11px;color:var(--kf-text-dim);margin-top:2px;">Each recovered Boss Memory Fragment permanently boosts all runs.</div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <span class="kf-pill kf-pill-gold">${memCount}/${BOSSES.length} SHARDS</span>
+          <span class="kf-pill kf-pill-emerald">+${memCount * 2}% GOLD</span>
+          <span class="kf-pill kf-pill-cyan">+${memCount}% CRIT</span>
+        </div>
+      `;
+      speechCol.appendChild(perkBanner);
+
+      const memGrid = document.createElement('div');
+      memGrid.className = 'kf-memory-grid';
+      for (const boss of BOSSES) {
+        const entry = MEMORY_ARCHIVE_ENTRIES[boss.id];
+        const unlocked = unlockedMem.has(boss.id);
+        const portrait = getBossPortraitUrl(boss.spritePhase1Key, 40);
+        const card = document.createElement('div');
+        card.className = `kf-memory-card${unlocked ? ' unlocked' : ' locked'}`;
+        card.dataset.testid = `memory-fragment-${boss.id}`;
+        card.style.borderLeftColor = unlocked ? entry.color : 'rgba(120, 145, 175, 0.35)';
+        card.innerHTML = `
+          <div style="display:flex;align-items:center;gap:8px;">
+            <div class="kf-memory-portrait" style="border-color:${unlocked ? entry.color : 'rgba(120,145,175,0.3)'};">
+              ${portrait ? `<img class="kf-pixel-img" src="${portrait}" width="32" height="32" alt="${boss.phase1Name}">` : svgIcon('skull', 16)}
+            </div>
+            <div style="min-width:0;flex:1;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
+                <strong style="font-family:var(--kf-font-display);font-size:11.5px;color:${unlocked ? entry.color : 'var(--kf-text-muted)'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${entry.title}</strong>
+                <span class="kf-pill ${unlocked ? 'kf-pill-gold' : ''}" style="font-size:8.5px;padding:1px 5px;">${unlocked ? 'RECOVERED' : 'LOCKED'}</span>
+              </div>
+              <div style="font-size:9.5px;color:var(--kf-text-muted);letter-spacing:0.06em;">${entry.actLabel}</div>
+            </div>
+          </div>
+          <div style="font-size:11px;color:${unlocked ? 'var(--kf-text-dim)' : 'var(--kf-text-muted)'};line-height:1.35;">
+            ${unlocked ? entry.lore : `Slay ${boss.phase1Name} in Act ${boss.act} to decrypt this memory fragment.`}
+          </div>
+        `;
+        memGrid.appendChild(card);
       }
-      speechCol.appendChild(p);
-    });
+      speechCol.appendChild(memGrid);
+    } else {
+      activeTopic.lines.forEach((line, idx) => {
+        const p = document.createElement('div');
+        p.className = 'kf-loki-line';
+        if (activeTopic.isLore) {
+          p.innerHTML = `<span style="font-family:var(--kf-font);font-size:10px;color:var(--kf-emerald);margin-right:8px;opacity:0.8;">[${String(idx + 1).padStart(2, '0')}]</span>${line}`;
+        } else {
+          p.textContent = `"${line}"`;
+        }
+        speechCol.appendChild(p);
+      });
+    }
 
     layout.append(topicsCol, speechCol);
     body.appendChild(layout);
@@ -955,7 +1068,14 @@ export class HubUi {
 
   private buildJotunnMaticBody(body: HTMLElement, state: SimState, save: SaveData): void {
     const selected = getOutcastDef(state.player.outcastId);
-    const activeSkin = getSkinDef(state.player.skinId);
+    const equippedSkin = getSkinDef(state.player.skinId);
+    if (this.previewSkinId && save.unlockedSkins.includes(this.previewSkinId)) {
+      this.previewSkinId = null;
+    }
+    const activeSkin = getSkinDef(this.previewSkinId ?? equippedSkin.id);
+    const isPreviewingLocked = Boolean(
+      this.previewSkinId && !save.unlockedSkins.includes(this.previewSkinId),
+    );
     const primaryWep = getWeaponDef(selected.startingWeaponUniqueId);
     const secondaryWep =
       selected.secondaryWeaponUniqueId !== undefined
@@ -975,7 +1095,7 @@ export class HubUi {
 
       const thumbUrl = getOutcastPortraitUrl(
         oc.id,
-        isSelected ? activeSkin.id : 'original',
+        isSelected ? equippedSkin.id : 'original',
         42,
       );
       card.innerHTML = `
@@ -992,6 +1112,7 @@ export class HubUi {
         </div>
       `;
       card.addEventListener('click', () => {
+        this.previewSkinId = null;
         this.playConfirm();
         this.cb.onSelectOutcast(oc.id);
       });
@@ -1054,16 +1175,22 @@ export class HubUi {
 
       <div class="kf-outcast-kit-grid">
         <div class="kf-kit-box">
-          <div style="display:flex;align-items:center;gap:5px;font-family:var(--kf-font-display);font-size:11px;color:var(--kf-cyan);font-weight:800;letter-spacing:0.08em;">
-            ${svgIcon('bolt', 13)} ABILITY · ${selected.abilityName}
+          <div style="display:flex;align-items:center;gap:4px;font-family:var(--kf-font-display);font-size:10px;color:var(--kf-cyan);font-weight:800;letter-spacing:0.06em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+            ${svgIcon('bolt', 12)} ${selected.abilityName}
           </div>
-          <div style="font-size:11.5px;color:var(--kf-text-dim);line-height:1.4;">${selected.abilityDesc}</div>
+          <div style="font-size:10.5px;color:var(--kf-text-dim);line-height:1.3;">${selected.abilityDesc}</div>
         </div>
         <div class="kf-kit-box power">
-          <div style="display:flex;align-items:center;gap:5px;font-family:var(--kf-font-display);font-size:11px;color:var(--kf-amber);font-weight:800;letter-spacing:0.08em;">
-            ${svgIcon('flame', 13)} POWER · ${selected.powerName}
+          <div style="display:flex;align-items:center;gap:4px;font-family:var(--kf-font-display);font-size:10px;color:var(--kf-amber);font-weight:800;letter-spacing:0.06em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+            ${svgIcon('flame', 12)} ${selected.powerName}
           </div>
-          <div style="font-size:11.5px;color:var(--kf-text-dim);line-height:1.4;">${selected.powerDesc}</div>
+          <div style="font-size:10.5px;color:var(--kf-text-dim);line-height:1.3;">${selected.powerDesc}</div>
+        </div>
+        <div class="kf-kit-box passive" data-testid="outcast-passive-box">
+          <div style="display:flex;align-items:center;gap:4px;font-family:var(--kf-font-display);font-size:10px;color:var(--kf-emerald);font-weight:800;letter-spacing:0.06em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+            ${svgIcon('spark', 12)} PASSIVE · ${selected.passiveName}
+          </div>
+          <div style="font-size:10.5px;color:var(--kf-text-dim);line-height:1.3;">${selected.passiveDesc}</div>
         </div>
       </div>
     `;
@@ -1077,13 +1204,13 @@ export class HubUi {
       : activeSkin.id === 'original'
         ? selected.accentColor
         : activeSkin.paletteSwap[0];
-    const borderCol = isSlayer ? '#ff2a85' : glowColor;
+    const borderCol = isPreviewingLocked ? '#ff9c2a' : isSlayer ? '#ff2a85' : glowColor;
 
     const previewHeader = document.createElement('div');
     previewHeader.className = 'kf-outcast-preview-header';
     previewHeader.innerHTML = `
-      <span style="font-family:var(--kf-font-display);font-size:10px;letter-spacing:0.14em;color:var(--kf-text-dim);font-weight:800;">CRYO CHAMBER 4×</span>
-      <span class="kf-pill" style="font-size:9.5px;padding:1px 6px;border-color:${borderCol};color:${isSlayer ? '#ff2a85' : glowColor};">${activeSkin.name}</span>
+      <span style="font-family:var(--kf-font-display);font-size:10px;letter-spacing:0.12em;color:${isPreviewingLocked ? 'var(--kf-amber)' : 'var(--kf-text-dim)'};font-weight:800;">${isPreviewingLocked ? 'PREVIEW ONLY' : 'CRYO CHAMBER 4×'}</span>
+      <span class="kf-pill" data-testid="jotunn-preview-status" style="font-size:9px;padding:1px 6px;border-color:${borderCol};color:${isPreviewingLocked ? '#ffd257' : isSlayer ? '#ff2a85' : glowColor};">${isPreviewingLocked ? `🔒 ${activeSkin.name}` : activeSkin.name}</span>
     `;
 
     const stage = document.createElement('div');
@@ -1110,8 +1237,8 @@ export class HubUi {
         <span class="kf-swatch" style="background:${activeSkin.paletteSwap[1]};"></span>
         <span class="kf-swatch" style="background:${activeSkin.paletteSwap[2]};"></span>
       </div>
-      <div style="font-size:10px;color:${isSlayer ? '#00ff9f' : 'var(--kf-text-dim)'};text-align:center;line-height:1.3;">
-        ${activeSkin.unlockCondition}
+      <div data-testid="jotunn-preview-unlock" style="font-size:10px;color:${isPreviewingLocked ? '#ffd257' : isSlayer ? '#00ff9f' : 'var(--kf-text-dim)'};text-align:center;line-height:1.3;">
+        ${isPreviewingLocked ? `LOCKED: ${activeSkin.unlockCondition}` : activeSkin.unlockCondition}
       </div>
     `;
 
@@ -1127,11 +1254,11 @@ export class HubUi {
       padding: 4,
     });
 
-    // Skins Section
+    // Skins Section (Strict Unlock Gate: locked skins are Preview-Only!)
     const skinHeader = document.createElement('div');
     skinHeader.className = 'kf-skin-header';
     skinHeader.innerHTML = `
-      <strong style="font-family:var(--kf-font-display);font-size:13px;color:var(--kf-amber);letter-spacing:0.12em;">ARMOR SKINS (${SKINS.length} TOTAL · LIVE SWAP)</strong>
+      <strong style="font-family:var(--kf-font-display);font-size:13px;color:var(--kf-amber);letter-spacing:0.12em;">ARMOR SKINS (${SKINS.length} TOTAL · UNLOCK TO EQUIP)</strong>
       <span class="kf-pill kf-pill-gold">EARNED ${save.unlockedSkins.length}/${SKINS.length}</span>
     `;
 
@@ -1140,26 +1267,35 @@ export class HubUi {
 
     for (const sk of SKINS) {
       const earned = save.unlockedSkins.includes(sk.id);
-      const isSelected = state.player.skinId === sk.id;
+      const isSelected = state.player.skinId === sk.id && earned;
+      const isPreviewing = this.previewSkinId === sk.id && !earned;
       const card = document.createElement('button');
       card.type = 'button';
-      card.className = `kf-skin-card${isSelected ? ' selected' : ''}`;
+      card.className = `kf-skin-card${isSelected ? ' selected' : isPreviewing ? ' previewing' : ''}${earned ? '' : ' locked'}`;
       card.dataset.testid = `skin-card-${sk.id}`;
-      card.title = sk.unlockCondition;
+      card.dataset.skinLocked = earned ? 'false' : 'true';
+      card.title = earned ? `Equip ${sk.name}` : `LOCKED (Preview Only) — ${sk.unlockCondition}`;
       card.innerHTML = `
         <div class="kf-swatch-row">
           <span class="kf-swatch" style="background:${sk.paletteSwap[0]};"></span>
           <span class="kf-swatch" style="background:${sk.paletteSwap[1]};"></span>
           <span class="kf-swatch" style="background:${sk.paletteSwap[2]};"></span>
         </div>
-        <div style="font-family:var(--kf-font-display);font-size:11.5px;font-weight:800;letter-spacing:0.06em;color:${sk.id === 'krunkedslayer' ? '#ff2a85' : '#fff'};">${sk.name}</div>
-        <div style="font-family:var(--kf-font);font-size:9.5px;color:${isSelected ? 'var(--kf-emerald)' : earned ? 'var(--kf-cyan)' : 'var(--kf-text-muted)'};">
-          ${isSelected ? '● EQUIPPED' : earned ? 'UNLOCKED' : 'PREVIEW'}
+        <div style="font-family:var(--kf-font-display);font-size:11.5px;font-weight:800;letter-spacing:0.06em;color:${sk.id === 'krunkedslayer' ? '#ff2a85' : earned ? '#fff' : 'var(--kf-text-dim)'};">${sk.name}</div>
+        <div style="font-family:var(--kf-font);font-size:9.5px;color:${isSelected ? 'var(--kf-emerald)' : earned ? 'var(--kf-cyan)' : isPreviewing ? 'var(--kf-amber)' : 'var(--kf-text-muted)'};">
+          ${isSelected ? '● EQUIPPED' : earned ? 'UNLOCKED' : isPreviewing ? '◉ PREVIEW ONLY' : 'LOCKED · PREVIEW'}
         </div>
       `;
       card.addEventListener('click', () => {
-        this.cb.onPlayUiClick();
-        this.cb.onSelectSkin(sk.id);
+        if (earned) {
+          this.previewSkinId = null;
+          this.playConfirm();
+          this.cb.onSelectSkin(sk.id);
+        } else {
+          this.cb.onPlayUiClick();
+          this.previewSkinId = sk.id;
+          this.lastModalSig = '';
+        }
       });
       skinGrid.appendChild(card);
     }
@@ -1449,16 +1585,16 @@ export class HubUi {
       topRow.append(titleDiv, toggleBtn);
 
       const desc = document.createElement('div');
-      desc.style.fontSize = '12px';
+      desc.style.fontSize = '11px';
       desc.style.color = 'var(--kf-text-dim)';
-      desc.style.lineHeight = '1.42';
-      desc.textContent = mod.description;
+      desc.style.lineHeight = '1.3';
+      desc.innerHTML = `<strong style="color:var(--kf-amber);letter-spacing:0.04em;">${mod.ruleTwistLabel}:</strong> ${mod.ruleTwistDesc}`;
 
       const pills = document.createElement('div');
       pills.style.display = 'flex';
-      pills.style.flexWrap = 'wrap';
-      pills.style.gap = '6px';
-      pills.style.marginTop = '2px';
+      pills.style.flexWrap = 'nowrap';
+      pills.style.gap = '5px';
+      pills.style.marginTop = 'auto';
       pills.innerHTML = `
         <span class="kf-pill${mod.enemyHpMult > 1 ? ' kf-pill-crimson' : ''}">HP ${mod.enemyHpMult}×</span>
         <span class="kf-pill${mod.enemySpeedMult > 1 ? ' kf-pill-gold' : ''}">SPD ${mod.enemySpeedMult}×</span>
@@ -1813,7 +1949,7 @@ export class HubUi {
 
   private buildChallengesBody(body: HTMLElement, state: SimState, save: SaveData): void {
     const doneCount = save.completedChallenges.length;
-    const totalCount = CHALLENGES.length;
+    const totalCount = ALL_TRIALS.length;
     const overallPct = Math.round((doneCount / Math.max(1, totalCount)) * 100);
 
     const summaryCard = document.createElement('div');
@@ -1821,7 +1957,7 @@ export class HubUi {
     summaryCard.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
         <strong style="font-family:var(--kf-font-display);font-size:13px;letter-spacing:0.1em;color:var(--kf-amber);">
-          ${svgIcon('trophy', 14)} OVERALL CAMPAIGN TRIALS
+          ${svgIcon('trophy', 14)} CAMPAIGN, OUTCAST &amp; WEAPON MASTERY TRIALS
         </strong>
         <span style="font-family:var(--kf-font);font-size:12px;font-weight:800;color:#fff;">${doneCount} / ${totalCount} (${overallPct}%)</span>
       </div>
@@ -1839,9 +1975,13 @@ export class HubUi {
       node: 'compass',
       boss: 'trophy',
       loop: 'loop',
+      outcast_kills: 'clone',
+      weapon_class_kills: 'sword',
+      secret_walls: 'spark',
+      infinite_waves: 'arena',
     };
 
-    for (const chal of CHALLENGES) {
+    for (const chal of ALL_TRIALS) {
       const done = save.completedChallenges.includes(chal.id);
       let progressText = done ? 'COMPLETED' : 'ACTIVE';
       let pct = done ? 100 : 0;
@@ -1856,6 +1996,32 @@ export class HubUi {
         const curLoop = Math.max(save.bestLoop, state.loopCount);
         progressText = `LOOP ${curLoop} / ${chal.targetValue}`;
         pct = Math.min(100, Math.round((curLoop / Math.max(1, chal.targetValue)) * 100));
+      } else if (
+        !done &&
+        chal.targetType === 'outcast_kills' &&
+        chal.outcastId &&
+        typeof chal.targetValue === 'number'
+      ) {
+        const cur = (save.killsByOutcast?.[chal.outcastId] ?? 0);
+        progressText = `${cur} / ${chal.targetValue}`;
+        pct = Math.min(100, Math.round((cur / Math.max(1, chal.targetValue)) * 100));
+      } else if (
+        !done &&
+        chal.targetType === 'weapon_class_kills' &&
+        chal.ammoType !== undefined &&
+        typeof chal.targetValue === 'number'
+      ) {
+        const cur = (save.killsByAmmoType?.[chal.ammoType] ?? 0);
+        progressText = `${cur} / ${chal.targetValue}`;
+        pct = Math.min(100, Math.round((cur / Math.max(1, chal.targetValue)) * 100));
+      } else if (!done && chal.targetType === 'secret_walls' && typeof chal.targetValue === 'number') {
+        const cur = save.secretWallsOpened ?? 0;
+        progressText = `${cur} / ${chal.targetValue}`;
+        pct = Math.min(100, Math.round((cur / Math.max(1, chal.targetValue)) * 100));
+      } else if (!done && chal.targetType === 'infinite_waves' && typeof chal.targetValue === 'number') {
+        const cur = Math.max(save.bestInfiniteWave ?? 0, state.runStats.infiniteWavesCleared ?? 0);
+        progressText = `WAVE ${cur} / ${chal.targetValue}`;
+        pct = Math.min(100, Math.round((cur / Math.max(1, chal.targetValue)) * 100));
       }
 
       const ico = iconForType[chal.targetType] ?? 'star';
