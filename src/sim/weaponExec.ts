@@ -42,7 +42,7 @@ import {
 import { chance, nextRange } from './rng.js';
 import { findNearestWalkablePos } from './tilemap.js';
 
-const NON_EXPLOSIVE_FUEL_PROJ_OBJECTS = new Set<number>([621, 737]);
+const NON_EXPLOSIVE_FUEL_PROJ_OBJECTS = new Set<number>([621, 737, 773, 630]);
 const NON_EXPLOSIVE_FUEL_NAME_RE = /\b(TORCH|FLAMETHROWER|SAW|DRILL|BLADE|KNUCKLES|DRAKE)\b/i;
 
 const MELEE_GRIND_IDS = new Set<number>([1010, 1011, 1012, 1243, 1244]);
@@ -138,10 +138,11 @@ function resolveMineSubKind(def: WeaponDef): MineSubKind {
 export function hasInnateExplosivePayload(
   def: Pick<WeaponDef, 'ammoType' | 'damageType' | 'class' | 'projectileObject' | 'name'>,
 ): boolean {
-  if (def.damageType === 1) return true;
-  if (def.ammoType !== 4 || def.class === 1) return false;
+  if (def.class === 1) return false;
   if (NON_EXPLOSIVE_FUEL_PROJ_OBJECTS.has(def.projectileObject)) return false;
   if (NON_EXPLOSIVE_FUEL_NAME_RE.test(def.name)) return false;
+  if (def.damageType === 1) return true;
+  if (def.ammoType !== 4) return false;
   return true;
 }
 
@@ -457,7 +458,7 @@ function executeMeleeStrike(
     teleportOwner: stats.teleportShot,
     goldDropBonus: stats.goldBullet,
     ragnarokNova: stats.ragnarokNova,
-    selfDamageImmune: stats.selfDamageImmune,
+    selfDamageImmune: true,
     color,
     spriteKey: 'proj_bullet',
   };
@@ -522,7 +523,7 @@ function spawnMeleeShockwaveDiscs(
       teleportOwner: false,
       goldDropBonus: stats.goldBullet,
       ragnarokNova: stats.ragnarokNova,
-      selfDamageImmune: stats.selfDamageImmune,
+      selfDamageImmune: true,
       isSubmunition: true,
       color,
       spriteKey: 'proj_energy',
@@ -754,7 +755,7 @@ function fireSingleVolley(
       strikeScale = stats.projectileScale * (0.9 + 0.45 * chargeRatio);
     } else if (meleeStyle === 'grind') {
       // Scale rapid continuous grind ticks fairly against long-cooldown chain weapons (Chain Axe/Spear)
-      const grindCd = Math.max(3, Math.min(6, Math.round(stats.cooldown)));
+      const grindCd = Math.max(3, Math.min(5, Math.round(stats.burstCooldown || stats.cooldown)));
       const cadenceRatio = stats.cooldown > 12 ? Math.min(1, (grindCd / stats.cooldown) * 1.4) : 1;
       strikeDamage = Math.max(4, stats.damage * cadenceRatio);
       // Forward spark spray for chainsaws & drills
@@ -1426,7 +1427,7 @@ function executeEmergencyGunButtBash(
     teleportOwner: false,
     goldDropBonus: false,
     ragnarokNova: false,
-    selfDamageImmune: false,
+    selfDamageImmune: true,
     color: '#ffbe0b',
     spriteKey: 'proj_bullet',
   };
@@ -1527,12 +1528,15 @@ export function tryFireWeapon(
   } else if (arch === 'slam') {
     computedCooldown = Math.max(14, stats.cooldown * (0.45 + 0.4 * chargeRatio) * outcastCdr);
   } else if (arch === 'grind') {
-    computedCooldown = Math.max(3, Math.min(6, stats.cooldown) * windupMult * outcastCdr);
+    const grindBaseCd = Math.max(3, Math.min(5, stats.burstCooldown || stats.cooldown));
+    const extraBurst = Math.max(0, stats.burstCount - Math.max(1, def.burstCount));
+    const burstRateMult = extraBurst > 0 ? Math.max(0.65, 1 - extraBurst * 0.08) : 1;
+    computedCooldown = Math.max(2, grindBaseCd * windupMult * outcastCdr * burstRateMult);
   }
 
   weapon.cooldownTicks = Math.max(1, Math.round(computedCooldown));
-  weapon.burstRemaining = Math.max(0, stats.burstCount - 1);
-  weapon.burstTicks = stats.burstCooldown;
+  weapon.burstRemaining = arch === 'grind' ? 0 : Math.max(0, stats.burstCount - 1);
+  weapon.burstTicks = arch === 'grind' ? 0 : stats.burstCooldown;
 
   fireSingleVolley(
     state,
@@ -1638,12 +1642,83 @@ export function stepWeapons(
     return true;
   };
 
+  const isMagicLeafFree = p.outcastId === 'gunilla' && p.powerActiveTicks > 0;
+  let offhandLive = false;
+  if (isDualWielding && offhandWeapon && offhandWeapon.overheatedLockTicks <= 0) {
+    const offDef = getWeaponDef(offhandWeapon.uniqueId);
+    const offStats = computeEffectiveWeaponStats(offDef, offhandWeapon.mods, offhandWeapon.golden, state.skillRanks);
+    offhandLive =
+      offDef.ammoType === 0 ||
+      isMagicLeafFree ||
+      offhandWeapon.burstRemaining > 0 ||
+      p.ammo[offDef.ammoType] >= offStats.ammoCost;
+  }
+
+  const spawnSlamParryBrace = (
+    def: WeaponDef,
+    stats: EffectiveWeaponStats,
+  ): void => {
+    if (!reserveProjectileSlot(state, 'critical')) return;
+    const cosP = Math.cos(p.aimAngle);
+    const sinP = Math.sin(p.aimAngle);
+    state.projectiles.push({
+      id: state.nextEntityId++,
+      owner: 'player',
+      weaponUniqueId: def.uniqueId,
+      x: p.x + cosP * 14,
+      y: p.y + sinP * 14,
+      prevX: p.x + cosP * 14,
+      prevY: p.y + sinP * 14,
+      vx: cosP * 1.2,
+      vy: sinP * 1.2,
+      radius: 22,
+      damage: 0,
+      damageType: 3,
+      speed: 1.2,
+      lifeTicks: 6,
+      maxLifeTicks: 6,
+      scale: stats.projectileScale,
+      bouncesLeft: 0,
+      pierceLeft: 0,
+      heatseekingRate: stats.heatseekingRate,
+      isMelee: true,
+      meleeArc: 1.9,
+      meleeAngle: p.aimAngle,
+      meleeStyle: 'cleave',
+      meleeReflectBounceAdd: stats.meleeReflectBounceAdd,
+      meleeReflectSpeedMult: stats.meleeReflectSpeedMult,
+      canReflect: true,
+      burnTier: 0,
+      freezeTier: 0,
+      acidTier: 0,
+      explosiveTier: 0,
+      radioactiveTier: 0,
+      lightningTier: 0,
+      lifestealChance: 0,
+      chainJump: false,
+      chainJumpCount: 0,
+      ethereal: false,
+      teleportOwner: false,
+      goldDropBonus: false,
+      ragnarokNova: false,
+      selfDamageImmune: true,
+      color: '#7ef9ff',
+      spriteKey: 'proj_bullet',
+    });
+  };
+
   if (activeWeapon) {
     const activeDef = getWeaponDef(activeWeapon.uniqueId);
     const activeArch = resolveWeaponArchetype(activeDef);
     const isChargeWeapon = isChargeReleaseArchetype(activeArch);
 
     updateWeaponTimers(state, activeWeapon, wantsFire, input.reloadOrVentPressed);
+
+    // Continuous hold-to-grind weapons halt immediately upon trigger release
+    if (activeArch === 'grind' && !wantsFire && activeWeapon.burstRemaining > 0) {
+      activeWeapon.burstRemaining = 0;
+      activeWeapon.burstTicks = 0;
+    }
 
     // Execute queued staggered melee combo echoes (Scythe x4, Fork x3, Spoon x3, multishot melee!)
     stepPendingMeleeEchoes(state, activeWeapon, p.aimAngle, input.aimWorldX, input.aimWorldY);
@@ -1663,6 +1738,11 @@ export function stepWeapons(
       }
     }
 
+    const canMirrorDualWield =
+      activeDef.ammoType === 0 ||
+      isMagicLeafFree ||
+      p.ammo[activeDef.ammoType] >= activeStats.ammoCost;
+
     // Hold-to-charge & Release-to-fire path (PROTON BOW & Charge-Slam Warhammers/Meteor)
     if (isChargeWeapon) {
       if (wantsFire && activeWeapon.overheatedLockTicks <= 0 && activeWeapon.cooldownTicks <= 0) {
@@ -1676,53 +1756,7 @@ export function stepWeapons(
         // Reflecting Charge-Slam weapons raise a responsive defensive parry-brace on press
         // so players can still reflect point-blank incoming bullets while charging up a slam!
         if (justStartedCharge && activeArch === 'slam' && weaponReflectsProjectiles(activeDef)) {
-          if (reserveProjectileSlot(state, 'critical')) {
-            const cosP = Math.cos(p.aimAngle);
-            const sinP = Math.sin(p.aimAngle);
-            state.projectiles.push({
-              id: state.nextEntityId++,
-              owner: 'player',
-              weaponUniqueId: activeDef.uniqueId,
-              x: p.x + cosP * 14,
-              y: p.y + sinP * 14,
-              prevX: p.x + cosP * 14,
-              prevY: p.y + sinP * 14,
-              vx: cosP * 1.2,
-              vy: sinP * 1.2,
-              radius: 22,
-              damage: 0,
-              damageType: 3,
-              speed: 1.2,
-              lifeTicks: 6,
-              maxLifeTicks: 6,
-              scale: activeStats.projectileScale,
-              bouncesLeft: 0,
-              pierceLeft: 0,
-              heatseekingRate: activeStats.heatseekingRate,
-              isMelee: true,
-              meleeArc: 1.9,
-              meleeAngle: p.aimAngle,
-              meleeStyle: 'cleave',
-              meleeReflectBounceAdd: activeStats.meleeReflectBounceAdd,
-              meleeReflectSpeedMult: activeStats.meleeReflectSpeedMult,
-              canReflect: true,
-              burnTier: 0,
-              freezeTier: 0,
-              acidTier: 0,
-              explosiveTier: 0,
-              radioactiveTier: 0,
-              lightningTier: 0,
-              lifestealChance: 0,
-              chainJump: false,
-              chainJumpCount: 0,
-              ethereal: false,
-              teleportOwner: false,
-              goldDropBonus: false,
-              ragnarokNova: false,
-              color: '#7ef9ff',
-              spriteKey: 'proj_bullet',
-            });
-          }
+          spawnSlamParryBrace(activeDef, activeStats);
         }
       } else if (!wantsFire && activeWeapon.wasFireHeld) {
         const releasedCharge = Math.max(0.15, activeWeapon.chargeRatio ?? 0.15);
@@ -1734,29 +1768,38 @@ export function stepWeapons(
         activeWeapon.chargeRatio = 0;
         activeWeapon.windup = 0;
         if (!firedBurstThisTick) {
-          tryFireWeapon(state, activeWeapon, releaseAim, releaseWorldX, releaseWorldY, {
-            chargeRatio: releasedCharge,
-          });
+          if (
+            tryFireWeapon(state, activeWeapon, releaseAim, releaseWorldX, releaseWorldY, {
+              chargeRatio: releasedCharge,
+              suppressDryBash: offhandLive,
+            }) &&
+            isDualWielding &&
+            !offhandWeapon &&
+            canMirrorDualWield
+          ) {
+            const mirrorFree = activeDef.ammoType === 0 || isMagicLeafFree;
+            if (mirrorFree || p.ammo[activeDef.ammoType] >= activeStats.ammoCost) {
+              if (!mirrorFree && !chance(state, activeStats.ammoSaveChance)) {
+                p.ammo[activeDef.ammoType] = Math.max(0, p.ammo[activeDef.ammoType] - activeStats.ammoCost);
+              }
+              fireSingleVolley(
+                state,
+                activeWeapon,
+                activeDef,
+                activeStats,
+                releaseAim + 0.06,
+                releaseWorldX,
+                releaseWorldY,
+                true,
+                releasedCharge,
+              );
+            }
+          }
         }
       }
     } else if (wantsFire) {
       // Standard / Spin-up / Continuous-grind trigger path
       if (!firedBurstThisTick) {
-        const isMagicLeafFree = p.outcastId === 'gunilla' && p.powerActiveTicks > 0;
-        let offhandLive = false;
-        if (isDualWielding && offhandWeapon && offhandWeapon.overheatedLockTicks <= 0) {
-          const offDef = getWeaponDef(offhandWeapon.uniqueId);
-          const offStats = computeEffectiveWeaponStats(offDef, offhandWeapon.mods, offhandWeapon.golden, state.skillRanks);
-          offhandLive =
-            offDef.ammoType === 0 ||
-            isMagicLeafFree ||
-            offhandWeapon.burstRemaining > 0 ||
-            p.ammo[offDef.ammoType] >= offStats.ammoCost;
-        }
-        const canMirrorDualWield =
-          activeDef.ammoType === 0 ||
-          isMagicLeafFree ||
-          p.ammo[activeDef.ammoType] >= activeStats.ammoCost;
         if (
           tryFireWeapon(state, activeWeapon, p.aimAngle, input.aimWorldX, input.aimWorldY, {
             suppressDryBash: offhandLive,
@@ -1812,31 +1855,81 @@ export function stepWeapons(
   }
 
   if (offhandWeapon) {
+    const offhandDef = getWeaponDef(offhandWeapon.uniqueId);
+    const offhandArch = resolveWeaponArchetype(offhandDef);
+    const offhandIsCharge = isChargeReleaseArchetype(offhandArch);
+
+    // Clear any held-trigger charge latch or pending burst immediately when a weapon is stowed
+    // (or when Dual Wield ends) so swapping back later never fires a stale stored charge.
+    if (!isDualWielding) {
+      offhandWeapon.burstRemaining = 0;
+      offhandWeapon.burstTicks = 0;
+      if (offhandWeapon.wasFireHeld || (offhandWeapon.chargeRatio ?? 0) > 0) {
+        offhandWeapon.wasFireHeld = false;
+        offhandWeapon.chargeRatio = 0;
+        if (offhandIsCharge) {
+          offhandWeapon.windup = 0;
+        }
+      }
+    }
+
     updateWeaponTimers(state, offhandWeapon, isDualWielding && wantsFire, input.reloadOrVentPressed);
     stepPendingMeleeEchoes(state, offhandWeapon, p.aimAngle, input.aimWorldX, input.aimWorldY);
+
     if (isDualWielding) {
+      if (offhandArch === 'grind' && !wantsFire && offhandWeapon.burstRemaining > 0) {
+        offhandWeapon.burstRemaining = 0;
+        offhandWeapon.burstTicks = 0;
+      }
+
       let offhandBurstFiredThisTick = false;
       if (offhandWeapon.burstRemaining > 0 && offhandWeapon.burstTicks <= 0 && offhandWeapon.overheatedLockTicks <= 0) {
-        const def = getWeaponDef(offhandWeapon.uniqueId);
-        const stats = computeEffectiveWeaponStats(def, offhandWeapon.mods, offhandWeapon.golden, state.skillRanks);
-        if (consumeBurstFollowupAmmo(offhandWeapon, def, stats)) {
+        const stats = computeEffectiveWeaponStats(offhandDef, offhandWeapon.mods, offhandWeapon.golden, state.skillRanks);
+        if (consumeBurstFollowupAmmo(offhandWeapon, offhandDef, stats)) {
           offhandWeapon.burstRemaining -= 1;
           offhandWeapon.burstTicks = stats.burstCooldown;
-          fireSingleVolley(state, offhandWeapon, def, stats, p.aimAngle, input.aimWorldX, input.aimWorldY, true);
+          fireSingleVolley(state, offhandWeapon, offhandDef, stats, p.aimAngle, input.aimWorldX, input.aimWorldY, true);
           offhandBurstFiredThisTick = true;
           if (offhandWeapon.burstRemaining === 0 && offhandWeapon.cooldownTicks < stats.burstCooldown) {
             offhandWeapon.cooldownTicks = stats.burstCooldown;
           }
         }
       }
-      if (wantsFire && !offhandBurstFiredThisTick) {
+
+      if (offhandIsCharge) {
+        if (wantsFire && offhandWeapon.overheatedLockTicks <= 0 && offhandWeapon.cooldownTicks <= 0) {
+          const justStartedCharge = !offhandWeapon.wasFireHeld;
+          offhandWeapon.wasFireHeld = true;
+          offhandWeapon.chargeAimAngle = p.aimAngle;
+          offhandWeapon.chargeAimWorldX = input.aimWorldX;
+          offhandWeapon.chargeAimWorldY = input.aimWorldY;
+          p.bufferedInput.fire = 0;
+
+          if (justStartedCharge && offhandArch === 'slam' && weaponReflectsProjectiles(offhandDef)) {
+            const offStats = computeEffectiveWeaponStats(offhandDef, offhandWeapon.mods, offhandWeapon.golden, state.skillRanks);
+            spawnSlamParryBrace(offhandDef, offStats);
+          }
+        } else if (!wantsFire && offhandWeapon.wasFireHeld) {
+          const releasedCharge = Math.max(0.15, offhandWeapon.chargeRatio ?? 0.15);
+          const isNeutralAim = input.aimWorldX === 0 && input.aimWorldY === 0;
+          const releaseAim = isNeutralAim ? (offhandWeapon.chargeAimAngle ?? p.aimAngle) : p.aimAngle;
+          const releaseWorldX = isNeutralAim ? (offhandWeapon.chargeAimWorldX ?? p.x + Math.cos(releaseAim) * 80) : input.aimWorldX;
+          const releaseWorldY = isNeutralAim ? (offhandWeapon.chargeAimWorldY ?? p.y + Math.sin(releaseAim) * 80) : input.aimWorldY;
+          offhandWeapon.wasFireHeld = false;
+          offhandWeapon.chargeRatio = 0;
+          offhandWeapon.windup = 0;
+          if (!offhandBurstFiredThisTick) {
+            tryFireWeapon(state, offhandWeapon, releaseAim, releaseWorldX, releaseWorldY, {
+              isOffhand: true,
+              chargeRatio: releasedCharge,
+            });
+          }
+        }
+      } else if (wantsFire && !offhandBurstFiredThisTick) {
         tryFireWeapon(state, offhandWeapon, p.aimAngle, input.aimWorldX, input.aimWorldY, {
           isOffhand: true,
         });
       }
-    } else if (offhandWeapon.burstRemaining > 0) {
-      offhandWeapon.burstRemaining = 0;
-      offhandWeapon.burstTicks = 0;
     }
   }
 

@@ -231,6 +231,7 @@ describe('Gauntlet Leg 3A — 221-Weapon Archetypes, 4 Melee Subclasses & Compos
     stepSim(sFlame, fireInput(fTarget.x, fTarget.y, true, true));
     const initPlume = sFlame.projectiles.find((p) => p.projKind === 'flame_plume')!;
     expect(initPlume).toBeDefined();
+    expect(initPlume.explosiveTier).toBe(0);
     const r0 = initPlume.radius;
     for (let t = 0; t < 26; t++) {
       stepSim(sFlame, fireInput(fTarget.x, fTarget.y, true, false));
@@ -669,5 +670,209 @@ describe('Gauntlet Leg 3A — 221-Weapon Archetypes, 4 Melee Subclasses & Compos
     };
 
     expect(runReplay(991234)).toBe(runReplay(991234));
+  });
+
+  it('Audit regressions: hashes hazard damage/interval/room, never skips projectiles at 210 cap, gates Gunilla & stowed charge bows, halts grind on release, and prevents melee Flak self-damage', () => {
+    // 1. Replay hash differentiates hazard damage, tickInterval, and roomNodeId
+    const makeHazardState = (damage: number, tickInterval: number, roomNodeId: string): SimState => {
+      const s = makeArena(3090);
+      s.weaponHazards = [
+        {
+          id: 9001,
+          kind: 'fire',
+          x: s.player.x + 40,
+          y: s.player.y,
+          radius: 22,
+          damage,
+          lifeTicks: 60,
+          maxLifeTicks: 120,
+          tickInterval,
+          color: '#ff6d00',
+          roomNodeId,
+        },
+      ];
+      return s;
+    };
+    const hBase = hashSimState(makeHazardState(10, 14, 'act1_canyon'));
+    expect(hashSimState(makeHazardState(26, 14, 'act1_canyon'))).not.toBe(hBase);
+    expect(hashSimState(makeHazardState(10, 7, 'act1_canyon'))).not.toBe(hBase);
+    expect(hashSimState(makeHazardState(10, 14, 'act2_forest'))).not.toBe(hBase);
+
+    // 2. Cluster split at the 210-player-projectile cap never skips surviving projectiles
+    const sCap = makeArena(3091);
+    const capTarget = makeEnemyAt(sCap, sCap.player.x + 80, sCap.player.y, 1000);
+    sCap.enemies = [capTarget];
+    const makePlayerBullet = (id: number, x: number, y: number, vx: number, projKind: 'bullet' | 'cluster' = 'bullet') => ({
+      id,
+      owner: 'player' as const,
+      weaponUniqueId: projKind === 'cluster' ? 1079 : 1015,
+      x,
+      y,
+      prevX: x,
+      prevY: y,
+      vx,
+      vy: 0,
+      radius: 4,
+      damage: 14,
+      damageType: (projKind === 'cluster' ? 1 : 0) as 0 | 1,
+      speed: Math.abs(vx),
+      lifeTicks: 40,
+      maxLifeTicks: 40,
+      scale: 1,
+      bouncesLeft: 0,
+      pierceLeft: 0,
+      heatseekingRate: 0,
+      isMelee: false,
+      projKind,
+      burnTier: 0,
+      freezeTier: 0,
+      acidTier: 0,
+      explosiveTier: projKind === 'cluster' ? 1 : 0,
+      radioactiveTier: 0,
+      lightningTier: 0,
+      lifestealChance: 0,
+      chainJump: false,
+      chainJumpCount: 0,
+      ethereal: false,
+      teleportOwner: false,
+      goldDropBonus: false,
+      ragnarokNova: false,
+      selfDamageImmune: true,
+      color: '#ffbe0b',
+      spriteKey: 'proj_bullet',
+    });
+    // Populate 210 live player projectiles with a cluster rocket at index 10 and probe bullet at index 11
+    for (let i = 0; i < 210; i++) {
+      if (i === 10) {
+        sCap.projectiles.push(makePlayerBullet(5000 + i, capTarget.x - 6, capTarget.y, 10, 'cluster'));
+      } else {
+        sCap.projectiles.push(makePlayerBullet(5000 + i, sCap.player.x - 40, sCap.player.y - 40, 5, 'bullet'));
+      }
+    }
+    const probe = sCap.projectiles[11]!;
+    const probeX0 = probe.x;
+    const probeLife0 = probe.lifeTicks;
+    stepProjectiles(sCap);
+    expect(sCap.projectiles.some((pr) => pr.isSubmunition)).toBe(true);
+    expect(probe.x).toBeGreaterThan(probeX0);
+    expect(probe.lifeTicks).toBe(probeLife0 - 1);
+    expect(sCap.projectiles.length).toBeLessThanOrEqual(MAX_PROJECTILES);
+
+    // 3a. Gunilla offhand respects charge-release gate (secondary Proton Bow does NOT fire on press)
+    const sGunOff = createInitialSimState(3092, 'gunilla');
+    enterNode(sGunOff, 'act1_canyon');
+    sGunOff.roomTransition = null;
+    sGunOff.godMode = true;
+    sGunOff.map = createEmptyTileMap(32, 20, 'canyon', TileKind.Floor);
+    sGunOff.enemies = [];
+    sGunOff.projectiles = [];
+    sGunOff.player.x = tileToWorldCenter(8, sGunOff.map.tileSize);
+    sGunOff.player.y = tileToWorldCenter(10, sGunOff.map.tileSize);
+    sGunOff.player.ammo = [0, 999, 999, 999, 999, 999];
+    sGunOff.player.maxAmmo = [0, 999, 999, 999, 999, 999];
+    equipWeaponByUniqueId(sGunOff, 1015, 0); // Primary: PISTOL
+    equipWeaponByUniqueId(sGunOff, 1235, 1); // Offhand: PROTON BOW
+    sGunOff.player.abilityActiveTicks = 180; // Dual Wield active
+    const aimX = sGunOff.player.x + 140;
+    const aimY = sGunOff.player.y;
+    for (let t = 0; t < 20; t++) {
+      stepSim(sGunOff, fireInput(aimX, aimY, true, t === 0));
+    }
+    expect(sGunOff.projectiles.some((pr) => pr.weaponUniqueId === 1235)).toBe(false);
+    expect(sGunOff.player.weapons[1]!.chargeRatio ?? 0).toBeGreaterThan(0.25);
+    stepSim(sGunOff, fireInput(aimX, aimY, false, false));
+    expect(sGunOff.projectiles.some((pr) => pr.weaponUniqueId === 1235)).toBe(true);
+
+    // 3b. Gunilla empty-offhand mirrors active charge-release shot cleanly on release
+    const sGunSolo = createInitialSimState(3093, 'gunilla');
+    enterNode(sGunSolo, 'act1_canyon');
+    sGunSolo.roomTransition = null;
+    sGunSolo.godMode = true;
+    sGunSolo.map = createEmptyTileMap(32, 20, 'canyon', TileKind.Floor);
+    sGunSolo.enemies = [];
+    sGunSolo.projectiles = [];
+    sGunSolo.player.x = tileToWorldCenter(8, sGunSolo.map.tileSize);
+    sGunSolo.player.y = tileToWorldCenter(10, sGunSolo.map.tileSize);
+    sGunSolo.player.ammo = [0, 999, 999, 999, 999, 999];
+    sGunSolo.player.maxAmmo = [0, 999, 999, 999, 999, 999];
+    equipWeaponByUniqueId(sGunSolo, 1235, 0); // Primary: PROTON BOW
+    sGunSolo.player.weapons[1] = null;
+    sGunSolo.player.abilityActiveTicks = 180;
+    for (let t = 0; t < 30; t++) {
+      stepSim(sGunSolo, fireInput(sGunSolo.player.x + 140, sGunSolo.player.y, true, t === 0));
+    }
+    expect(sGunSolo.player.shotsFired).toBe(0);
+    stepSim(sGunSolo, fireInput(sGunSolo.player.x + 140, sGunSolo.player.y, false, false));
+    expect(sGunSolo.projectiles.filter((pr) => pr.weaponUniqueId === 1235)).toHaveLength(2);
+
+    // 4. Stowing a charged Proton Bow clears held-trigger latch (no ghost shot upon swapping back)
+    const sStow = makeArena(3094);
+    equipWeaponByUniqueId(sStow, 1235, 0); // PROTON BOW
+    equipWeaponByUniqueId(sStow, 1015, 1); // PISTOL
+    for (let t = 0; t < 20; t++) {
+      stepSim(sStow, fireInput(sStow.player.x + 120, sStow.player.y, true, t === 0));
+    }
+    expect(sStow.player.shotsFired).toBe(0);
+    // Swap away on release
+    stepSim(sStow, {
+      ...createNeutralInput(),
+      aimWorldX: sStow.player.x + 120,
+      aimWorldY: sStow.player.y,
+      swapWeaponPressed: true,
+    });
+    expect(sStow.player.activeSlot).toBe(1);
+    expect(sStow.player.weapons[0].wasFireHeld).toBe(false);
+    expect(sStow.player.weapons[0].chargeRatio).toBe(0);
+    for (let t = 0; t < 12; t++) {
+      stepSim(sStow, createNeutralInput());
+    }
+    // Swap back without pressing fire -> must NOT fire stored shot!
+    stepSim(sStow, { ...createNeutralInput(), swapWeaponPressed: true });
+    for (let t = 0; t < 6; t++) {
+      stepSim(sStow, createNeutralInput());
+    }
+    expect(sStow.player.activeSlot).toBe(0);
+    expect(sStow.player.shotsFired).toBe(0);
+
+    // 5. All 5 grind weapons stop immediately upon trigger release (1-tick tap emits exactly 1 volley)
+    for (const uid of [1010, 1011, 1012, 1243, 1244]) {
+      const sGrindTap = makeArena(3100 + uid);
+      equipWeaponByUniqueId(sGrindTap, uid, 0);
+      stepSim(sGrindTap, fireInput(sGrindTap.player.x + 40, sGrindTap.player.y, true, true));
+      for (let t = 0; t < 25; t++) {
+        stepSim(sGrindTap, fireInput(sGrindTap.player.x + 40, sGrindTap.player.y, false, false));
+      }
+      expect(sGrindTap.player.shotsFired, `Grind weapon #${uid} emitted trailing bursts after release`).toBe(1);
+    }
+
+    // 6. Flak Rune / Frag Rune on melee Warhammer never self-damages the wielder in real combat
+    for (const modId of ['rune_flak', 'mod_fragrune', 'rune_ragnarok']) {
+      const sMeleeBlast = makeArena(3110 + modId.length);
+      sMeleeBlast.godMode = false;
+      sMeleeBlast.player.iframes = 0;
+      equipWeaponByUniqueId(sMeleeBlast, 1229, 0); // WARHAMMER
+      attachModToWeapon(sMeleeBlast, modId, 0, false);
+      const dummy = makeEnemyAt(sMeleeBlast, sMeleeBlast.player.x + 26, sMeleeBlast.player.y, 10000, 'training_dummy');
+      sMeleeBlast.enemies = [dummy];
+      const hpStart = sMeleeBlast.player.hp;
+      for (let cycle = 0; cycle < 18; cycle++) {
+        for (let hold = 0; hold < 12; hold++) {
+          dummy.x = sMeleeBlast.player.x + 26;
+          dummy.y = sMeleeBlast.player.y;
+          dummy.vx = 0;
+          dummy.vy = 0;
+          stepSim(sMeleeBlast, fireInput(dummy.x, dummy.y, true, hold === 0));
+        }
+        for (let rest = 0; rest < 8; rest++) {
+          dummy.x = sMeleeBlast.player.x + 26;
+          dummy.y = sMeleeBlast.player.y;
+          dummy.vx = 0;
+          dummy.vy = 0;
+          stepSim(sMeleeBlast, fireInput(dummy.x, dummy.y, false, false));
+        }
+      }
+      expect(dummy.hp, `Warhammer + ${modId} should damage dummy`).toBeLessThan(9500);
+      expect(sMeleeBlast.player.hp, `Warhammer + ${modId} dealt melee self-damage`).toBe(hpStart);
+    }
   });
 });

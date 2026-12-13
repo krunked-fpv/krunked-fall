@@ -77,42 +77,60 @@ export const MAX_WEAPON_WARPS = 16;
 export function reserveProjectileSlot(
   state: SimState,
   priority: 'critical' | 'enemy' | 'player',
+  excludeProj?: ProjectileState,
 ): boolean {
   const projs = state.projectiles;
+
+  const findDeadIdx = (): number => {
+    for (let i = 0; i < projs.length; i++) {
+      if (projs[i].lifeTicks <= 0 && projs[i] !== excludeProj) return i;
+    }
+    return -1;
+  };
+
+  const evictAt = (idx: number): boolean => {
+    if (idx < 0 || idx >= projs.length) return false;
+    const [evicted] = projs.splice(idx, 1);
+    if (evicted) evicted.lifeTicks = 0;
+    return true;
+  };
+
   if (priority === 'critical' || priority === 'enemy') {
     if (projs.length < MAX_PROJECTILES) return true;
-    const evictIdx = projs.findIndex((pr) => pr.owner === 'player' && !pr.isMelee);
-    if (evictIdx >= 0) {
-      projs.splice(evictIdx, 1);
-      return true;
-    }
+    const deadIdx = findDeadIdx();
+    if (deadIdx >= 0) return evictAt(deadIdx);
+    const evictIdx = projs.findIndex(
+      (pr) => pr.owner === 'player' && !pr.isMelee && pr !== excludeProj,
+    );
+    if (evictIdx >= 0) return evictAt(evictIdx);
     return false;
   }
 
-  // priority === 'player': cap non-melee player bullets at MAX_PLAYER_RANGED_PROJECTILES
-  // (recycling oldest player bullet) so >= 90 slots stay open for enemy/boss/frost shots.
-  let playerRangedCount = 0;
-  let oldestPlayerIdx = -1;
+  // priority === 'player': cap live non-melee player bullets at MAX_PLAYER_RANGED_PROJECTILES
+  // (recycling dead slots first, then oldest live player bullet) so >= 90 slots stay open
+  // for enemy/boss/frost shots.
+  let livePlayerRangedCount = 0;
+  let oldestLivePlayerIdx = -1;
   for (let i = 0; i < projs.length; i++) {
     const pr = projs[i];
-    if (pr.owner === 'player' && !pr.isMelee) {
-      if (oldestPlayerIdx < 0) oldestPlayerIdx = i;
-      playerRangedCount += 1;
+    if (pr.owner === 'player' && !pr.isMelee && pr.lifeTicks > 0) {
+      if (oldestLivePlayerIdx < 0 && pr !== excludeProj) oldestLivePlayerIdx = i;
+      livePlayerRangedCount += 1;
     }
   }
-  if (playerRangedCount >= MAX_PLAYER_RANGED_PROJECTILES) {
-    if (oldestPlayerIdx >= 0) {
-      projs.splice(oldestPlayerIdx, 1);
-      return true;
+  if (livePlayerRangedCount >= MAX_PLAYER_RANGED_PROJECTILES) {
+    if (oldestLivePlayerIdx >= 0) {
+      return evictAt(oldestLivePlayerIdx);
     }
     return false;
   }
   if (projs.length < MAX_PROJECTILES) {
     return true;
   }
-  if (oldestPlayerIdx >= 0) {
-    projs.splice(oldestPlayerIdx, 1);
-    return true;
+  const deadIdx = findDeadIdx();
+  if (deadIdx >= 0) return evictAt(deadIdx);
+  if (oldestLivePlayerIdx >= 0) {
+    return evictAt(oldestLivePlayerIdx);
   }
   return false;
 }
@@ -439,6 +457,7 @@ export function spawnRadialSubmunitions(
     weaponUniqueId?: number;
     selfDamageImmune?: boolean;
     goldDropBonus?: boolean;
+    excludeProj?: ProjectileState;
   },
 ): number {
   const safeCount = Math.max(1, Math.min(10, Math.round(count)));
@@ -450,7 +469,7 @@ export function spawnRadialSubmunitions(
       : opts.baseAngle ?? 0;
 
   for (let i = 0; i < safeCount; i++) {
-    if (!reserveProjectileSlot(state, 'player')) break;
+    if (!reserveProjectileSlot(state, 'player', opts.excludeProj)) break;
     const ang =
       cone >= Math.PI * 1.99
         ? startAngle + (Math.PI * 2 * i) / safeCount
@@ -2294,6 +2313,8 @@ function triggerSubmunitionBurst(
   baseAngle: number,
 ): void {
   if (p.isSubmunition) return;
+  const excludeProj = p.lifeTicks > 0 ? p : undefined;
+  const selfImmune = Boolean(p.isMelee || p.selfDamageImmune);
   if (p.projKind === 'cluster') {
     spawnRadialSubmunitions(state, x, y, 6, {
       damage: p.damage * 0.42,
@@ -2305,8 +2326,9 @@ function triggerSubmunitionBurst(
       explosiveTier: Math.max(1, p.explosiveTier),
       burnTier: p.burnTier,
       weaponUniqueId: p.weaponUniqueId,
-      selfDamageImmune: p.selfDamageImmune,
+      selfDamageImmune: selfImmune,
       goldDropBonus: p.goldDropBonus,
+      excludeProj,
     });
   } else if (p.projKind === 'flak') {
     spawnRadialSubmunitions(state, x, y, 7, {
@@ -2320,8 +2342,9 @@ function triggerSubmunitionBurst(
       coneRad: 1.55,
       bouncesLeft: 1,
       weaponUniqueId: p.weaponUniqueId,
-      selfDamageImmune: p.selfDamageImmune,
+      selfDamageImmune: selfImmune,
       goldDropBonus: p.goldDropBonus,
+      excludeProj,
     });
   } else if (p.projKind === 'shatter') {
     spawnRadialSubmunitions(state, x, y, 6, {
@@ -2333,8 +2356,9 @@ function triggerSubmunitionBurst(
       scale: 0.65,
       pierceLeft: 1,
       weaponUniqueId: p.weaponUniqueId,
-      selfDamageImmune: p.selfDamageImmune,
+      selfDamageImmune: selfImmune,
       goldDropBonus: p.goldDropBonus,
+      excludeProj,
     });
   }
   if ((p.splitOnHitCount ?? 0) > 0) {
@@ -2351,8 +2375,9 @@ function triggerSubmunitionBurst(
       acidTier: p.acidTier,
       lightningTier: p.lightningTier,
       weaponUniqueId: p.weaponUniqueId,
-      selfDamageImmune: p.selfDamageImmune,
+      selfDamageImmune: selfImmune,
       goldDropBonus: p.goldDropBonus,
+      excludeProj,
     });
   }
 }
@@ -2831,7 +2856,7 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
           ? p.meleeStyle === 'slam'
             ? 7.2
             : p.meleeStyle === 'grind'
-              ? 1.4
+              ? 0.45
               : 4.4
           : rangedKb;
       applyDamageToEnemy(state, h.enemy, p.damage, {
@@ -2857,7 +2882,9 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
         onKillNovaElement: p.onKillNovaElement,
       });
 
-      // Explosive, Lobbed, or Ragnarok Nova impact detonation
+      // Explosive, Lobbed, or Ragnarok Nova impact detonation.
+      // Melee contact blasts (e.g. Flak Rune / Frag Rune / Ragnarok on a Warhammer or Sword)
+      // detonate inside melee reach and must never self-damage the wielder.
       if (p.explosiveTier > 0 || p.ragnarokNova || p.projKind === 'lobbed') {
         const blastR = (p.ragnarokNova ? 68 : 34 + Math.max(1, p.explosiveTier) * 12) * Math.min(1.6, Math.max(0.8, p.scale));
         const blastDmg = p.ragnarokNova ? p.damage * 1.15 : p.damage * (0.55 + Math.max(1, p.explosiveTier) * 0.2);
@@ -2869,7 +2896,7 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
           blastDmg,
           p.ragnarokNova ? 'burn' : p.lightningTier > 0 ? 'lightning' : 'explosive',
           'player',
-          Boolean(p.selfDamageImmune || activeStats?.selfDamageImmune),
+          Boolean(p.isMelee || p.selfDamageImmune || activeStats?.selfDamageImmune),
         );
       }
 
@@ -3117,7 +3144,7 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
           p.damage * 0.8,
           p.ragnarokNova ? 'burn' : 'explosive',
           p.owner === 'player' ? 'player' : 'enemy',
-          Boolean(p.selfDamageImmune || activeStats?.selfDamageImmune),
+          Boolean(p.isMelee || p.selfDamageImmune || activeStats?.selfDamageImmune),
         );
       }
     }
@@ -3250,20 +3277,22 @@ export function stepProjectiles(state: SimState): void {
   // Reflect incoming enemy/frost projectiles during active melee swing arcs before player hit tests
   reflectEnemyProjectilesWithMelee(state);
 
-  const initialLen = projs.length;
+  // Snapshot initial projectiles before stepping so submunition slot eviction inside
+  // `reserveProjectileSlot` can never shift loop indices and skip surviving projectiles.
+  const snapshot = projs.slice();
   // Pass 1: Step player projectiles first (favor-the-player same-tick tie-break so boss
   // kills / Phase 2 transitions clear enemy projectiles before same-tick trade hits can land).
-  for (let i = 0; i < initialLen; i++) {
-    const p = projs[i];
-    if (p.owner === 'player') {
+  for (let i = 0; i < snapshot.length; i++) {
+    const p = snapshot[i];
+    if (p.owner === 'player' && p.lifeTicks > 0) {
       stepSingleProjectile(state, p);
     }
   }
 
   // Pass 2: Step remaining enemy & frost projectiles (any cleared mid-step already have lifeTicks = 0).
-  for (let i = 0; i < initialLen; i++) {
-    const p = projs[i];
-    if (p.owner !== 'player') {
+  for (let i = 0; i < snapshot.length; i++) {
+    const p = snapshot[i];
+    if (p.owner !== 'player' && p.lifeTicks > 0) {
       stepSingleProjectile(state, p);
     }
   }
