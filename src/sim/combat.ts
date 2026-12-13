@@ -115,6 +115,9 @@ export const MELEE_DEFLECT_STAGGER_TICKS = 18;
 export const BOSS_REFLECT_DAMAGE_RESIST = 0.42;
 export const BOSS_REFLECT_WINDOW_TICKS = 30;
 export const BOSS_REFLECT_WINDOW_HP_CAP_RATIO = 0.045;
+export const BOSS_BURST_WINDOW_TICKS = 30;
+export const BOSS_BURST_SOFT_RATIO = 0.088;
+export const BOSS_BURST_HARD_RATIO = 0.112;
 export const TACTICAL_POST_DASH_MULT = 1.28;
 export const TACTICAL_FLANK_MULT = 1.25;
 const CHAIN_AGGRO_RANGE = 58;
@@ -433,6 +436,7 @@ export interface EnemyDamageOpts {
   isMelee?: boolean;
   isDeflected?: boolean;
   fromProjectile?: boolean;
+  fromAbility?: boolean;
   lifestealChance?: number;
   critChanceBonus?: number;
   forceCrit?: boolean;
@@ -558,6 +562,13 @@ export function applyDamageToEnemy(
   }
 
   let finalDamage = Math.max(1, Math.round(dmg - effectiveArmor));
+  const isCombatHit = Boolean(
+    opts.fromProjectile ||
+      opts.isMelee ||
+      opts.fromAbility ||
+      opts.weaponUniqueId !== undefined ||
+      (opts.element !== undefined && opts.element !== 'none'),
+  );
   if (isBossReflected) {
     if (
       enemy.bossReflectWindowTick === undefined ||
@@ -574,6 +585,80 @@ export function applyDamageToEnemy(
     const scaled = Math.min(perHitCap, Math.max(2, Math.round(finalDamage * diminish)));
     finalDamage = remaining > 0 ? Math.min(scaled, remaining) : 2;
     enemy.bossReflectDamageInWindow = used + finalDamage;
+
+    // Also account reflected boss damage in the shared 0.5s boss burst budget so hybrid
+    // reflect + hyper-modded weapon salvos cannot stack past the adaptive armor ceiling.
+    if (
+      enemy.bossBurstWindowTick === undefined ||
+      state.tick - enemy.bossBurstWindowTick >= BOSS_BURST_WINDOW_TICKS
+    ) {
+      enemy.bossBurstWindowTick = state.tick;
+      enemy.bossBurstDamageInWindow = 0;
+    }
+    enemy.bossBurstDamageInWindow = (enemy.bossBurstDamageInWindow ?? 0) + finalDamage;
+  } else if (enemy.isBoss && isCombatHit) {
+    // Rolling 0.5s boss adaptive burst-damage armor: normal builds stay 100% untouched below
+    // BOSS_BURST_SOFT_RATIO (8% maxHp / 0.5s), while extreme stacked-mod/Golden/Ultimate
+    // burst outliers smoothly damp toward BOSS_BURST_HARD_RATIO (10.5% maxHp / 0.5s) so no
+    // weapon+mod combination melts a boss phase in 1-2s without playing its mechanics.
+    if (
+      enemy.bossBurstWindowTick === undefined ||
+      state.tick - enemy.bossBurstWindowTick >= BOSS_BURST_WINDOW_TICKS
+    ) {
+      enemy.bossBurstWindowTick = state.tick;
+      enemy.bossBurstDamageInWindow = 0;
+    }
+    const softCap = Math.max(48, Math.round(enemy.maxHp * BOSS_BURST_SOFT_RATIO));
+    const hardCap = Math.max(softCap + 16, Math.round(enemy.maxHp * BOSS_BURST_HARD_RATIO));
+    const used = enemy.bossBurstDamageInWindow ?? 0;
+    if (used + finalDamage > softCap) {
+      const remainingHard = Math.max(0, hardCap - used);
+      if (remainingHard <= 0) {
+        if (state.tick % 4 === 0 && enemy.bossBurstChipTick !== state.tick) {
+          finalDamage = 1;
+          enemy.bossBurstChipTick = state.tick;
+        } else {
+          finalDamage = 0;
+        }
+      } else {
+        const freePortion = Math.max(0, softCap - used);
+        const overflow = finalDamage - freePortion;
+        const bandWidth = Math.max(1, hardCap - softCap);
+        const overUsed = Math.max(0, used - softCap);
+        const diminish = 1 / (1 + ((overUsed + overflow * 0.35) / bandWidth) * 2.2);
+        const dampedOverflow = Math.round(overflow * diminish);
+        finalDamage = Math.min(remainingHard, Math.max(1, freePortion + dampedOverflow));
+      }
+    }
+    enemy.bossBurstDamageInWindow = used + finalDamage;
+  }
+
+  if (finalDamage <= 0) {
+    enemy.hitFlashTicks = Math.max(enemy.hitFlashTicks, 2);
+    state.combatQuietTicks = 0;
+    if (opts.fromProjectile) {
+      p.shotsHit += 1;
+    }
+    if ((opts.burnTier ?? 0) > 0 && def.elementResist !== 'burn') {
+      enemy.status.burnTicks = Math.max(enemy.status.burnTicks, 180);
+      enemy.status.burnTier = Math.max(enemy.status.burnTier, opts.burnTier!);
+    }
+    if ((opts.freezeTier ?? 0) > 0 && def.elementResist !== 'freeze') {
+      enemy.status.freezeTicks = Math.max(enemy.status.freezeTicks, 150);
+      enemy.status.freezeTier = Math.max(enemy.status.freezeTier, opts.freezeTier!);
+    }
+    if ((opts.acidTier ?? 0) > 0 && def.elementResist !== 'acid') {
+      enemy.status.acidTicks = Math.max(enemy.status.acidTicks, 210);
+      enemy.status.acidTier = Math.max(enemy.status.acidTier, opts.acidTier!);
+    }
+    if ((opts.radioactiveTier ?? 0) > 0 && def.elementResist !== 'radioactive') {
+      enemy.status.radTicks = Math.max(enemy.status.radTicks, 210);
+      enemy.status.radTier = Math.max(enemy.status.radTier, opts.radioactiveTier!);
+    }
+    if ((opts.lightningTier ?? 0) > 0 && def.elementResist !== 'lightning') {
+      enemy.status.shockTicks = Math.max(enemy.status.shockTicks, 45 + opts.lightningTier! * 20);
+    }
+    return 0;
   }
   const prevHitFlash = enemy.hitFlashTicks;
   enemy.hp -= finalDamage;

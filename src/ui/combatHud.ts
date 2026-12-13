@@ -85,6 +85,111 @@ const LOKI_FADE_TICKS = 48;
 export const AREA_CLEAR_BANNER_HOLD_MS = 2200;
 export const AREA_CLEAR_BANNER_FADE_MS = 450;
 
+export interface HudObstacleRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/**
+ * Places a world-anchored combat HUD card (Ground Loot Comparison Card or Detach Bar)
+ * inside the viewport while staying cleanly clear of every visible HUD bar (Top-Left
+ * vitals/weapons, Top-Right gold/stage/foes strip, Top-Center Boss HP bar, Freeze Storm,
+ * and Bottom-Left ability/power gauges). Flips cleanly below the pickup when near the
+ * top edge of the viewport instead of clamping over the top HUD.
+ */
+export function computeHudSafeCardPosition(
+  anchorX: number,
+  aboveBottomY: number,
+  belowTopY: number,
+  width: number,
+  height: number,
+  viewportW: number,
+  viewportH: number,
+  obstacles: readonly HudObstacleRect[],
+  pad = 12,
+  gap = 8,
+): { left: number; top: number } {
+  const maxLeft = Math.max(pad, viewportW - width - pad);
+  const maxTop = Math.max(pad, viewportH - height - pad);
+  const clampX = (x: number): number => Math.max(pad, Math.min(maxLeft, x));
+  const clampY = (y: number): number => Math.max(pad, Math.min(maxTop, y));
+
+  const overlapArea = (left: number, top: number): number => {
+    const right = left + width;
+    const bottom = top + height;
+    let total = 0;
+    for (let i = 0; i < obstacles.length; i++) {
+      const o = obstacles[i];
+      const ox = Math.max(0, Math.min(right, o.right + gap) - Math.max(left, o.left - gap));
+      if (ox <= 0) continue;
+      const oy = Math.max(0, Math.min(bottom, o.bottom + gap) - Math.max(top, o.top - gap));
+      if (oy > 0) total += ox * oy;
+    }
+    return total;
+  };
+
+  const baseLeft = clampX(anchorX - width * 0.5);
+  const rawAboveTop = aboveBottomY - height;
+  const candidates: Array<{ left: number; top: number }> = [];
+
+  // 1. Preferred: directly above the pickup when inside viewport
+  if (rawAboveTop >= pad && rawAboveTop <= maxTop) {
+    candidates.push({ left: baseLeft, top: rawAboveTop });
+  }
+
+  // 2. Flip cleanly below the pickup when near top HUD bars
+  if (belowTopY >= pad && belowTopY <= maxTop) {
+    candidates.push({ left: baseLeft, top: belowTopY });
+  }
+
+  // 3. Shift just below any overlapping top-half HUD obstacle
+  let topClearY = pad;
+  for (let i = 0; i < obstacles.length; i++) {
+    const o = obstacles[i];
+    if (o.top < viewportH * 0.5 && baseLeft + width > o.left - gap && baseLeft < o.right + gap) {
+      topClearY = Math.max(topClearY, o.bottom + gap);
+    }
+  }
+  candidates.push({ left: baseLeft, top: clampY(Math.max(topClearY, rawAboveTop)) });
+
+  // 4. Side-step horizontally past corner HUD obstacles (e.g. top-left vitals or top-right status bar)
+  const midY = clampY((aboveBottomY + belowTopY) * 0.5 - height * 0.5);
+  for (let i = 0; i < obstacles.length; i++) {
+    const o = obstacles[i];
+    if (o.right + gap + width <= viewportW - pad) {
+      candidates.push({ left: clampX(o.right + gap), top: clampY(Math.max(pad, rawAboveTop)) });
+      candidates.push({ left: clampX(o.right + gap), top: midY });
+    }
+    if (o.left - gap - width >= pad) {
+      candidates.push({ left: clampX(o.left - gap - width), top: clampY(Math.max(pad, rawAboveTop)) });
+      candidates.push({ left: clampX(o.left - gap - width), top: midY });
+    }
+  }
+
+  // 5. Fallback clamped positions
+  candidates.push({ left: baseLeft, top: clampY(rawAboveTop) });
+  candidates.push({ left: baseLeft, top: clampY(belowTopY) });
+
+  let best = candidates[0] ?? { left: baseLeft, top: clampY(rawAboveTop) };
+  let bestScore = Infinity;
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i];
+    const area = overlapArea(c.left, c.top);
+    if (area === 0) {
+      return c;
+    }
+    const dist = Math.hypot(c.left - baseLeft, c.top - clampY(rawAboveTop));
+    const score = area * 1000 + dist;
+    if (score < bestScore) {
+      bestScore = score;
+      best = c;
+    }
+  }
+  return best;
+}
+
 export class CombatHud {
   private readonly root: HTMLElement;
   private readonly crosshairEl: HTMLElement;
@@ -134,6 +239,8 @@ export class CombatHud {
   private readonly touchActionsRow: HTMLElement;
   private readonly benchQuickBtn: HTMLButtonElement;
   private readonly pauseQuickBtn: HTMLButtonElement;
+  private readonly trStack: HTMLElement;
+  private readonly blStack: HTMLElement;
 
   // Top-Center Norse iron-framed Boss HP bar & Freeze Storm
   private readonly bossBox: HTMLElement;
@@ -349,6 +456,7 @@ export class CombatHud {
     // ---- BOTTOM-LEFT: Minimal Diagonal Dash Chevrons + Slim Glowing Orange Power Bar ----
     const bl = document.createElement('div');
     bl.className = 'kf-hud-bl';
+    this.blStack = bl;
 
     const abilRow = document.createElement('div');
     abilRow.className = 'kf-ability-row';
@@ -374,6 +482,7 @@ export class CombatHud {
     // ---- TOP-RIGHT: Compact Gold Coin Counter + Stage/Foe Tag (Touch-Only Bench/Pause) ----
     const tr = document.createElement('div');
     tr.className = 'kf-hud-tr';
+    this.trStack = tr;
 
     const statusStrip = document.createElement('div');
     statusStrip.className = 'kf-hud-status-strip';
@@ -1040,20 +1149,64 @@ export class CombatHud {
     }
   }
 
+  private collectHudObstacles(vw: number, vh: number): HudObstacleRect[] {
+    const rects: HudObstacleRect[] = [];
+    const rootRect =
+      typeof this.root.getBoundingClientRect === 'function'
+        ? this.root.getBoundingClientRect()
+        : { left: 0, top: 0, width: 0, height: 0 };
+    const offX = rootRect.width > 0 ? rootRect.left : 0;
+    const offY = rootRect.height > 0 ? rootRect.top : 0;
+
+    const addEl = (el: HTMLElement | null | undefined, fallback?: HudObstacleRect): void => {
+      if (!el || el.style.display === 'none') return;
+      if (typeof el.getBoundingClientRect === 'function') {
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+          rects.push({
+            left: r.left - offX,
+            top: r.top - offY,
+            right: r.right - offX,
+            bottom: r.bottom - offY,
+          });
+          return;
+        }
+      }
+      if (fallback) {
+        rects.push(fallback);
+      }
+    };
+
+    addEl(this.tlStack, { left: 12, top: 12, right: 320, bottom: 184 });
+    addEl(this.trStack, { left: Math.max(12, vw - 460), top: 12, right: vw - 12, bottom: 58 });
+    addEl(this.bossBox, { left: vw * 0.5 - 220, top: 12, right: vw * 0.5 + 220, bottom: 72 });
+    addEl(this.freezeBox, { left: vw * 0.5 - 170, top: 76, right: vw * 0.5 + 170, bottom: 108 });
+    addEl(this.blStack, { left: 12, top: Math.max(12, vh - 76), right: 330, bottom: vh - 12 });
+    return rects;
+  }
+
   private clampToViewport(
     anchorX: number,
     anchorY: number,
     width: number,
     height: number,
+    belowTopY?: number,
   ): { left: number; top: number } {
     const vw =
       (this.root.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1280)) || 1280;
     const vh =
       (this.root.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 720)) || 720;
-    const pad = 12;
-    const left = Math.max(pad, Math.min(vw - width - pad, anchorX - width * 0.5));
-    const top = Math.max(pad, Math.min(vh - height - pad, anchorY - height));
-    return { left, top };
+    const obstacles = this.collectHudObstacles(vw, vh);
+    return computeHudSafeCardPosition(
+      anchorX,
+      anchorY,
+      belowTopY ?? anchorY + 46,
+      width,
+      height,
+      vw,
+      vh,
+      obstacles,
+    );
   }
 
   private updateGroundComparisonCard(
@@ -1191,9 +1344,10 @@ export class CombatHud {
 
       this.groundCardEl.style.display = 'block';
       const screen = worldToScreen(pk.x, pk.y - 28, state);
+      const screenBelow = worldToScreen(pk.x, pk.y + 18, state);
       const cw = this.groundCardEl.offsetWidth || 416;
       const ch = this.groundCardEl.offsetHeight || 128;
-      const pos = this.clampToViewport(screen.x, screen.y - 12, cw, ch);
+      const pos = this.clampToViewport(screen.x, screen.y - 12, cw, ch, screenBelow.y + 10);
       this.groundCardEl.style.transform = `translate3d(${Math.round(pos.left)}px, ${Math.round(pos.top)}px, 0)`;
       return true;
     }
@@ -1267,9 +1421,10 @@ export class CombatHud {
 
       this.groundCardEl.style.display = 'block';
       const screen = worldToScreen(pk.x, pk.y - 26, state);
+      const screenBelow = worldToScreen(pk.x, pk.y + 18, state);
       const cw = this.groundCardEl.offsetWidth || 416;
       const ch = this.groundCardEl.offsetHeight || 106;
-      const pos = this.clampToViewport(screen.x, screen.y - 12, cw, ch);
+      const pos = this.clampToViewport(screen.x, screen.y - 12, cw, ch, screenBelow.y + 10);
       this.groundCardEl.style.transform = `translate3d(${Math.round(pos.left)}px, ${Math.round(pos.top)}px, 0)`;
       return true;
     }

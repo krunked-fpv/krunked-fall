@@ -642,6 +642,9 @@ export interface EnemyState {
   bossTelegraph: BossTelegraph | null;
   bossReflectWindowTick?: number;
   bossReflectDamageInWindow?: number;
+  bossBurstWindowTick?: number;
+  bossBurstDamageInWindow?: number;
+  bossBurstChipTick?: number;
   animFrame: number;
   animTimer: number;
   tintColor: string;

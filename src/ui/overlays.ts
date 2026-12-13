@@ -454,6 +454,7 @@ export class Overlays {
     rebindingAction: KeybindAction | null,
     controllerStatus?: ControllerStatus,
     prompts?: GamepadGlyphSet,
+    suppressEnterAnim = false,
   ): void {
     if (kind === 'none') {
       if (this.lastKind !== 'none') {
@@ -517,7 +518,7 @@ export class Overlays {
       this.sliderBindings.clear();
     }
 
-    const isFreshOpen = kind !== this.lastKind;
+    const isFreshOpen = kind !== this.lastKind && !suppressEnterAnim;
     this.lastKind = kind;
     this.lastSig = sig;
     this.backdrop.classList.toggle('kf-entering', isFreshOpen);

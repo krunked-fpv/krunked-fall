@@ -6637,10 +6637,12 @@ input[type='range'].kf-gp-focus {
   font-size: 13px;
 }
 
-.kf-pill-cyan { background: #10323d; color: #8af2ff; box-shadow: inset 2px 0 0 #44e0ff; }
+.kf-pill-cyan,
+.kf-pill-reflect { background: #10323d; color: #8af2ff; box-shadow: inset 2px 0 0 #44e0ff; }
 .kf-pill-gold { background: #3b260b; color: #ffd97d; box-shadow: inset 2px 0 0 #f0ad2e; }
 .kf-pill-emerald { background: #0f3323; color: #8affc8; box-shadow: inset 2px 0 0 #3df299; }
-.kf-pill-crimson { background: #3d1118; color: #ff9ca6; box-shadow: inset 2px 0 0 #d93b47; }
+.kf-pill-crimson,
+.kf-pill-danger { background: #3d1118; color: #ff9ca6; box-shadow: inset 2px 0 0 #d93b47; }
 .kf-pill-rune { background: #2c1642; color: #e2beff; box-shadow: inset 2px 0 0 #b775ff; }
 
 /* Inputs, Selects, Sliders, Square Mechanical Toggles & Segmented Bars */

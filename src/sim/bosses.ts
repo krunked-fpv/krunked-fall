@@ -832,6 +832,9 @@ export function transitionBossToPhase2(state: SimState, boss: EnemyState): void 
   boss.bossPatternIndex = 0;
   boss.bossReflectWindowTick = undefined;
   boss.bossReflectDamageInWindow = 0;
+  boss.bossBurstWindowTick = undefined;
+  boss.bossBurstDamageInWindow = 0;
+  boss.bossBurstChipTick = undefined;
 
   // Clear incoming enemy projectiles, prior boss hazards, and reset Phase 2 Fimbulwinter window
   clearProjectilesMatching(state, (pr) => pr.owner !== 'player');

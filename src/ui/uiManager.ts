@@ -218,6 +218,8 @@ export class UiManager {
   private lastUiClickMs = 0;
 
   private systemOverlay: 'none' | 'options' | 'keybinds' = 'none';
+  private lastHubModalOpen = false;
+  private lastOverlayKind: ModalOverlayKind = 'none';
   private hidingCursor = false;
   private touchActiveClass = false;
   private readonly uiRootRef: HTMLElement;
@@ -737,9 +739,14 @@ export class UiManager {
       );
     }
 
+    const activeOverlay = this.resolveOverlayKind(state);
+    const hubModalOpenNow = mode === 'hub' && state.hubPanel !== 'none' && activeOverlay === 'none';
+    const suppressHubEnter = hubModalOpenNow && this.lastOverlayKind === 'workbench';
+    const suppressOverlayEnter = activeOverlay === 'workbench' && this.lastHubModalOpen;
+
     this.hubUi.setVisible(mode === 'hub');
     if (mode === 'hub') {
-      this.hubUi.render(state, save, controllerStatus, prompts);
+      this.hubUi.render(state, save, controllerStatus, prompts, suppressHubEnter);
     }
 
     this.overworldUi.setVisible(mode === 'overworld', state);
@@ -747,7 +754,6 @@ export class UiManager {
       this.overworldUi.render(state, controllerStatus, prompts);
     }
 
-    const activeOverlay = this.resolveOverlayKind(state);
     const showCombatHud = mode === 'combat';
     this.combatHud.setVisible(showCombatHud);
 
@@ -805,7 +811,10 @@ export class UiManager {
       rebindingAction,
       controllerStatus,
       prompts,
+      suppressOverlayEnter,
     );
+    this.lastHubModalOpen = hubModalOpenNow;
+    this.lastOverlayKind = activeOverlay;
 
     // Keep gamepad focus ring synced immediately after any DOM rebuild (zero flicker)
     if (

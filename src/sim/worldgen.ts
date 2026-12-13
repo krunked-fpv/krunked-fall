@@ -432,13 +432,14 @@ function generateTrainingRoom(node: BiomeNodeDef): GeneratedWorld {
     }
   }
 
-  const spawnTx = 6;
-  const spawnTy = 10;
-  // Always-open glowing emerald Return-to-Hub hatch 3 tiles (48px) south of spawn:
-  // inside EXIT_INTERACT_RADIUS (52px) for immediate [E] exit, outside EXIT_DWELL_RADIUS (16px)
-  // so an idle player never departs accidentally.
+  const spawnTx = 8;
+  const spawnTy = 11;
+  // Always-open glowing emerald Return-to-Hub hatch offset south-west of spawn
+  // (dx = -32px, dy = +48px, dist = 57.7px): keeps the vertical emerald beacon pillar
+  // completely clear of the player sprite at tick 0 while staying inside EXIT_INTERACT_RADIUS
+  // (64px) for immediate [E] exit and well outside EXIT_DWELL_RADIUS (16px).
   const hubReturnTx = 6;
-  const hubReturnTy = 13;
+  const hubReturnTy = 14;
   const exitTx = width - 6;
   const exitTy = 11;
 
@@ -470,7 +471,7 @@ function generateTrainingRoom(node: BiomeNodeDef): GeneratedWorld {
     map,
     spawnPoints,
     chestPoints: [{ x: tileToWorldCenter(28, TILE_SIZE), y: tileToWorldCenter(12, TILE_SIZE) }],
-    ammoPoints: [{ x: tileToWorldCenter(10, TILE_SIZE), y: tileToWorldCenter(12, TILE_SIZE) }],
+    ammoPoints: [{ x: tileToWorldCenter(11, TILE_SIZE), y: tileToWorldCenter(12, TILE_SIZE) }],
     hubInteractables: [],
   };
 }

@@ -843,6 +843,7 @@ export function updateCompanions(state: SimState): void {
               e.status.freezeTicks = Math.max(e.status.freezeTicks, 36);
             }
             applyDamageToEnemy(state, e, c.damage, {
+              fromAbility: true,
               acidTier: acidDps > 0 ? 2 : 0,
             });
           }

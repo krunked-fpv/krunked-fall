@@ -4540,10 +4540,24 @@ export class WebGL2Renderer {
       const tagBob = Math.round(Math.sin(timeSec * 4.2) * 1.4);
       for (const ph of pillHatches) {
         const nearHatch = Math.hypot(state.player.x - ph.x, state.player.y - ph.y) <= EXIT_PROMPT_RADIUS;
+        const hatchOnScreen =
+          ph.x >= viewLeft - 8 &&
+          ph.x <= viewLeft + viewW + 8 &&
+          ph.y >= viewTop - 8 &&
+          ph.y <= viewTop + viewH + 8;
+        const textW = measurePixelText(ph.label, 1).width;
+        const labelX = hatchOnScreen
+          ? Math.round(
+              Math.max(
+                viewLeft + textW * 0.5 + 8,
+                Math.min(viewLeft + viewW - textW * 0.5 - 8, ph.x),
+              ),
+            )
+          : Math.round(ph.x);
         this.drawPixelText(
           batch,
           ph.label,
-          Math.round(ph.x),
+          labelX,
           Math.round(ph.y) - 30 + tagBob,
           1,
           ph.isEndRun || nearHatch ? 1.0 : 0.48,

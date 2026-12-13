@@ -272,6 +272,7 @@ export class HubUi {
     save: SaveData,
     controllerStatus?: ControllerStatus,
     prompts?: GamepadGlyphSet,
+    suppressEnterAnim = false,
   ): void {
     if (!this.visible) return;
     this.lastState = state;
@@ -333,7 +334,7 @@ export class HubUi {
     this.modalBackdrop.style.display = 'flex';
     const modalSig = `${this.computeModalSignature(state, save)}|${promptKey}`;
     if (modalSig !== this.lastModalSig) {
-      const isFreshOpen = this.lastOpenPanel === 'none';
+      const isFreshOpen = this.lastOpenPanel === 'none' && !suppressEnterAnim;
       this.lastModalSig = modalSig;
       this.lastOpenPanel = state.hubPanel;
       this.renderModal(state, save, isFreshOpen, controllerStatus, prompts);
