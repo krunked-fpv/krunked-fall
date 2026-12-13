@@ -10,7 +10,9 @@ import {
   type AmmoType,
   type BossId,
   type ElementType,
+  type EnemyAffix,
   type EnemyDef,
+  type EnemyGroundHazard,
   type EnemyState,
   type InputFrame,
   type KillTierBreakdown,
@@ -58,13 +60,14 @@ import {
   findNearestWalkablePos,
   setBarrelDetonationHandler,
 } from './tilemap.js';
-import { onBossDefeated, transitionBossToPhase2 } from './bosses.js';
+import { damageBossIcePillar, onBossDefeated, transitionBossToPhase2 } from './bosses.js';
 
 export const MAX_PROJECTILES = 300;
 export const MAX_PLAYER_RANGED_PROJECTILES = 210;
 export const MAX_ENEMIES = 64;
 export const MAX_PICKUPS = 96;
 export const MAX_WEAPON_HAZARDS = 32;
+export const MAX_ENEMY_HAZARDS = 28;
 export const MAX_WEAPON_BEAMS = 24;
 export const MAX_WEAPON_ARCS = 36;
 export const MAX_WEAPON_WARPS = 16;
@@ -245,6 +248,249 @@ export function spawnWeaponHazard(
 }
 
 /**
+ * Spawns a bounded, deterministic hostile ground hazard puddle (acid/fire/spore/rad),
+ * telegraphed mortar strike ring, or 35-tick volatile elite death nova.
+ */
+export function spawnEnemyHazard(
+  state: SimState,
+  opts: {
+    kind: EnemyGroundHazard['kind'];
+    x: number;
+    y: number;
+    radius: number;
+    damage: number;
+    lifeTicks: number;
+    warmupTicks?: number;
+    tickInterval?: number;
+    color?: string;
+    sourceDefId?: string;
+    sourceBossId?: BossId;
+    sourceEnemyId?: number;
+    leavesPoolKind?: 'acid' | 'fire' | 'spore' | 'rad';
+  },
+): EnemyGroundHazard {
+  if (!state.enemyHazards) {
+    state.enemyHazards = [];
+  }
+  const list = state.enemyHazards;
+  const safe = findNearestWalkablePos(state.map, opts.x, opts.y);
+  const isBurst = opts.kind === 'mortar' || opts.kind === 'volatile_nova';
+
+  if (!isBurst) {
+    for (let i = 0; i < list.length; i++) {
+      const hz = list[i];
+      if (hz.kind === opts.kind && hz.roomNodeId === state.currentNodeId) {
+        if (Math.hypot(hz.x - safe.x, hz.y - safe.y) <= 14) {
+          hz.lifeTicks = Math.max(hz.lifeTicks, opts.lifeTicks);
+          hz.maxLifeTicks = Math.max(hz.maxLifeTicks, opts.lifeTicks);
+          hz.radius = Math.min(34, Math.max(hz.radius, opts.radius));
+          hz.damage = Math.max(hz.damage, opts.damage);
+          return hz;
+        }
+      }
+    }
+  }
+
+  if (list.length >= MAX_ENEMY_HAZARDS) {
+    // Prefer evicting an older puddle before evicting an active mortar/nova telegraph
+    const poolIdx = list.findIndex((h) => h.kind !== 'mortar' && h.kind !== 'volatile_nova');
+    if (poolIdx >= 0) {
+      list.splice(poolIdx, 1);
+    } else {
+      list.shift();
+    }
+  }
+
+  const defaultColor =
+    opts.kind === 'fire'
+      ? '#ff6d00'
+      : opts.kind === 'acid'
+        ? '#70e000'
+        : opts.kind === 'spore'
+          ? '#ff5d8f'
+          : opts.kind === 'rad'
+            ? '#9ef01a'
+            : opts.kind === 'mortar'
+              ? '#ff9f1c'
+              : '#ff4d6d';
+
+  const life = Math.max(12, Math.round(opts.lifeTicks));
+  const hz: EnemyGroundHazard = {
+    id: state.nextEntityId++,
+    kind: opts.kind,
+    x: safe.x,
+    y: safe.y,
+    radius: Math.max(12, Math.min(68, opts.radius)),
+    damage: Math.max(3, Math.round(opts.damage)),
+    lifeTicks: life,
+    maxLifeTicks: life,
+    tickInterval: Math.max(10, Math.round(opts.tickInterval ?? 22)),
+    warmupTicks: Math.max(0, Math.round(opts.warmupTicks ?? (isBurst ? life - 1 : 16))),
+    color: opts.color ?? defaultColor,
+    roomNodeId: state.currentNodeId,
+    sourceDefId: opts.sourceDefId,
+    sourceBossId: opts.sourceBossId,
+    sourceEnemyId: opts.sourceEnemyId,
+    leavesPoolKind: opts.leavesPoolKind,
+  };
+  list.push(hz);
+  return hz;
+}
+
+/**
+ * Applies deterministic Loop 1–3 Elite Affixes to a non-boss enemy, initializing
+ * rechargeable energy shields for `shielded` elites.
+ */
+export function applyEnemyAffixes(
+  _state: SimState,
+  enemy: EnemyState,
+  affixes: readonly EnemyAffix[],
+): void {
+  if (enemy.isBoss || enemy.defId === 'training_dummy') return;
+  const unique: EnemyAffix[] = [];
+  for (let i = 0; i < affixes.length; i++) {
+    const a = affixes[i];
+    if (!unique.includes(a)) unique.push(a);
+  }
+  enemy.affixes = unique;
+  enemy.isElite = unique.length > 0;
+  if (unique.includes('shielded')) {
+    const cap = Math.max(24, Math.round(enemy.maxHp * 0.45));
+    enemy.maxShieldHp = cap;
+    enemy.shieldHp = cap;
+    enemy.shieldRegenDelayTicks = 0;
+  }
+}
+
+/**
+ * Triggers crimson vampiric self-healing when an enemy with the `vampiric` affix
+ * deals damage to the player.
+ */
+export function triggerVampiricHeal(state: SimState, enemyId: number | undefined): void {
+  if (enemyId === undefined) return;
+  for (let i = 0; i < state.enemies.length; i++) {
+    const e = state.enemies[i];
+    if (e.id !== enemyId || e.hp <= 0) continue;
+    if (!e.affixes || !e.affixes.includes('vampiric')) return;
+    if (e.hp >= e.maxHp) return;
+    const heal = Math.max(8, Math.round(e.maxHp * 0.12));
+    e.hp = Math.min(e.maxHp, e.hp + heal);
+    state.events.push({
+      type: 'floating_text',
+      x: e.x,
+      y: e.y - e.radius - 8,
+      text: `+${heal}`,
+      color: '#ff2a6d',
+      scale: 0.95,
+    });
+    return;
+  }
+}
+
+/**
+ * Steps hostile enemy ground hazards (acid/fire/spore/rad pools, telegraphed mortar
+ * rings, and 35-tick volatile elite death novas).
+ */
+export function stepEnemyHazards(state: SimState): void {
+  const list = state.enemyHazards;
+  if (!list || list.length === 0) return;
+
+  const p = state.player;
+  const snapshot = list.slice();
+  const kept: EnemyGroundHazard[] = [];
+  const newlySpawned: EnemyGroundHazard[] = [];
+
+  for (let i = 0; i < snapshot.length; i++) {
+    const hz = snapshot[i];
+    if (hz.roomNodeId !== state.currentNodeId || hz.lifeTicks <= 0) continue;
+    hz.lifeTicks -= 1;
+
+    const elem: ElementType =
+      hz.kind === 'fire' || hz.kind === 'mortar'
+        ? 'burn'
+        : hz.kind === 'acid' || hz.kind === 'spore'
+          ? 'acid'
+          : hz.kind === 'rad'
+            ? 'radioactive'
+            : 'explosive';
+
+    if (hz.kind === 'mortar' || hz.kind === 'volatile_nova') {
+      if (hz.lifeTicks <= 0) {
+        if (state.screenMode === 'combat') {
+          const prevHp = p.hp;
+          const prevShield = p.shield;
+          triggerExplosion(state, hz.x, hz.y, hz.radius, hz.damage, elem, 'enemy', false);
+          if (p.hp < prevHp || p.shield < prevShield) {
+            triggerVampiricHeal(state, hz.sourceEnemyId);
+          }
+          if (hz.leavesPoolKind) {
+            const poolColor =
+              hz.leavesPoolKind === 'fire'
+                ? '#ff6d00'
+                : hz.leavesPoolKind === 'acid'
+                  ? '#70e000'
+                  : hz.leavesPoolKind === 'spore'
+                    ? '#ff5d8f'
+                    : '#9ef01a';
+            newlySpawned.push({
+              id: state.nextEntityId++,
+              kind: hz.leavesPoolKind,
+              x: hz.x,
+              y: hz.y,
+              radius: Math.max(15, Math.min(26, Math.round(hz.radius * 0.7))),
+              damage: Math.max(5, Math.round(hz.damage * 0.35)),
+              lifeTicks: 140,
+              maxLifeTicks: 140,
+              tickInterval: 22,
+              warmupTicks: 12,
+              color: poolColor,
+              roomNodeId: state.currentNodeId,
+              sourceDefId: hz.sourceDefId,
+              sourceBossId: hz.sourceBossId,
+              sourceEnemyId: hz.sourceEnemyId,
+            });
+          }
+        }
+        continue;
+      }
+      kept.push(hz);
+      continue;
+    }
+
+    if (hz.lifeTicks <= 0) continue;
+
+    const elapsed = hz.maxLifeTicks - hz.lifeTicks;
+    if (
+      state.screenMode === 'combat' &&
+      !p.isInvisible &&
+      elapsed > hz.warmupTicks &&
+      hz.lifeTicks > 4 &&
+      hz.lifeTicks % hz.tickInterval === 0 &&
+      Math.hypot(p.x - hz.x, p.y - hz.y) <= hz.radius + p.radius * 0.55
+    ) {
+      const killerInfo: DamageKillerInfo = {
+        defId: hz.sourceDefId,
+        bossId: hz.sourceBossId,
+        name: hz.sourceDefId ? getEnemyDef(hz.sourceDefId).name : undefined,
+      };
+      const dealt = applyDamageToPlayer(state, hz.damage, hz.x, hz.y, elem, killerInfo);
+      if (dealt) {
+        triggerVampiricHeal(state, hz.sourceEnemyId);
+      }
+    }
+    kept.push(hz);
+  }
+
+  for (let i = 0; i < newlySpawned.length; i++) {
+    if (kept.length >= MAX_ENEMY_HAZARDS) {
+      kept.shift();
+    }
+    kept.push(newlySpawned[i]);
+  }
+  state.enemyHazards = kept;
+}
+
+/**
  * Records a bounded short-lived weapon beam for renderer core+bloom rendering and
  * emits a matching `beam_fire` SimEvent.
  */
@@ -384,7 +630,7 @@ export function triggerChainLightningArcs(
     let bestDSq = maxRangeSq;
     for (let k = 0; k < state.enemies.length; k++) {
       const cand = state.enemies[k];
-      if (cand.hp <= 0 || cand.aiState === 'phase_shift' || visited.has(cand.id)) continue;
+      if (cand.hp <= 0 || cand.aiState === 'phase_shift' || cand.aiState === 'burrowed' || visited.has(cand.id)) continue;
       const dSq = (cand.x - curX) * (cand.x - curX) + (cand.y - curY) * (cand.y - curY);
       if (dSq < bestDSq) {
         bestDSq = dSq;
@@ -579,15 +825,32 @@ export function fireHitscanBeam(
     const endX = curX + dirX * remainingRange;
     const endY = curY + dirY * remainingRange;
     const wallHit = sweepProjectileVsTilemap(state.map, curX, curY, endX, endY, 0, opts.ethereal);
-    const segEndX = wallHit ? wallHit.x : endX;
-    const segEndY = wallHit ? wallHit.y : endY;
-    const maxEntityT = wallHit ? wallHit.t : 1.0;
+    let segEndX = wallHit ? wallHit.x : endX;
+    let segEndY = wallHit ? wallHit.y : endY;
+    let maxEntityT = wallHit ? wallHit.t : 1.0;
+
+    // Skadi's active crystalline ice pillars block hitscan beams (unless ethereal) and take damage
+    const pillars = state.bossHazards?.pillars;
+    let hitPillar: { pillarIdx: number; t: number; hx: number; hy: number } | null = null;
+    if (!opts.ethereal && pillars && pillars.length > 0) {
+      for (let pi = 0; pi < pillars.length; pi++) {
+        const pl = pillars[pi];
+        if (pl.hp <= 0 || pl.warmupTicks > 0) continue;
+        const ph = sweepSegmentVsCircle(curX, curY, endX, endY, pl.x, pl.y, Math.max(2, opts.width * 0.5) + pl.radius);
+        if (ph && ph.t < maxEntityT) {
+          maxEntityT = ph.t;
+          segEndX = ph.x;
+          segEndY = ph.y;
+          hitPillar = { pillarIdx: pi, t: ph.t, hx: ph.x, hy: ph.y };
+        }
+      }
+    }
 
     // Collect intersected enemies in strict parametric order along this ray segment
     const hits: Array<{ enemy: EnemyState; t: number; hx: number; hy: number }> = [];
     for (let j = 0; j < state.enemies.length; j++) {
       const e = state.enemies[j];
-      if (e.hp <= 0 || e.aiState === 'phase_shift' || hitEnemyIds.has(e.id)) continue;
+      if (e.hp <= 0 || e.aiState === 'phase_shift' || e.aiState === 'burrowed' || hitEnemyIds.has(e.id)) continue;
       const hit = sweepSegmentVsCircle(
         curX,
         curY,
@@ -641,6 +904,7 @@ export function fireHitscanBeam(
         goldDropBonus: opts.goldDropBonus,
         weaponUniqueId: opts.weaponUniqueId,
         onKillNovaElement: opts.onKillNovaElement,
+        piercesShield: true,
       });
 
       if ((opts.explosiveTier ?? 0) > 0 || opts.ragnarokNova) {
@@ -702,6 +966,21 @@ export function fireHitscanBeam(
     }
 
     segments.push({ x0: curX, y0: curY, x1: stopX, y1: stopY });
+
+    if (!stoppedByEnemy && hitPillar && pillars && pillars[hitPillar.pillarIdx]) {
+      const pl = pillars[hitPillar.pillarIdx];
+      damageBossIcePillar(state, pl, Math.max(8, opts.damage));
+      state.events.push({
+        type: 'projectile_hit',
+        x: hitPillar.hx,
+        y: hitPillar.hy,
+        normalX: -dirX,
+        normalY: -dirY,
+        color: '#90e0ef',
+        isWall: true,
+      });
+      break;
+    }
 
     if (stoppedByEnemy || !wallHit) {
       break;
@@ -792,7 +1071,7 @@ export function fireChainLightningZap(
   let bestScore = Infinity;
   for (let i = 0; i < state.enemies.length; i++) {
     const e = state.enemies[i];
-    if (e.hp <= 0 || e.aiState === 'phase_shift') continue;
+    if (e.hp <= 0 || e.aiState === 'phase_shift' || e.aiState === 'burrowed') continue;
     const dx = e.x - opts.x;
     const dy = e.y - opts.y;
     const dist = Math.hypot(dx, dy);
@@ -991,6 +1270,12 @@ export function createEnemyState(
     bossPhase: def.bossPhase ?? 1,
     bossPatternIndex: 0,
     bossTelegraph: null,
+    affixes: [],
+    isElite: false,
+    isMiniSplit: false,
+    frontalShieldArc: def.tacticalRole === 'shield_bearer' ? 1.05 : 0,
+    frontalShieldBrokenTicks: 0,
+    burrowCooldown: def.tacticalRole === 'burrower' ? nextInt(state, 50, 105) : 0,
     animFrame: 0,
     animTimer: 0,
     tintColor: def.tintColor,
@@ -1220,6 +1505,7 @@ export interface EnemyDamageOpts {
   critChainCount?: number;
   onKillNovaElement?: ElementType;
   fromKillNova?: boolean;
+  piercesShield?: boolean;
 }
 
 function resolvePrimaryElement(opts: EnemyDamageOpts): ElementType {
@@ -1239,14 +1525,85 @@ export function applyDamageToEnemy(
   opts: EnemyDamageOpts = {},
 ): number {
   if (enemy.hp <= 0 || rawDamage <= 0) return 0;
-  // Invulnerable during boss Phase 1 -> Phase 2 transformation
-  if (enemy.aiState === 'phase_shift') return 0;
+  // Invulnerable during boss Phase 1 -> Phase 2 transformation or active burrow submersion
+  if (enemy.aiState === 'phase_shift' || enemy.aiState === 'burrowed') return 0;
 
   const p = state.player;
   const def = getEnemyDef(enemy.defId);
   const element = resolvePrimaryElement(opts);
 
   let dmg = rawDamage;
+  let blockedByFrontShield = false;
+
+  // Directional frontal energy/iron shield-bearer (Shieldmaiden):
+  // Deflects/reduces standard front-arc projectiles with metallic spark feedback;
+  // counterable by flanking/dashing behind, piercing rails/beams, explosives, or melee guard-shatter.
+  if (
+    !enemy.isBoss &&
+    (enemy.frontalShieldArc ?? 0) > 0 &&
+    (enemy.frontalShieldBrokenTicks ?? 0) <= 0
+  ) {
+    const dirXIn = opts.dirX ?? 0;
+    const dirYIn = opts.dirY ?? 0;
+    if (dirXIn * dirXIn + dirYIn * dirYIn > 1e-4) {
+      const incomingAngle = Math.atan2(-dirYIn, -dirXIn);
+      const angDiff = Math.abs(normalizeAngleDiff(incomingAngle, enemy.aimAngle));
+      if (angDiff <= (enemy.frontalShieldArc ?? 1.05)) {
+        if (opts.isMelee) {
+          // Melee strike shatters the frontal guard cleanly!
+          enemy.frontalShieldBrokenTicks = 150;
+          enemy.staggerTicks = Math.max(enemy.staggerTicks ?? 0, 18);
+          state.events.push({
+            type: 'projectile_deflected',
+            x: enemy.x + Math.cos(enemy.aimAngle) * (enemy.radius + 2),
+            y: enemy.y + Math.sin(enemy.aimAngle) * (enemy.radius + 2),
+            angle: enemy.aimAngle,
+            byMelee: true,
+            color: '#7ef9ff',
+          });
+          state.events.push({
+            type: 'floating_text',
+            x: enemy.x,
+            y: enemy.y - enemy.radius - 12,
+            text: 'GUARD BREAK!',
+            color: '#7ef9ff',
+            scale: 1.05,
+          });
+        } else if (element === 'explosive') {
+          enemy.frontalShieldBrokenTicks = 90;
+          state.events.push({
+            type: 'floating_text',
+            x: enemy.x,
+            y: enemy.y - enemy.radius - 10,
+            text: 'SHIELD CRACK!',
+            color: '#ff9f1c',
+            scale: 0.95,
+          });
+        } else if (!opts.piercesShield && !opts.fromAbility && opts.fromProjectile) {
+          blockedByFrontShield = true;
+          dmg *= 0.14;
+          const sx = enemy.x + Math.cos(enemy.aimAngle) * (enemy.radius + 3);
+          const sy = enemy.y + Math.sin(enemy.aimAngle) * (enemy.radius + 3);
+          state.events.push({
+            type: 'projectile_deflected',
+            x: sx,
+            y: sy,
+            angle: enemy.aimAngle,
+            byMelee: false,
+            color: '#a8dadc',
+          });
+          state.events.push({
+            type: 'floating_text',
+            x: sx,
+            y: sy - 8,
+            text: 'BLOCKED',
+            color: '#a8dadc',
+            scale: 0.85,
+          });
+        }
+      }
+    }
+  }
 
   // Elemental resistance check
   if (element !== 'none' && def.elementResist === element) {
@@ -1254,8 +1611,9 @@ export function applyDamageToEnemy(
   }
 
   // Acid armor shred: increases incoming damage by 25% and ignores armor;
-  // melee armor-pierce mods also shred enemy armor cleanly.
-  const piercedArmor = Math.max(0, enemy.armor - (opts.meleeArmorPierce ?? 0));
+  // melee armor-pierce mods also shred enemy armor cleanly. Healer/totem aura adds +2 armor.
+  const buffArmor = (enemy.buffedTicks ?? 0) > 0 ? 2 : 0;
+  const piercedArmor = Math.max(0, enemy.armor + buffArmor - (opts.meleeArmorPierce ?? 0));
   const effectiveArmor = enemy.status.acidTicks > 0 ? 0 : piercedArmor;
   if (enemy.status.acidTicks > 0) {
     dmg *= 1.25;
@@ -1434,8 +1792,61 @@ export function applyDamageToEnemy(
     return 0;
   }
   const prevHitFlash = enemy.hitFlashTicks;
-  enemy.hp -= finalDamage;
-  enemy.hitFlashTicks = 4;
+
+  // Rechargeable outer energy shield shell (`shielded` Loop 1–3 Elite Affix)
+  if ((enemy.shieldHp ?? 0) > 0) {
+    enemy.shieldRegenDelayTicks = 180;
+    const absorbed = Math.min(enemy.shieldHp!, finalDamage);
+    enemy.shieldHp = Math.max(0, enemy.shieldHp! - absorbed);
+    const spill = finalDamage - absorbed;
+    if (enemy.shieldHp <= 0) {
+      state.events.push({
+        type: 'floating_text',
+        x: enemy.x,
+        y: enemy.y - enemy.radius - 12,
+        text: 'SHIELD BREAK!',
+        color: '#00f5d4',
+        scale: 1.0,
+      });
+    }
+    if (spill <= 0) {
+      enemy.hitFlashTicks = 3;
+      state.combatQuietTicks = 0;
+      if (enemy.aiState === 'idle') {
+        enemy.aiState = 'chase';
+        enemy.recoveryTicks = 0;
+      }
+      p.damageDealt += absorbed;
+      if (opts.fromProjectile) {
+        p.shotsHit += 1;
+      }
+      state.events.push({
+        type: 'enemy_hit',
+        enemyId: enemy.id,
+        x: enemy.x,
+        y: enemy.y,
+        damage: absorbed,
+        isCrit,
+        element,
+        dirX: opts.dirX ?? 0,
+        dirY: opts.dirY ?? 0,
+        bloodColor: '#00f5d4',
+      });
+      state.events.push({
+        type: 'floating_text',
+        x: enemy.x + nextRange(state, -4, 4),
+        y: enemy.y - enemy.radius - 4,
+        text: `${absorbed}`,
+        color: '#00f5d4',
+        scale: 0.95,
+      });
+      return absorbed;
+    }
+    enemy.hp -= spill;
+  } else {
+    enemy.hp -= finalDamage;
+  }
+  enemy.hitFlashTicks = blockedByFrontShield ? 2 : 4;
   state.combatQuietTicks = 0;
 
   // Wake idle targets (including mimics) immediately when damaged, plus very close squadmates
@@ -1731,6 +2142,31 @@ function handleEnemyDeath(
   goldDropBonus: boolean,
   isDirectPlayerKill: boolean,
 ): void {
+  // Holographic boss decoys (Loki's Body) shatter cleanly on hit without full loot/tier spam
+  if (enemy.isBossDecoy) {
+    state.events.push({
+      type: 'enemy_death',
+      enemyId: enemy.id,
+      defId: enemy.defId,
+      x: enemy.x,
+      y: enemy.y,
+      overkill: false,
+      dirX,
+      dirY,
+      bloodColor: '#c77dff',
+      isBoss: false,
+    });
+    state.events.push({
+      type: 'floating_text',
+      x: enemy.x,
+      y: enemy.y - enemy.radius - 8,
+      text: 'DECOY!',
+      color: '#c77dff',
+      scale: 1.0,
+    });
+    return;
+  }
+
   const p = state.player;
   const def = getEnemyDef(enemy.defId);
   const runMods = computeRunModifiers(state.activeModifiers);
@@ -1800,10 +2236,11 @@ function handleEnemyDeath(
     state.lastKillHitstopTick = state.tick;
   }
 
-  // Handle split-on-death enemies (e.g., Draug -> Draug Limbs, Roach Eggs -> Roaches)
+  // Handle split-on-death enemies (e.g., Draug -> Draug Limbs, Spiders -> Spider Legs, Surtur's Corpse -> Surtur Limbs)
   if (def.splitsOnDeath && (def.splitCount ?? 0) > 0 && state.enemies.length < MAX_ENEMIES - 4) {
     const count = Math.min(def.splitCount!, 4);
     for (let i = 0; i < count; i++) {
+      if (state.enemies.length >= MAX_ENEMIES) break;
       const a = (Math.PI * 2 * i) / count + nextRange(state, -0.3, 0.3);
       const child = createEnemyState(
         state,
@@ -1814,6 +2251,108 @@ function handleEnemyDeath(
       child.aiState = 'chase';
       state.enemies.push(child);
     }
+  }
+
+  // Loop 1–3 `splitter` Elite Affix: splits into 2 smaller weaker mini-adds on death (strictly non-recursive & bounded!)
+  if (
+    !enemy.isBoss &&
+    !enemy.isMiniSplit &&
+    enemy.affixes?.includes('splitter') &&
+    state.enemies.length < MAX_ENEMIES - 2
+  ) {
+    for (let s = 0; s < 2; s++) {
+      if (state.enemies.length >= MAX_ENEMIES) break;
+      const a = (s === 0 ? 0.65 : Math.PI + 0.65) + nextRange(state, -0.25, 0.25);
+      const mini = createEnemyState(
+        state,
+        enemy.defId,
+        enemy.x + Math.cos(a) * 13,
+        enemy.y + Math.sin(a) * 13,
+      );
+      mini.isMiniSplit = true;
+      mini.affixes = [];
+      mini.isElite = false;
+      mini.maxHp = Math.max(8, Math.round(enemy.maxHp * 0.36));
+      mini.hp = mini.maxHp;
+      mini.radius = Math.max(5, Math.round(enemy.radius * 0.78));
+      mini.aiState = 'chase';
+      state.enemies.push(mini);
+    }
+    state.events.push({
+      type: 'floating_text',
+      x: enemy.x,
+      y: enemy.y - enemy.radius - 10,
+      text: 'SPLIT!',
+      color: '#80ed99',
+      scale: 0.95,
+    });
+  }
+
+  // Loop 1–3 `volatile` Elite Affix: emits a crisp 35-tick expanding telegraphed radial shock/nova blast on death
+  if (!enemy.isBoss && enemy.affixes?.includes('volatile')) {
+    const novaDmg = Math.round((20 + state.act * 4) * (1 + state.loopCount * 0.15));
+    spawnEnemyHazard(state, {
+      kind: 'volatile_nova',
+      x: enemy.x,
+      y: enemy.y,
+      radius: 56,
+      damage: novaDmg,
+      lifeTicks: 35,
+      warmupTicks: 34,
+      color: '#ff4d6d',
+      sourceDefId: enemy.defId,
+    });
+    state.events.push({
+      type: 'floating_text',
+      x: enemy.x,
+      y: enemy.y - enemy.radius - 12,
+      text: 'VOLATILE!',
+      color: '#ff4d6d',
+      scale: 1.0,
+    });
+  }
+
+  // Hazard-Layer death puddles (acidrat, slime, sulfur_spitter, mushroom, bandit_pyro)
+  if (!enemy.isBoss && def.tacticalRole === 'hazard_layer' && def.id !== 'mil_artillery') {
+    const poolKind: 'acid' | 'fire' | 'spore' =
+      def.id === 'bandit_pyro' ? 'fire' : def.id === 'mushroom' ? 'spore' : 'acid';
+    spawnEnemyHazard(state, {
+      kind: poolKind,
+      x: enemy.x,
+      y: enemy.y,
+      radius: 20,
+      damage: Math.max(6, Math.round((def.projectileDamage || 10) * 0.5)),
+      lifeTicks: 165,
+      warmupTicks: 16,
+      sourceDefId: enemy.defId,
+    });
+  }
+
+  // Fleeing Loot Goblin (`treasurebot`) rich jackpot loot burst when cornered and killed!
+  if (def.tacticalRole === 'loot_goblin') {
+    for (let g = 0; g < 5; g++) {
+      const ang = (Math.PI * 2 * g) / 5 + nextRange(state, -0.18, 0.18);
+      spawnPickup(state, 'gold', enemy.x, enemy.y, {
+        value: Math.max(15, Math.round(20 * (1 + state.act * 0.35 + state.loopCount * 0.25))),
+        vx: Math.cos(ang) * 2.8,
+        vy: Math.sin(ang) * 2.8,
+      });
+    }
+    spawnPickup(state, 'mod', enemy.x + 6, enemy.y - 4, {
+      modId: pickRandomModForNode(state),
+    });
+    spawnPickup(state, 'weapon', enemy.x - 6, enemy.y + 4, {
+      weaponUniqueId: pickRandomWeaponForNode(state),
+      mods: [pickRandomModForNode(state)],
+    });
+    state.events.push({
+      type: 'floating_text',
+      x: enemy.x,
+      y: enemy.y - enemy.radius - 14,
+      text: 'JACKPOT!',
+      color: '#ffd700',
+      scale: 1.25,
+    });
   }
 
   // Drops: XP, Gold, Ammo, HP, Weapons, Mods (paced so 2-3 Act 1 rooms fund Bazaar weapon + boon/mod & Level 2-3)
@@ -2067,6 +2606,18 @@ export function triggerExplosion(
 
   // Shatter destructible interior walls & crates inside blast radius (outer bedrock stays immune)
   damageTilesInRadius(state, x, y, radius, Math.max(30, damage * 1.45));
+
+  // Explosions also shatter Skadi's destructible crystalline ice pillars inside blast radius
+  const pillars = state.bossHazards?.pillars;
+  if (pillars && pillars.length > 0 && owner === 'player') {
+    for (let pi = pillars.length - 1; pi >= 0; pi--) {
+      const pl = pillars[pi];
+      if (pl.hp <= 0 || pl.warmupTicks > 0) continue;
+      if (Math.hypot(pl.x - x, pl.y - y) <= radius + pl.radius) {
+        damageBossIcePillar(state, pl, Math.max(20, damage));
+      }
+    }
+  }
 
   // Damage enemies within radius
   if (owner === 'player') {
@@ -2532,7 +3083,7 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
       // Direct toss impact into a touching/close enemy detonates immediately instead of whiffing!
       for (let j = 0; j < enemies.length; j++) {
         const e = enemies[j];
-        if (e.hp <= 0 || e.aiState === 'phase_shift') continue;
+        if (e.hp <= 0 || e.aiState === 'phase_shift' || e.aiState === 'burrowed') continue;
         if (sweepSegmentVsCircle(p.x, p.y, nextX, nextY, e.x, e.y, p.radius + e.radius + 2)) {
           detonateMineProjectile(state, p);
           return;
@@ -2558,7 +3109,7 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
       let bestD = 175;
       for (let j = 0; j < enemies.length; j++) {
         const e = enemies[j];
-        if (e.hp <= 0 || e.aiState === 'phase_shift') continue;
+        if (e.hp <= 0 || e.aiState === 'phase_shift' || e.aiState === 'burrowed') continue;
         const d = Math.hypot(e.x - p.x, e.y - p.y);
         if (d < bestD) {
           bestD = d;
@@ -2586,7 +3137,7 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
       const endY = wallTrip ? wallTrip.y : ty1;
       for (let j = 0; j < enemies.length; j++) {
         const e = enemies[j];
-        if (e.hp <= 0 || e.aiState === 'phase_shift') continue;
+        if (e.hp <= 0 || e.aiState === 'phase_shift' || e.aiState === 'burrowed') continue;
         if (sweepSegmentVsCircle(p.x, p.y, endX, endY, e.x, e.y, e.radius + 3)) {
           detonateMineProjectile(state, p);
           return;
@@ -2597,7 +3148,7 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
       const triggerR = 38;
       for (let j = 0; j < enemies.length; j++) {
         const e = enemies[j];
-        if (e.hp <= 0 || e.aiState === 'phase_shift') continue;
+        if (e.hp <= 0 || e.aiState === 'phase_shift' || e.aiState === 'burrowed') continue;
         if (Math.hypot(e.x - p.x, e.y - p.y) <= triggerR + e.radius) {
           detonateMineProjectile(state, p);
           return;
@@ -2714,7 +3265,7 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
       let bestDistSq = 280 * 280;
       for (let j = 0; j < enemies.length; j++) {
         const e = enemies[j];
-        if (e.hp <= 0 || e.aiState === 'phase_shift') continue;
+        if (e.hp <= 0 || e.aiState === 'phase_shift' || e.aiState === 'burrowed') continue;
         const dSq = (e.x - p.x) * (e.x - p.x) + (e.y - p.y) * (e.y - p.y);
         if (dSq < bestDistSq) {
           bestDistSq = dSq;
@@ -2751,7 +3302,34 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
       : p.projKind === 'lobbed'
         ? sweepLobbedVsTilemap(state.map, p.x, p.y, nx, ny, p.radius, p.ethereal, p.z ?? 0)
         : sweepProjectileVsTilemap(state.map, p.x, p.y, nx, ny, p.radius, p.ethereal);
-  const maxEntityT = wallHit ? wallHit.t : 1.0;
+  let maxEntityT = wallHit ? wallHit.t : 1.0;
+
+  // Skadi's active destructible crystalline ice pillars block both player & enemy shots (and take damage from player hits)
+  const icePillars = state.bossHazards?.pillars;
+  let pillarHit: { pillarIdx: number; t: number; hx: number; hy: number } | null = null;
+  if (
+    !p.ethereal &&
+    p.projKind !== 'orbit' &&
+    (p.projKind !== 'lobbed' || (p.z ?? 0) < 14) &&
+    icePillars &&
+    icePillars.length > 0
+  ) {
+    for (let pi = 0; pi < icePillars.length; pi++) {
+      const pl = icePillars[pi];
+      if (pl.hp <= 0 || pl.warmupTicks > 0) continue;
+      const hit = sweepSegmentVsCircle(p.x, p.y, nx, ny, pl.x, pl.y, p.radius + pl.radius);
+      if (hit && hit.t <= maxEntityT + 1e-6) {
+        if (p.isMelee) {
+          damageBossIcePillar(state, pl, Math.max(12, p.damage));
+        } else if (!pillarHit || hit.t < pillarHit.t) {
+          pillarHit = { pillarIdx: pi, t: hit.t, hx: hit.x, hy: hit.y };
+        }
+      }
+    }
+    if (pillarHit) {
+      maxEntityT = Math.min(maxEntityT, pillarHit.t);
+    }
+  }
 
   let alive = true;
   let consumedByEntity = false;
@@ -2786,7 +3364,7 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
     if (canHitEnemies) {
       for (let j = 0; j < enemies.length; j++) {
         const e = enemies[j];
-        if (e.hp <= 0 || hasHitEnemy(p, e.id)) continue;
+        if (e.hp <= 0 || e.aiState === 'burrowed' || hasHitEnemy(p, e.id)) continue;
         const hit = sweepSegmentVsCircle(p.x, p.y, nx, ny, e.x, e.y, p.radius + e.radius);
         if (hit && hit.t <= maxEntityT + 1e-6) {
           if (p.isMelee) {
@@ -2880,6 +3458,7 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
         meleePowerChargeBonus: p.meleePowerChargeBonus,
         snareTicksOnHit: p.snareTicksOnHit,
         onKillNovaElement: p.onKillNovaElement,
+        piercesShield: p.projKind === 'rail' || p.pierceLeft > 0 || p.ethereal,
       });
 
       // Explosive, Lobbed, or Ragnarok Nova impact detonation.
@@ -3051,7 +3630,10 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
             : p.owner === 'frost'
               ? { name: 'FIMBULWINTER CRYSTAL' }
               : undefined;
-        applyDamageToPlayer(state, p.damage, p.x, p.y, elem, killerInfo);
+        const dealtToPlayer = applyDamageToPlayer(state, p.damage, p.x, p.y, elem, killerInfo);
+        if (dealtToPlayer && p.sourceEnemyId !== undefined) {
+          triggerVampiricHeal(state, p.sourceEnemyId);
+        }
         if (p.explosiveTier > 0) {
           triggerExplosion(state, hitP.x, hitP.y, 38, p.damage * 0.7, 'explosive', 'enemy', false);
         }
@@ -3069,6 +3651,40 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
         consumedByEntity = true;
       }
     }
+  }
+
+  // 2b. Skadi crystalline ice pillar impact (blocks enemy & player non-melee shots; player shots damage & shatter it!)
+  if (alive && !consumedByEntity && pillarHit && icePillars && icePillars[pillarHit.pillarIdx]) {
+    const pl = icePillars[pillarHit.pillarIdx];
+    const ndx = pillarHit.hx - pl.x;
+    const ndy = pillarHit.hy - pl.y;
+    const nlen = Math.hypot(ndx, ndy) || 1;
+    const normX = ndx / nlen;
+    const normY = ndy / nlen;
+    state.events.push({
+      type: 'projectile_hit',
+      x: pillarHit.hx,
+      y: pillarHit.hy,
+      normalX: normX,
+      normalY: normY,
+      color: '#90e0ef',
+      isWall: true,
+    });
+    if (p.owner === 'player') {
+      damageBossIcePillar(state, pl, Math.max(6, p.damage));
+    }
+    if (p.bouncesLeft > 0) {
+      p.bouncesLeft -= 1;
+      const dot = p.vx * normX + p.vy * normY;
+      p.vx = p.vx - 2 * dot * normX;
+      p.vy = p.vy - 2 * dot * normY;
+      p.x = pillarHit.hx + normX * 2;
+      p.y = pillarHit.hy + normY * 2;
+      return;
+    }
+    alive = false;
+    p.lifeTicks = 0;
+    consumedByEntity = true;
   }
 
   // 3. Wall impact / ricochet handling
@@ -3271,8 +3887,9 @@ export function stepProjectiles(state: SimState): void {
     projs.splice(0, projs.length - MAX_PROJECTILES);
   }
 
-  // Step active player weapon ground hazards & beam trail decay
+  // Step active player weapon ground hazards, beam trail decay, and hostile enemy ground hazards
   stepWeaponHazardsAndBeams(state);
+  stepEnemyHazards(state);
 
   // Reflect incoming enemy/frost projectiles during active melee swing arcs before player hit tests
   reflectEnemyProjectilesWithMelee(state);

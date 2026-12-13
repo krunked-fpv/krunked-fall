@@ -358,12 +358,29 @@ export type EnemyArchetype =
   | 'flier'
   | 'boss';
 
+export type EnemyTacticalRole =
+  | 'standard'
+  | 'shield_bearer'
+  | 'healer_totem'
+  | 'burrower'
+  | 'hazard_layer'
+  | 'loot_goblin'
+  | 'multi_shot';
+
+export type EnemyAffix =
+  | 'shielded'
+  | 'vampiric'
+  | 'hasted'
+  | 'splitter'
+  | 'volatile';
+
 export interface EnemyDef {
   id: string;
   sourceKey: string;
   name: string;
   spriteKey: string;
   archetype: EnemyArchetype;
+  tacticalRole?: EnemyTacticalRole;
   actMin: ActId;
   actMax: ActId;
   maxHp: number;
@@ -595,6 +612,25 @@ export interface BossTelegraph {
   color: string;
 }
 
+export interface EnemyGroundHazard {
+  id: number;
+  kind: 'acid' | 'fire' | 'spore' | 'rad' | 'mortar' | 'volatile_nova';
+  x: number;
+  y: number;
+  radius: number;
+  damage: number;
+  lifeTicks: number;
+  maxLifeTicks: number;
+  tickInterval: number;
+  warmupTicks: number;
+  color: string;
+  roomNodeId: string;
+  sourceDefId?: string;
+  sourceBossId?: BossId;
+  sourceEnemyId?: number;
+  leavesPoolKind?: 'acid' | 'fire' | 'spore' | 'rad';
+}
+
 export interface BossFlameLane {
   id: number;
   x0: number;
@@ -606,6 +642,8 @@ export interface BossFlameLane {
   maxLifeTicks: number;
   damage: number;
   color: string;
+  element?: ElementType;
+  bossId?: BossId;
 }
 
 export interface BossArtilleryStrike {
@@ -617,6 +655,11 @@ export interface BossArtilleryStrike {
   maxTicks: number;
   damage: number;
   color: string;
+  element?: ElementType;
+  bossId?: BossId;
+  leavesPoolKind?: 'fire' | 'rad' | 'acid' | 'spore';
+  impactShockwave?: boolean;
+  impactKind?: 'artillery' | 'meteor' | 'hand_slam' | 'blizzard';
 }
 
 export interface BossSweepingBeam {
@@ -632,12 +675,70 @@ export interface BossSweepingBeam {
   damage: number;
   color: string;
   phase2: boolean;
+  element?: ElementType;
+  bossId?: BossId;
+  anchorToBoss?: boolean;
+}
+
+export interface BossIcePillar {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  lifeTicks: number;
+  maxLifeTicks: number;
+  warmupTicks: number;
+  hitFlashTicks: number;
+  color: string;
+}
+
+export interface BossScythe {
+  id: number;
+  ownerId: number;
+  originX: number;
+  originY: number;
+  x: number;
+  y: number;
+  prevX: number;
+  prevY: number;
+  targetX: number;
+  targetY: number;
+  curveSide: -1 | 1;
+  radius: number;
+  spinAngle: number;
+  elapsedTicks: number;
+  warmupTicks: number;
+  outboundTicks: number;
+  returnTicks: number;
+  damage: number;
+  color: string;
+}
+
+export interface BossShockwaveRing {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  thickness: number;
+  elapsedTicks: number;
+  warmupTicks: number;
+  activeTicks: number;
+  damage: number;
+  element: ElementType;
+  color: string;
+  hitPlayer: boolean;
 }
 
 export interface BossHazardState {
   flameLanes: BossFlameLane[];
   strikes: BossArtilleryStrike[];
   beams: BossSweepingBeam[];
+  pillars?: BossIcePillar[];
+  scythes?: BossScythe[];
+  shockwaves?: BossShockwaveRing[];
 }
 
 export interface TileMapState {
@@ -739,7 +840,7 @@ export interface EnemyState {
   armor: number;
   aimAngle: number;
   facing: -1 | 1;
-  aiState: 'idle' | 'chase' | 'attack' | 'charge' | 'telegraph' | 'phase_shift';
+  aiState: 'idle' | 'chase' | 'attack' | 'charge' | 'telegraph' | 'phase_shift' | 'burrowed' | 'flee';
   stateTimer: number;
   attackCooldown: number;
   hitFlashTicks: number;
@@ -758,6 +859,25 @@ export interface EnemyState {
   bossBurstWindowTick?: number;
   bossBurstDamageInWindow?: number;
   bossBurstChipTick?: number;
+  affixes?: EnemyAffix[];
+  isElite?: boolean;
+  isMiniSplit?: boolean;
+  shieldHp?: number;
+  maxShieldHp?: number;
+  shieldRegenDelayTicks?: number;
+  frontalShieldArc?: number;
+  frontalShieldBrokenTicks?: number;
+  tetherTargetId?: number;
+  tetherTicks?: number;
+  buffedTicks?: number;
+  burrowCooldown?: number;
+  burrowEruptX?: number;
+  burrowEruptY?: number;
+  burrowSubmergeTicks?: number;
+  dashChainRemaining?: number;
+  rangedAttackNext?: boolean;
+  isBossDecoy?: boolean;
+  decoyOwnerId?: number;
   animFrame: number;
   animTimer: number;
   tintColor: string;
@@ -804,6 +924,7 @@ export interface ProjectileState {
   selfDamageImmune?: boolean;
   sourceDefId?: string;
   sourceBossId?: BossId;
+  sourceEnemyId?: number;
   hitEnemyIds?: number[];
   color: string;
   spriteKey: string;
@@ -1177,6 +1298,7 @@ export interface SimState {
   hubInteractables: HubInteractable[];
   activeBossId: BossId | null;
   bossHazards?: BossHazardState;
+  enemyHazards?: EnemyGroundHazard[];
   weaponHazards?: WeaponGroundHazard[];
   weaponBeams?: ActiveWeaponBeam[];
   weaponLightningArcs?: WeaponLightningArc[];

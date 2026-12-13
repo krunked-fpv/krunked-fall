@@ -8,7 +8,11 @@
 import type {
   AmmoType,
   BossHazardState,
+  BossIcePillar,
   BossId,
+  BossScythe,
+  BossShockwaveRing,
+  ElementType,
   EnemyState,
   ProjectileState,
   SimState,
@@ -26,6 +30,7 @@ import {
   pickRandomModForNode,
   pickRandomWeaponForNode,
   reserveProjectileSlot,
+  spawnEnemyHazard,
   spawnPickup,
   triggerExplosion,
   triggerHitstop,
@@ -45,10 +50,16 @@ import {
 
 const BOSS_AMMO_SUPPLY_INTERVAL_TICKS = 420;
 const MAX_BOSS_FLAME_LANES = 5;
-const MAX_BOSS_ARTILLERY_STRIKES = 6;
-const MAX_BOSS_SWEEPING_BEAMS = 4;
+const MAX_BOSS_ARTILLERY_STRIKES = 8;
+const MAX_BOSS_SWEEPING_BEAMS = 5;
+const MAX_BOSS_ICE_PILLARS = 6;
+const MAX_BOSS_SCYTHES = 3;
+const MAX_BOSS_SHOCKWAVES = 4;
 export const FLAME_LANE_WARMUP_TICKS = 22;
 export const BEAM_WARMUP_TICKS = 14;
+export const PILLAR_WARMUP_TICKS = 16;
+export const SCYTHE_WARMUP_TICKS = 18;
+export const SHOCKWAVE_WARMUP_TICKS = 18;
 
 /**
  * Safely clears matching projectiles without breaking an active `stepProjectiles`
@@ -76,6 +87,9 @@ export function createEmptyBossHazards(): BossHazardState {
     flameLanes: [],
     strikes: [],
     beams: [],
+    pillars: [],
+    scythes: [],
+    shockwaves: [],
   };
 }
 
@@ -83,6 +97,9 @@ export function ensureBossHazards(state: SimState): BossHazardState {
   if (!state.bossHazards) {
     state.bossHazards = createEmptyBossHazards();
   }
+  if (!state.bossHazards.pillars) state.bossHazards.pillars = [];
+  if (!state.bossHazards.scythes) state.bossHazards.scythes = [];
+  if (!state.bossHazards.shockwaves) state.bossHazards.shockwaves = [];
   return state.bossHazards;
 }
 
@@ -94,6 +111,252 @@ export function clearBossHazards(state: SimState): void {
   state.bossHazards.flameLanes.length = 0;
   state.bossHazards.strikes.length = 0;
   state.bossHazards.beams.length = 0;
+  if (state.bossHazards.pillars) state.bossHazards.pillars.length = 0;
+  else state.bossHazards.pillars = [];
+  if (state.bossHazards.scythes) state.bossHazards.scythes.length = 0;
+  else state.bossHazards.scythes = [];
+  if (state.bossHazards.shockwaves) state.bossHazards.shockwaves.length = 0;
+  else state.bossHazards.shockwaves = [];
+}
+
+/**
+ * Shatters one of Skadi's destructible crystalline ice pillars into radial icy shards.
+ */
+export function shatterBossIcePillar(
+  state: SimState,
+  pillar: BossIcePillar,
+  shardCount = 4,
+): void {
+  if (pillar.hp <= 0 && !(state.bossHazards?.pillars?.includes(pillar))) return;
+  pillar.hp = 0;
+  const pillars = state.bossHazards?.pillars;
+  if (pillars) {
+    const idx = pillars.indexOf(pillar);
+    if (idx >= 0) pillars.splice(idx, 1);
+  }
+  state.events.push({
+    type: 'explosion',
+    x: pillar.x,
+    y: pillar.y,
+    radius: 42,
+    element: 'freeze',
+    intensity: 0.72,
+  });
+  state.events.push({
+    type: 'floating_text',
+    x: pillar.x,
+    y: pillar.y - 14,
+    text: 'SHATTER!',
+    color: '#90e0ef',
+    scale: 0.9,
+  });
+  const loopScale = getBossLoopDamageMult(state.loopCount);
+  const shardDmg = Math.round(14 * loopScale);
+  const count = Math.max(4, Math.min(8, shardCount));
+  const baseOffset = (pillar.id * 0.43) % (Math.PI * 2);
+  for (let i = 0; i < count; i++) {
+    if (!reserveProjectileSlot(state, 'enemy')) break;
+    const ang = baseOffset + (Math.PI * 2 * i) / count;
+    const spd = 3.85;
+    state.projectiles.push({
+      id: state.nextEntityId++,
+      owner: 'enemy',
+      sourceDefId: 'boss_skadi_p2',
+      sourceBossId: 'skadi',
+      x: pillar.x + Math.cos(ang) * (pillar.radius + 4),
+      y: pillar.y + Math.sin(ang) * (pillar.radius + 4),
+      prevX: pillar.x,
+      prevY: pillar.y,
+      vx: Math.cos(ang) * spd,
+      vy: Math.sin(ang) * spd,
+      radius: 4.4,
+      damage: shardDmg,
+      damageType: 2,
+      speed: spd,
+      lifeTicks: 96,
+      maxLifeTicks: 96,
+      scale: 1.0,
+      bouncesLeft: 0,
+      pierceLeft: 0,
+      heatseekingRate: 0,
+      isMelee: false,
+      burnTier: 0,
+      freezeTier: 2,
+      acidTier: 0,
+      explosiveTier: 0,
+      radioactiveTier: 0,
+      lightningTier: 0,
+      lifestealChance: 0,
+      chainJump: false,
+      ethereal: false,
+      teleportOwner: false,
+      goldDropBonus: false,
+      ragnarokNova: false,
+      color: '#90e0ef',
+      spriteKey: 'proj_frost',
+    });
+  }
+}
+
+/**
+ * Applies player weapon/melee/explosion damage to one of Skadi's destructible ice pillars.
+ * Returns `true` when the pillar shatters.
+ */
+export function damageBossIcePillar(
+  state: SimState,
+  pillar: BossIcePillar,
+  damage: number,
+): boolean {
+  if (pillar.hp <= 0 || pillar.warmupTicks > 0 || damage <= 0) return false;
+  pillar.hp -= damage;
+  pillar.hitFlashTicks = 4;
+  if (pillar.hp <= 0) {
+    shatterBossIcePillar(state, pillar, 4);
+    return true;
+  }
+  return false;
+}
+
+function spawnBossIcePillar(
+  state: SimState,
+  rawX: number,
+  rawY: number,
+  color = '#48cae4',
+): BossIcePillar | null {
+  const bh = ensureBossHazards(state);
+  const pillars = bh.pillars!;
+  const p = state.player;
+  const baseAng = Math.atan2(rawY - p.y, rawX - p.x);
+  const baseDist = Math.max(76, Math.hypot(rawX - p.x, rawY - p.y));
+  const offsets = [0, 0.45, -0.45, 0.9, -0.9, 1.45, -1.45, Math.PI];
+
+  let chosen: { x: number; y: number } | null = null;
+  for (let o = 0; o < offsets.length; o++) {
+    const cx = o === 0 ? rawX : p.x + Math.cos(baseAng + offsets[o]) * baseDist;
+    const cy = o === 0 ? rawY : p.y + Math.sin(baseAng + offsets[o]) * baseDist;
+    const clamped = clampToArenaInterior(state, cx, cy, 3.0);
+    const safe = findNearestWalkablePos(state.map, clamped.x, clamped.y);
+    // Never spawn directly on top of the player (zero telefrag!)
+    if (Math.hypot(safe.x - p.x, safe.y - p.y) < p.radius + 13 + 32) {
+      continue;
+    }
+    // Avoid stacking pillars on top of each other
+    let overlaps = false;
+    for (let i = 0; i < pillars.length; i++) {
+      if (Math.hypot(pillars[i].x - safe.x, pillars[i].y - safe.y) < 28) {
+        overlaps = true;
+        break;
+      }
+    }
+    if (!overlaps) {
+      chosen = safe;
+      break;
+    }
+  }
+  if (!chosen) return null;
+
+  if (pillars.length >= MAX_BOSS_ICE_PILLARS) {
+    pillars.shift();
+  }
+  const hp = Math.round(72 * (1 + state.loopCount * 0.25));
+  const pillar: BossIcePillar = {
+    id: state.nextEntityId++,
+    x: chosen.x,
+    y: chosen.y,
+    radius: 13,
+    hp,
+    maxHp: hp,
+    lifeTicks: 480,
+    maxLifeTicks: 480,
+    warmupTicks: PILLAR_WARMUP_TICKS,
+    hitFlashTicks: 0,
+    color,
+  };
+  pillars.push(pillar);
+  return pillar;
+}
+
+function spawnBossShockwaveRing(
+  state: SimState,
+  opts: {
+    x: number;
+    y: number;
+    maxRadius: number;
+    damage: number;
+    element: ElementType;
+    color: string;
+    warmupTicks?: number;
+    activeTicks?: number;
+    thickness?: number;
+  },
+): BossShockwaveRing {
+  const bh = ensureBossHazards(state);
+  const rings = bh.shockwaves!;
+  if (rings.length >= MAX_BOSS_SHOCKWAVES) {
+    rings.shift();
+  }
+  const sw: BossShockwaveRing = {
+    id: state.nextEntityId++,
+    x: opts.x,
+    y: opts.y,
+    radius: 16,
+    maxRadius: Math.max(48, opts.maxRadius),
+    thickness: opts.thickness ?? 11,
+    elapsedTicks: 0,
+    warmupTicks: opts.warmupTicks ?? SHOCKWAVE_WARMUP_TICKS,
+    activeTicks: opts.activeTicks ?? 32,
+    damage: Math.max(8, Math.round(opts.damage)),
+    element: opts.element,
+    color: opts.color,
+    hitPlayer: false,
+  };
+  rings.push(sw);
+  return sw;
+}
+
+function spawnBossScythe(
+  state: SimState,
+  boss: EnemyState,
+  targetX: number,
+  targetY: number,
+  curveSide: -1 | 1,
+  damage: number,
+  color: string,
+): BossScythe {
+  const bh = ensureBossHazards(state);
+  const scythes = bh.scythes!;
+  if (scythes.length >= MAX_BOSS_SCYTHES) {
+    scythes.shift();
+  }
+  // Extend target slightly past player so the boomerang arc sweeps menacingly around the lane
+  const dx = targetX - boss.x;
+  const dy = targetY - boss.y;
+  const dist = Math.max(85, Math.min(220, Math.hypot(dx, dy) + 52));
+  const ang = Math.atan2(dy, dx);
+  const apex = clampToArenaInterior(state, boss.x + Math.cos(ang) * dist, boss.y + Math.sin(ang) * dist, 2.2);
+  const sc: BossScythe = {
+    id: state.nextEntityId++,
+    ownerId: boss.id,
+    originX: boss.x,
+    originY: boss.y,
+    x: boss.x,
+    y: boss.y,
+    prevX: boss.x,
+    prevY: boss.y,
+    targetX: apex.x,
+    targetY: apex.y,
+    curveSide,
+    radius: 17,
+    spinAngle: ang,
+    elapsedTicks: 0,
+    warmupTicks: SCYTHE_WARMUP_TICKS,
+    outboundTicks: 38,
+    returnTicks: 38,
+    damage: Math.max(12, Math.round(damage)),
+    color,
+  };
+  scythes.push(sc);
+  return sc;
 }
 
 function pointToSegmentDist(
@@ -258,7 +521,7 @@ function isBlinkBossPattern(boss: EnemyState, pattern: string): boolean {
     const slot = boss.bossPatternIndex % 3;
     return boss.bossPhase === 2 && (slot === 0 || slot === 1);
   }
-  return pattern.includes('blink') || pattern.includes('bifrost');
+  return pattern.includes('blink') || pattern.includes('bifrost') || pattern.includes('clone');
 }
 
 function computePlannedBossBlinkDest(
@@ -308,19 +571,27 @@ function getBossProjectileBaseSpeed(act: number, phase2: boolean): number {
   return phase2 ? 5.2 : 4.5;
 }
 
-function spawnKrunkedFlameLane(
+function spawnBossHazardLane(
   state: SimState,
   x0: number,
   y0: number,
   x1: number,
   y1: number,
   phase: 1 | 2,
+  opts: {
+    bossId?: BossId;
+    color?: string;
+    element?: ElementType;
+    halfWidth?: number;
+    activeTicks?: number;
+    damage?: number;
+  } = {},
 ): void {
   const bh = ensureBossHazards(state);
   const a = clampToArenaInterior(state, x0, y0, 2.2);
   const b = clampToArenaInterior(state, x1, y1, 2.2);
-  const color = phase === 2 ? '#ff3b5c' : '#ff8c24';
-  const activeTicks = phase === 2 ? 165 : 140;
+  const color = opts.color ?? (phase === 2 ? '#ff3b5c' : '#ff8c24');
+  const activeTicks = opts.activeTicks ?? (phase === 2 ? 165 : 140);
   const lifeTicks = activeTicks + FLAME_LANE_WARMUP_TICKS;
   if (bh.flameLanes.length >= MAX_BOSS_FLAME_LANES) {
     bh.flameLanes.shift();
@@ -332,15 +603,17 @@ function spawnKrunkedFlameLane(
     y0: a.y,
     x1: b.x,
     y1: b.y,
-    halfWidth: phase === 2 ? 8 : 7,
+    halfWidth: opts.halfWidth ?? (phase === 2 ? 8 : 7),
     lifeTicks,
     maxLifeTicks: lifeTicks,
-    damage: Math.round((phase === 2 ? 16 : 12) * dmgScale),
+    damage: Math.round((opts.damage ?? (phase === 2 ? 16 : 12)) * dmgScale),
     color,
+    element: opts.element ?? 'burn',
+    bossId: opts.bossId ?? 'krunked',
   });
   state.events.push({
     type: 'boss_flame_lane',
-    bossId: 'krunked',
+    bossId: opts.bossId ?? 'krunked',
     x0: a.x,
     y0: a.y,
     x1: b.x,
@@ -350,6 +623,17 @@ function spawnKrunkedFlameLane(
   });
 }
 
+function spawnKrunkedFlameLane(
+  state: SimState,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  phase: 1 | 2,
+): void {
+  spawnBossHazardLane(state, x0, y0, x1, y1, phase, { bossId: 'krunked' });
+}
+
 function spawnKrunkedArtilleryCluster(
   state: SimState,
   boss: EnemyState,
@@ -357,7 +641,8 @@ function spawnKrunkedArtilleryCluster(
 ): void {
   const bh = ensureBossHazards(state);
   const p = state.player;
-  const count = phase === 2 ? 5 : 3;
+  const loopBonus = state.loopCount >= 1 ? 1 : 0;
+  const count = (phase === 2 ? 5 : 3) + loopBonus;
   const baseDelay = phase === 2 ? 46 : 56;
   const radius = phase === 2 ? 42 : 36;
   const color = '#ff2846';
@@ -390,6 +675,9 @@ function spawnKrunkedArtilleryCluster(
       maxTicks: delayTicks,
       damage: strikeDmg,
       color,
+      element: 'burn',
+      bossId: 'krunked',
+      impactKind: 'artillery',
     });
     state.events.push({
       type: 'boss_artillery_mark',
@@ -411,18 +699,22 @@ function spawnKrunkedSweepingBeam(
   phase: 1 | 2,
 ): void {
   const bh = ensureBossHazards(state);
-  const beamCount = phase === 2 ? 2 : 1;
+  const loopExtra = state.loopCount >= 1 ? 1 : 0;
+  const beamCount = Math.min(3, (phase === 2 ? 2 : 1) + loopExtra);
   const activeTicks = phase === 2 ? 68 : 58;
   const lifeTicks = activeTicks + BEAM_WARMUP_TICKS;
   const sweepDir = boss.bossPatternIndex % 2 === 0 ? 1 : -1;
-  const sweepRad = (phase === 2 ? 1.82 : 1.38) * sweepDir;
+  const sweepRad = (phase === 2 ? 1.82 : 1.38) * (state.loopCount >= 1 ? 1.08 : 1.0) * sweepDir;
   const angularVel = sweepRad / activeTicks;
   const length = phase === 2 ? 390 : 340;
   const halfWidth = phase === 2 ? 8 : 6.5;
   const color = phase === 2 ? '#ff1f5a' : '#ffd700';
 
   for (let i = 0; i < beamCount; i++) {
-    const startAngle = aimAngle - sweepRad * 0.5 + (i === 1 ? Math.PI * 0.78 : 0);
+    const startAngle =
+      aimAngle -
+      sweepRad * 0.5 +
+      (beamCount === 2 ? (i === 1 ? Math.PI * 0.78 : 0) : (Math.PI * 2 * i) / beamCount);
     if (bh.beams.length >= MAX_BOSS_SWEEPING_BEAMS) {
       bh.beams.shift();
     }
@@ -440,6 +732,9 @@ function spawnKrunkedSweepingBeam(
       damage: beamDmg,
       color,
       phase2: phase === 2,
+      element: 'burn',
+      bossId: 'krunked',
+      anchorToBoss: true,
     });
     state.events.push({
       type: 'boss_beam_sweep',
@@ -591,7 +886,7 @@ export function stepBossHazards(state: SimState): void {
     name: killerName,
   };
 
-  // 1. Molten flame hazard lanes (ignite after crisp FLAME_LANE_WARMUP_TICKS telegraph)
+  // 1. Molten / frost hazard lanes (ignite after crisp FLAME_LANE_WARMUP_TICKS telegraph)
   for (let i = bh.flameLanes.length - 1; i >= 0; i--) {
     const fl = bh.flameLanes[i];
     fl.lifeTicks -= 1;
@@ -602,20 +897,47 @@ export function stepBossHazards(state: SimState): void {
       fl.lifeTicks > 8 &&
       pointToSegmentDist(p.x, p.y, fl.x0, fl.y0, fl.x1, fl.y1) <= fl.halfWidth + p.radius * 0.6
     ) {
-      applyDamageToPlayer(state, fl.damage, (fl.x0 + fl.x1) * 0.5, (fl.y0 + fl.y1) * 0.5, 'burn', killerInfo);
+      applyDamageToPlayer(state, fl.damage, (fl.x0 + fl.x1) * 0.5, (fl.y0 + fl.y1) * 0.5, fl.element ?? 'burn', killerInfo);
     }
     if (fl.lifeTicks <= 0) {
       bh.flameLanes.splice(i, 1);
     }
   }
 
-  // 2. Ground-reticle artillery strikes
+  // 2. Ground-reticle artillery / meteor / hand-slam / blizzard strikes
   for (let i = bh.strikes.length - 1; i >= 0; i--) {
     const st = bh.strikes[i];
     st.ticksLeft -= 1;
     if (st.ticksLeft <= 0) {
       if (state.screenMode === 'combat') {
-        triggerExplosion(state, st.x, st.y, st.radius, st.damage, 'burn', 'enemy', false);
+        const strikeElem = st.element ?? 'burn';
+        triggerExplosion(state, st.x, st.y, st.radius, st.damage, strikeElem, 'enemy', false);
+        if (st.leavesPoolKind) {
+          spawnEnemyHazard(state, {
+            kind: st.leavesPoolKind,
+            x: st.x,
+            y: st.y,
+            radius: 19,
+            damage: Math.max(6, Math.round(st.damage * 0.32)),
+            lifeTicks: 112,
+            warmupTicks: 18,
+            color: st.color,
+            sourceBossId: st.bossId ?? state.activeBossId ?? undefined,
+          });
+        }
+        if (st.impactShockwave) {
+          spawnBossShockwaveRing(state, {
+            x: st.x,
+            y: st.y,
+            maxRadius: 96,
+            damage: Math.max(12, Math.round(st.damage * 0.78)),
+            element: strikeElem,
+            color: st.color,
+            warmupTicks: 0,
+            activeTicks: 26,
+            thickness: 10,
+          });
+        }
         if ((state.screenMode as string) === 'gameover' && !state.runStats.killerBossId && state.activeBossId) {
           state.runStats.killerBossId = killerInfo.bossId;
           state.runStats.killerDefId = killerInfo.defId;
@@ -626,12 +948,12 @@ export function stepBossHazards(state: SimState): void {
     }
   }
 
-  // 3. Sweeping golden / crimson energy beams (charge-up warmup before sweeping & burning)
+  // 3. Sweeping / rotating energy & frost beams (charge-up warmup before sweeping & burning)
   for (let i = bh.beams.length - 1; i >= 0; i--) {
     const bm = bh.beams[i];
     bm.lifeTicks -= 1;
     const elapsed = bm.maxLifeTicks - bm.lifeTicks;
-    if (activeBoss) {
+    if (activeBoss && bm.anchorToBoss !== false) {
       bm.originX = activeBoss.x;
       bm.originY = activeBoss.y;
     }
@@ -646,10 +968,108 @@ export function stepBossHazards(state: SimState): void {
       bm.lifeTicks > 2 &&
       pointToSegmentDist(p.x, p.y, bm.originX, bm.originY, endX, endY) <= bm.halfWidth + p.radius * 0.55
     ) {
-      applyDamageToPlayer(state, bm.damage, bm.originX, bm.originY, 'burn', killerInfo);
+      applyDamageToPlayer(state, bm.damage, bm.originX, bm.originY, bm.element ?? 'burn', killerInfo);
     }
     if (bm.lifeTicks <= 0) {
       bh.beams.splice(i, 1);
+    }
+  }
+
+  // 4. Skadi's destructible crystalline ice pillars
+  const pillars = bh.pillars;
+  if (pillars && pillars.length > 0) {
+    for (let i = pillars.length - 1; i >= 0; i--) {
+      const pl = pillars[i];
+      if (pl.warmupTicks > 0) pl.warmupTicks -= 1;
+      if (pl.hitFlashTicks > 0) pl.hitFlashTicks -= 1;
+      pl.lifeTicks -= 1;
+      if (pl.hp <= 0 || pl.lifeTicks <= 0) {
+        pillars.splice(i, 1);
+      }
+    }
+  }
+
+  // 5. Hel's giant returning boomerang scythes (curved outbound arc -> curved return to Hel)
+  const scythes = bh.scythes;
+  if (scythes && scythes.length > 0) {
+    for (let i = scythes.length - 1; i >= 0; i--) {
+      const sc = scythes[i];
+      sc.prevX = sc.x;
+      sc.prevY = sc.y;
+      sc.elapsedTicks += 1;
+      const totalTicks = sc.warmupTicks + sc.outboundTicks + sc.returnTicks;
+      if (sc.elapsedTicks <= sc.warmupTicks) {
+        if (activeBoss && activeBoss.id === sc.ownerId) {
+          sc.originX = activeBoss.x;
+          sc.originY = activeBoss.y;
+          sc.x = activeBoss.x;
+          sc.y = activeBoss.y;
+        }
+        sc.spinAngle += 0.12;
+      } else {
+        const flightTick = sc.elapsedTicks - sc.warmupTicks;
+        sc.spinAngle += 0.42 * sc.curveSide;
+        const retX = activeBoss && activeBoss.id === sc.ownerId ? activeBoss.x : sc.originX;
+        const retY = activeBoss && activeBoss.id === sc.ownerId ? activeBoss.y : sc.originY;
+        const dx = sc.targetX - sc.originX;
+        const dy = sc.targetY - sc.originY;
+        const len = Math.hypot(dx, dy) || 1;
+        const perpX = (-dy / len) * sc.curveSide;
+        const perpY = (dx / len) * sc.curveSide;
+        const curveAmp = Math.min(82, Math.max(46, len * 0.44));
+
+        if (flightTick <= sc.outboundTicks) {
+          const u = flightTick / Math.max(1, sc.outboundTicks);
+          const inv = 1 - u;
+          const ctrlX = (sc.originX + sc.targetX) * 0.5 + perpX * curveAmp;
+          const ctrlY = (sc.originY + sc.targetY) * 0.5 + perpY * curveAmp;
+          sc.x = inv * inv * sc.originX + 2 * inv * u * ctrlX + u * u * sc.targetX;
+          sc.y = inv * inv * sc.originY + 2 * inv * u * ctrlY + u * u * sc.targetY;
+        } else {
+          const u = Math.min(1, (flightTick - sc.outboundTicks) / Math.max(1, sc.returnTicks));
+          const inv = 1 - u;
+          const ctrlX = (sc.targetX + retX) * 0.5 - perpX * curveAmp * 0.72;
+          const ctrlY = (sc.targetY + retY) * 0.5 - perpY * curveAmp * 0.72;
+          sc.x = inv * inv * sc.targetX + 2 * inv * u * ctrlX + u * u * retX;
+          sc.y = inv * inv * sc.targetY + 2 * inv * u * ctrlY + u * u * retY;
+        }
+
+        damageTilesInRadius(state, sc.x, sc.y, sc.radius * 0.75, 18);
+        if (
+          state.screenMode === 'combat' &&
+          !p.isInvisible &&
+          Math.hypot(p.x - sc.x, p.y - sc.y) <= sc.radius + p.radius * 0.72
+        ) {
+          applyDamageToPlayer(state, sc.damage, sc.x, sc.y, 'none', killerInfo);
+        }
+      }
+      if (sc.elapsedTicks >= totalTicks) {
+        scythes.splice(i, 1);
+      }
+    }
+  }
+
+  // 6. Expanding boss shockwave rings (Fenrir P2 howl ring & Hel hand-slam shockwaves)
+  const shockwaves = bh.shockwaves;
+  if (shockwaves && shockwaves.length > 0) {
+    for (let i = shockwaves.length - 1; i >= 0; i--) {
+      const sw = shockwaves[i];
+      sw.elapsedTicks += 1;
+      if (sw.elapsedTicks > sw.warmupTicks) {
+        const activeElapsed = sw.elapsedTicks - sw.warmupTicks;
+        const frac = Math.min(1, activeElapsed / Math.max(1, sw.activeTicks));
+        sw.radius = 16 + (sw.maxRadius - 16) * frac;
+        if (state.screenMode === 'combat' && !sw.hitPlayer && !p.isInvisible) {
+          const distP = Math.hypot(p.x - sw.x, p.y - sw.y);
+          if (Math.abs(distP - sw.radius) <= sw.thickness * 0.65 + p.radius * 0.6) {
+            const dealt = applyDamageToPlayer(state, sw.damage, sw.x, sw.y, sw.element, killerInfo);
+            if (dealt) sw.hitPlayer = true;
+          }
+        }
+      }
+      if (sw.elapsedTicks >= sw.warmupTicks + sw.activeTicks) {
+        shockwaves.splice(i, 1);
+      }
     }
   }
 }
@@ -836,9 +1256,16 @@ export function transitionBossToPhase2(state: SimState, boss: EnemyState): void 
   boss.bossBurstDamageInWindow = 0;
   boss.bossBurstChipTick = undefined;
 
-  // Clear incoming enemy projectiles, prior boss hazards, and reset Phase 2 Fimbulwinter window
+  // Clear incoming enemy projectiles, prior boss hazards, holographic decoys & reset Phase 2 Fimbulwinter window
   clearProjectilesMatching(state, (pr) => pr.owner !== 'player');
   clearBossHazards(state);
+  if (state.enemyHazards) state.enemyHazards.length = 0;
+  boss.dashChainRemaining = 0;
+  for (let i = state.enemies.length - 1; i >= 0; i--) {
+    if (state.enemies[i].isBossDecoy) {
+      state.enemies.splice(i, 1);
+    }
+  }
   resetFreezeStorm(state, getBossFreezeThreshold(state.loopCount));
 
   if (boss.bossId === 'krunked') {
@@ -965,6 +1392,7 @@ export function onBossDefeated(state: SimState, boss: EnemyState): void {
     resetFreezeStorm(state, getBossFreezeThreshold(state.loopCount));
   }
   clearBossHazards(state);
+  if (state.enemyHazards) state.enemyHazards.length = 0;
   for (let i = 0; i < state.enemies.length; i++) {
     const other = state.enemies[i];
     if (other.id !== boss.id && !other.isBoss && other.hp > 0) {
@@ -1147,6 +1575,840 @@ function getPatternKind(pattern: string): 'charge' | 'cone' | 'ring' | 'aoe' | '
   return 'summon';
 }
 
+function executeFenrirPattern(
+  state: SimState,
+  boss: EnemyState,
+  pattern: string,
+  aimAngle: number,
+  baseDmg: number,
+  baseSpd: number,
+  color: string,
+): boolean {
+  const p = state.player;
+  const p2 = boss.bossPhase === 2;
+  const loopBonus = state.loopCount >= 1 ? 1 : 0;
+  const elemOpts = { radioactiveTier: 2 };
+
+  if (pattern === 'lunge_charge' || pattern === 'triple_wall_shatter_charge') {
+    const chargeAngle = boss.bossTelegraph
+      ? Math.atan2(boss.bossTelegraph.targetY - boss.y, boss.bossTelegraph.targetX - boss.x)
+      : aimAngle;
+    const chargeSpeed = p2 ? 6.5 : 5.3;
+    boss.vx = Math.cos(chargeAngle) * chargeSpeed;
+    boss.vy = Math.sin(chargeAngle) * chargeSpeed;
+    boss.aiState = 'charge';
+    boss.stateTimer = p2 ? 26 : 24;
+    boss.telegraphTotal = 0;
+    boss.bossTelegraph = null;
+    // True 3-step chained telegraphed lunge in P2 (+1 step in Loop 1+); 2-step in P1 Loop 1+
+    boss.dashChainRemaining = p2 ? 2 + loopBonus : loopBonus;
+    addCameraTrauma(state, 0.32, Math.cos(chargeAngle), Math.sin(chargeAngle));
+    spawnEnemyHazard(state, {
+      kind: 'rad',
+      x: boss.x,
+      y: boss.y,
+      radius: 20,
+      damage: Math.max(8, Math.round(baseDmg * 0.55)),
+      lifeTicks: 135,
+      warmupTicks: 16,
+      color: p2 ? '#ff6d00' : '#9ef01a',
+      sourceBossId: 'fenrir',
+    });
+    return true;
+  }
+
+  if (pattern === 'nuclear_shockwave_ring' || pattern === 'howl_wolf_summon') {
+    // Readable expanding howl shockwave ring + wolf pack summon in P1 / radial meltdown ring in P2
+    spawnBossShockwaveRing(state, {
+      x: boss.x,
+      y: boss.y,
+      maxRadius: p2 ? 158 + loopBonus * 22 : 112,
+      damage: Math.round(baseDmg * (p2 ? 1.15 : 0.9)),
+      element: 'radioactive',
+      color,
+      warmupTicks: SHOCKWAVE_WARMUP_TICKS,
+      activeTicks: p2 ? 34 : 28,
+      thickness: 12,
+    });
+    if (pattern === 'howl_wolf_summon') {
+      const existingNonBoss = state.enemies.filter((e) => !e.isBoss).length;
+      if (existingNonBoss < 5 && state.enemies.length < MAX_ENEMIES - 2) {
+        const count = 1 + loopBonus;
+        for (let s = 0; s < count; s++) {
+          const a = aimAngle + (s === 0 ? 1.05 : -1.05);
+          const wolf = createEnemyState(
+            state,
+            'bluewolf',
+            boss.x + Math.cos(a) * (boss.radius + 24),
+            boss.y + Math.sin(a) * (boss.radius + 24),
+          );
+          wolf.aiState = 'chase';
+          state.enemies.push(wolf);
+        }
+      }
+    }
+    const ringCount = p2 ? 14 + loopBonus * 2 : 8;
+    const offset = (state.tick * 0.11) % (Math.PI * 2);
+    for (let i = 0; i < ringCount; i++) {
+      const a = offset + (Math.PI * 2 * i) / ringCount;
+      fireBossProjectile(state, boss, a, baseSpd * 0.9, baseDmg * 0.9, color, {
+        ...elemOpts,
+        radius: 5.2,
+      });
+    }
+    addCameraTrauma(state, p2 ? 0.45 : 0.28, 0, 1);
+    boss.aiState = 'chase';
+    boss.stateTimer = p2 ? 24 : 36;
+    boss.bossTelegraph = null;
+    return true;
+  }
+
+  // `rad_cone_spray` (P1) & `meltdown_spiral_barrage` (P2)
+  const count = p2 ? 14 : 7;
+  if (p2) {
+    const offset = (state.tick * 0.14) % (Math.PI * 2);
+    for (let i = 0; i < count; i++) {
+      const a = offset + (Math.PI * 2 * i) / count;
+      fireBossProjectile(state, boss, a, baseSpd * 0.92, baseDmg, color, elemOpts);
+      fireBossProjectile(state, boss, a + Math.PI / count, baseSpd * 0.66, baseDmg * 0.85, color, elemOpts);
+    }
+  } else {
+    for (let i = 0; i < count; i++) {
+      const frac = i / (count - 1) - 0.5;
+      fireBossProjectile(state, boss, aimAngle + frac * 0.95, baseSpd * (0.92 + (i % 2) * 0.16), baseDmg, color, elemOpts);
+    }
+  }
+  // Lay 2 irradiated ground puddles flanking the player's lane
+  for (let k = -1; k <= 1; k += 2) {
+    const a = aimAngle + k * 0.42;
+    spawnEnemyHazard(state, {
+      kind: 'rad',
+      x: boss.x + Math.cos(a) * Math.min(115, Math.hypot(p.x - boss.x, p.y - boss.y) * 0.78),
+      y: boss.y + Math.sin(a) * Math.min(115, Math.hypot(p.x - boss.x, p.y - boss.y) * 0.78),
+      radius: 19,
+      damage: Math.max(8, Math.round(baseDmg * 0.5)),
+      lifeTicks: 145,
+      warmupTicks: 18,
+      color,
+      sourceBossId: 'fenrir',
+    });
+  }
+  boss.aiState = 'chase';
+  boss.stateTimer = p2 ? 24 : 34;
+  boss.bossTelegraph = null;
+  return true;
+}
+
+function executeSkadiPattern(
+  state: SimState,
+  boss: EnemyState,
+  pattern: string,
+  aimAngle: number,
+  baseDmg: number,
+  baseSpd: number,
+  color: string,
+): boolean {
+  const p = state.player;
+  const p2 = boss.bossPhase === 2;
+  const phase: 1 | 2 = p2 ? 2 : 1;
+  const loopBonus = state.loopCount >= 1 ? 1 : 0;
+  const bh = ensureBossHazards(state);
+  const elemOpts = { freezeTier: 2 };
+
+  if (pattern === 'ice_pillar_ring') {
+    // Spawn real destructible crystalline ice pillars around the arena at safe player clearance
+    const pillarCount = 3 + loopBonus;
+    const baseAng = aimAngle + 0.52;
+    for (let i = 0; i < pillarCount; i++) {
+      const a = baseAng + (Math.PI * 2 * i) / pillarCount;
+      const dist = 84 + (i % 2) * 26;
+      spawnBossIcePillar(state, boss.x + Math.cos(a) * dist, boss.y + Math.sin(a) * dist, '#48cae4');
+    }
+    for (let i = -2; i <= 2; i++) {
+      fireBossProjectile(state, boss, aimAngle + i * 0.24, baseSpd * 0.94, baseDmg * 0.9, color, {
+        ...elemOpts,
+        bouncesLeft: 1,
+      });
+    }
+    boss.aiState = 'chase';
+    boss.stateTimer = 34;
+    boss.bossTelegraph = null;
+    return true;
+  }
+
+  if (pattern === 'shatter_star_burst') {
+    // Shatter every existing active crystalline ice pillar into a 6-way icy shard burst!
+    const activePillars = (bh.pillars ?? []).slice();
+    for (let i = 0; i < activePillars.length; i++) {
+      shatterBossIcePillar(state, activePillars[i], 6);
+    }
+    // Spawn 2 fresh flanking crystalline ice pillars for continued P2 cover/shatter dynamics
+    for (let k = -1; k <= 1; k += 2) {
+      const a = aimAngle + k * 1.08;
+      spawnBossIcePillar(state, boss.x + Math.cos(a) * 92, boss.y + Math.sin(a) * 92, '#00f5d4');
+    }
+    const starCount = 12 + loopBonus * 2;
+    const off = (state.tick * 0.12) % (Math.PI * 2);
+    for (let i = 0; i < starCount; i++) {
+      const a = off + (Math.PI * 2 * i) / starCount;
+      fireBossProjectile(state, boss, a, baseSpd * 0.95, baseDmg, color, elemOpts);
+    }
+    addCameraTrauma(state, 0.36, 0, 1);
+    boss.aiState = 'chase';
+    boss.stateTimer = 26;
+    boss.bossTelegraph = null;
+    return true;
+  }
+
+  if (pattern === 'glacial_crossfire') {
+    // True warming-up -> lethal frost cross-beams (dimmed visually & in Pass 5 during warmup!)
+    const beamCount = 2 + loopBonus;
+    const activeTicks = 56;
+    const lifeTicks = activeTicks + BEAM_WARMUP_TICKS;
+    const sweepDir = boss.bossPatternIndex % 2 === 0 ? 1 : -1;
+    const sweepRad = 1.24 * sweepDir;
+    const angularVel = sweepRad / activeTicks;
+    for (let i = 0; i < beamCount; i++) {
+      const startAngle = aimAngle - sweepRad * 0.5 + (Math.PI * 2 * i) / beamCount;
+      if (bh.beams.length >= MAX_BOSS_SWEEPING_BEAMS) bh.beams.shift();
+      bh.beams.push({
+        id: state.nextEntityId++,
+        originX: boss.x,
+        originY: boss.y,
+        angle: startAngle,
+        angularVel,
+        length: 340,
+        halfWidth: 6.5,
+        lifeTicks,
+        maxLifeTicks: lifeTicks,
+        damage: Math.round(baseDmg * 1.05),
+        color: '#00f5d4',
+        phase2: true,
+        element: 'freeze',
+        bossId: 'skadi',
+        anchorToBoss: true,
+      });
+      if (i === 0) {
+        state.events.push({
+          type: 'boss_beam_sweep',
+          bossId: 'skadi',
+          x: boss.x,
+          y: boss.y,
+          startAngle,
+          sweepRad,
+          length: 340,
+          color: '#00f5d4',
+          phase: 2,
+        });
+      }
+    }
+    addCameraTrauma(state, 0.38, Math.cos(aimAngle), Math.sin(aimAngle));
+    boss.aiState = 'chase';
+    boss.stateTimer = 28;
+    boss.bossTelegraph = null;
+    return true;
+  }
+
+  if (pattern === 'valkyrie_dash_slash') {
+    const chargeAngle = boss.bossTelegraph
+      ? Math.atan2(boss.bossTelegraph.targetY - boss.y, boss.bossTelegraph.targetX - boss.x)
+      : aimAngle;
+    const startX = boss.x;
+    const startY = boss.y;
+    const endX = startX + Math.cos(chargeAngle) * 140;
+    const endY = startY + Math.sin(chargeAngle) * 140;
+    spawnBossHazardLane(state, startX, startY, endX, endY, 2, {
+      bossId: 'skadi',
+      color: '#00f5d4',
+      element: 'freeze',
+      halfWidth: 7,
+      activeTicks: 120,
+      damage: 14,
+    });
+    boss.vx = Math.cos(chargeAngle) * 6.4;
+    boss.vy = Math.sin(chargeAngle) * 6.4;
+    boss.aiState = 'charge';
+    boss.stateTimer = 26;
+    boss.bossTelegraph = null;
+    for (let k = -2; k <= 2; k++) {
+      fireBossProjectile(state, boss, chargeAngle + k * 0.28, baseSpd, baseDmg * 0.85, color, elemOpts);
+    }
+    return true;
+  }
+
+  if (pattern === 'blizzard_drift') {
+    const existingNonBoss = state.enemies.filter((e) => !e.isBoss).length;
+    if (existingNonBoss < 5 && state.enemies.length < MAX_ENEMIES - 2) {
+      const wolf = createEnemyState(
+        state,
+        'snowwolf',
+        boss.x + Math.cos(aimAngle + 1.1) * (boss.radius + 24),
+        boss.y + Math.sin(aimAngle + 1.1) * (boss.radius + 24),
+      );
+      wolf.aiState = 'chase';
+      state.enemies.push(wolf);
+    }
+    const tx = boss.bossTelegraph?.targetX ?? p.x;
+    const ty = boss.bossTelegraph?.targetY ?? p.y;
+    triggerExplosion(state, tx, ty, 52, baseDmg * 0.95, 'freeze', 'enemy', false);
+    for (let i = -2; i <= 2; i++) {
+      fireBossProjectile(state, boss, aimAngle + i * 0.22, baseSpd, baseDmg * 0.85, color, elemOpts);
+    }
+    boss.aiState = 'chase';
+    boss.stateTimer = 36;
+    boss.bossTelegraph = null;
+    return true;
+  }
+
+  // `frost_lance_volley` (P1)
+  if ((bh.pillars?.length ?? 0) === 0) {
+    spawnBossIcePillar(
+      state,
+      boss.x + Math.cos(aimAngle + 0.85) * 86,
+      boss.y + Math.sin(aimAngle + 0.85) * 86,
+      '#48cae4',
+    );
+  }
+  for (let i = 0; i < 6; i++) {
+    const frac = i / 5 - 0.5;
+    fireBossProjectile(state, boss, aimAngle + frac * 0.85, baseSpd * (0.92 + (i % 2) * 0.18), baseDmg, color, {
+      ...elemOpts,
+      bouncesLeft: 1,
+    });
+  }
+  boss.aiState = 'chase';
+  boss.stateTimer = 32;
+  boss.bossTelegraph = null;
+  return true;
+}
+
+function executeLokiBodyPattern(
+  state: SimState,
+  boss: EnemyState,
+  pattern: string,
+  aimAngle: number,
+  baseDmg: number,
+  baseSpd: number,
+  color: string,
+): boolean {
+  const p = state.player;
+  const p2 = boss.bossPhase === 2;
+  const phase: 1 | 2 = p2 ? 2 : 1;
+  const loopBonus = state.loopCount >= 1 ? 1 : 0;
+  const bh = ensureBossHazards(state);
+
+  if (pattern === 'clone_decoy_split' || pattern === 'overdrive_clone_storm') {
+    // Strictly honor telegraphed zero-telefrag blink swap!
+    const minSafe = boss.radius + p.radius + 54;
+    const dest = resolveLockedBlinkDestination(state, boss, 3.2, minSafe);
+    if (!dest) {
+      return abortBossBlinkIntoRecovery(boss);
+    }
+    const prevX = boss.x;
+    const prevY = boss.y;
+    boss.x = dest.x;
+    boss.y = dest.y;
+    boss.prevX = dest.x;
+    boss.prevY = dest.y;
+
+    // Replace existing holographic decoys cleanly (bounded: 1 in P1, 2 in P2, +1 in Loop 1+ capped at 3)
+    for (let i = state.enemies.length - 1; i >= 0; i--) {
+      if (state.enemies[i].isBossDecoy) {
+        state.enemies.splice(i, 1);
+      }
+    }
+    const desiredDecoys = Math.min(3, (p2 ? 2 : 1) + loopBonus);
+    const updatedAim = Math.atan2(p.y - boss.y, p.x - boss.x);
+    for (let dIdx = 0; dIdx < desiredDecoys; dIdx++) {
+      if (state.enemies.length >= MAX_ENEMIES - 2) break;
+      const candX =
+        dIdx === 0
+          ? prevX
+          : p.x + Math.cos(updatedAim + Math.PI * (0.65 * (dIdx % 2 === 0 ? 1 : -1))) * 135;
+      const candY =
+        dIdx === 0
+          ? prevY
+          : p.y + Math.sin(updatedAim + Math.PI * (0.65 * (dIdx % 2 === 0 ? 1 : -1))) * 135;
+      const safeSpot = pickSafeBossBlinkPos(state, boss, candX, candY, 3.2);
+      const decoy = createEnemyState(state, 'bodyclone', safeSpot.x, safeSpot.y);
+      decoy.isBossDecoy = true;
+      decoy.decoyOwnerId = boss.id;
+      decoy.maxHp = 18;
+      decoy.hp = 18;
+      decoy.radius = 12;
+      decoy.aiState = 'chase';
+      decoy.attackCooldown = 36 + dIdx * 14;
+      decoy.tintColor = color;
+      state.enemies.push(decoy);
+    }
+
+    for (let k = -2; k <= 2; k++) {
+      fireBossProjectile(state, boss, updatedAim + k * 0.24, baseSpd * 0.94, baseDmg * 0.85, color);
+    }
+    state.events.push({
+      type: 'floating_text',
+      x: boss.x,
+      y: boss.y - boss.radius - 10,
+      text: p2 ? 'OVERDRIVE SPLIT!' : 'DECOY SPLIT!',
+      color,
+      scale: 1.0,
+    });
+    boss.aiState = 'chase';
+    boss.stateTimer = p2 ? 24 : 34;
+    boss.bossTelegraph = null;
+    return true;
+  }
+
+  if (pattern === 'dual_laser_sweep' || pattern === 'omega_beam_cross') {
+    // True sweeping dual laser beams (P1: 2 emerald beams; P2: 4-arm violet omega cross!)
+    const beamCount = p2 ? Math.min(4, 3 + loopBonus) : 2;
+    const activeTicks = p2 ? 64 : 56;
+    const lifeTicks = activeTicks + BEAM_WARMUP_TICKS;
+    const sweepDir = boss.bossPatternIndex % 2 === 0 ? 1 : -1;
+    const sweepRad = (p2 ? 1.56 : 1.32) * (state.loopCount >= 1 ? 1.08 : 1.0) * sweepDir;
+    const angularVel = sweepRad / activeTicks;
+    for (let i = 0; i < beamCount; i++) {
+      const startAngle =
+        beamCount === 2
+          ? aimAngle - sweepRad * 0.5 + (i === 0 ? -0.45 : 0.45)
+          : aimAngle + (Math.PI * 2 * i) / beamCount;
+      if (bh.beams.length >= MAX_BOSS_SWEEPING_BEAMS) bh.beams.shift();
+      bh.beams.push({
+        id: state.nextEntityId++,
+        originX: boss.x,
+        originY: boss.y,
+        angle: startAngle,
+        angularVel,
+        length: p2 ? 375 : 330,
+        halfWidth: p2 ? 7 : 6,
+        lifeTicks,
+        maxLifeTicks: lifeTicks,
+        damage: Math.round(baseDmg * (p2 ? 1.05 : 0.9)),
+        color,
+        phase2: p2,
+        element: 'lightning',
+        bossId: 'loki_body',
+        anchorToBoss: true,
+      });
+      if (i === 0) {
+        state.events.push({
+          type: 'boss_beam_sweep',
+          bossId: 'loki_body',
+          x: boss.x,
+          y: boss.y,
+          startAngle,
+          sweepRad,
+          length: p2 ? 375 : 330,
+          color,
+          phase,
+        });
+      }
+    }
+    addCameraTrauma(state, p2 ? 0.42 : 0.28, Math.cos(aimAngle), Math.sin(aimAngle));
+    boss.aiState = 'chase';
+    boss.stateTimer = p2 ? 26 : 34;
+    boss.bossTelegraph = null;
+    return true;
+  }
+
+  if (pattern === 'bifrost_blink_barrage') {
+    const minSafe = boss.radius + p.radius + 54;
+    const dest = resolveLockedBlinkDestination(state, boss, 3.2, minSafe);
+    if (!dest) {
+      return abortBossBlinkIntoRecovery(boss);
+    }
+    boss.x = dest.x;
+    boss.y = dest.y;
+    boss.prevX = dest.x;
+    boss.prevY = dest.y;
+    const updatedAim = Math.atan2(p.y - boss.y, p.x - boss.x);
+    for (let arm = 0; arm < 4; arm++) {
+      const a = updatedAim + (Math.PI * 2 * arm) / 4;
+      for (let k = 0; k < 3; k++) {
+        fireBossProjectile(state, boss, a, baseSpd * (0.95 + k * 0.2), baseDmg * 0.9, color, {
+          radius: 5.5,
+          lifeTicks: 96,
+        });
+      }
+    }
+    boss.aiState = 'chase';
+    boss.stateTimer = 24;
+    boss.bossTelegraph = null;
+    return true;
+  }
+
+  // `missile_salvo` (P1)
+  const count = 4 + loopBonus;
+  for (let i = 0; i < count; i++) {
+    const frac = i / Math.max(1, count - 1) - 0.5;
+    fireBossProjectile(state, boss, aimAngle + frac * 1.15, baseSpd * 0.82, baseDmg * 0.9, color, {
+      heatseekingRate: 5,
+      explosiveTier: 1,
+      radius: 5.2,
+    });
+  }
+  boss.aiState = 'chase';
+  boss.stateTimer = 34;
+  boss.bossTelegraph = null;
+  return true;
+}
+
+function executeHelPattern(
+  state: SimState,
+  boss: EnemyState,
+  pattern: string,
+  aimAngle: number,
+  baseDmg: number,
+  baseSpd: number,
+  color: string,
+): boolean {
+  const p = state.player;
+  const p2 = boss.bossPhase === 2;
+  const phase: 1 | 2 = p2 ? 2 : 1;
+  const loopBonus = state.loopCount >= 1 ? 1 : 0;
+  const bh = ensureBossHazards(state);
+
+  if (pattern === 'reaper_scythe_sweep') {
+    // True giant returning boomerang scythe (wide curving outbound -> return arc!)
+    // + Loop 1+ twin opposing scythe arcs, paired with a telegraphed skeletal hand-slam shockwave!
+    const curveSide: -1 | 1 = boss.bossPatternIndex % 2 === 0 ? 1 : -1;
+    spawnBossScythe(state, boss, p.x, p.y, curveSide, baseDmg * 1.15, '#ff006e');
+    if (state.loopCount >= 1) {
+      spawnBossScythe(state, boss, p.x, p.y, (curveSide * -1) as -1 | 1, baseDmg * 1.05, '#c77dff');
+    }
+    const slamSpot = clampToArenaInterior(state, p.x + p.vx * 10, p.y + p.vy * 10, 3.0);
+    if (bh.strikes.length >= MAX_BOSS_ARTILLERY_STRIKES) bh.strikes.shift();
+    bh.strikes.push({
+      id: state.nextEntityId++,
+      x: slamSpot.x,
+      y: slamSpot.y,
+      radius: 44,
+      ticksLeft: 46,
+      maxTicks: 46,
+      damage: Math.round(baseDmg * 1.05),
+      color: '#ff006e',
+      element: 'none',
+      bossId: 'hel',
+      impactShockwave: true,
+      impactKind: 'hand_slam',
+    });
+    state.events.push({
+      type: 'boss_artillery_mark',
+      bossId: 'hel',
+      x: slamSpot.x,
+      y: slamSpot.y,
+      radius: 44,
+      delayTicks: 46,
+      color: '#ff006e',
+      phase: 2,
+    });
+    addCameraTrauma(state, 0.36, Math.cos(aimAngle), Math.sin(aimAngle));
+    boss.aiState = 'chase';
+    boss.stateTimer = 28;
+    boss.bossTelegraph = null;
+    return true;
+  }
+
+  if (pattern === 'spectral_hand_slam' || pattern === 'scorned_twin_slam') {
+    // P1: single telegraphed skeletal hand-slam shockwave; P2: dual staggered skeletal hand-slam shockwaves!
+    const slamCount = p2 ? 2 + loopBonus : 1 + loopBonus;
+    for (let s = 0; s < slamCount; s++) {
+      const side = s === 0 ? 0 : s === 1 ? 1 : -1;
+      const perpX = -Math.sin(aimAngle) * side * 52;
+      const perpY = Math.cos(aimAngle) * side * 52;
+      const clamped = clampToArenaInterior(state, p.x + p.vx * 8 + perpX, p.y + p.vy * 8 + perpY, 3.0);
+      const delay = (p2 ? 42 : 48) + s * 12;
+      if (bh.strikes.length >= MAX_BOSS_ARTILLERY_STRIKES) bh.strikes.shift();
+      bh.strikes.push({
+        id: state.nextEntityId++,
+        x: clamped.x,
+        y: clamped.y,
+        radius: p2 ? 46 : 42,
+        ticksLeft: delay,
+        maxTicks: delay,
+        damage: Math.round(baseDmg * (p2 ? 1.1 : 0.95)),
+        color,
+        element: 'none',
+        bossId: 'hel',
+        impactShockwave: true,
+        impactKind: 'hand_slam',
+      });
+      state.events.push({
+        type: 'boss_artillery_mark',
+        bossId: 'hel',
+        x: clamped.x,
+        y: clamped.y,
+        radius: p2 ? 46 : 42,
+        delayTicks: delay,
+        color,
+        phase,
+      });
+    }
+    for (let i = -2; i <= 2; i++) {
+      fireBossProjectile(state, boss, aimAngle + i * 0.25, baseSpd * 0.9, baseDmg * 0.85, color);
+    }
+    boss.aiState = 'chase';
+    boss.stateTimer = p2 ? 26 : 36;
+    boss.bossTelegraph = null;
+    return true;
+  }
+
+  if (pattern === 'skeleton_legion_call') {
+    const existingNonBoss = state.enemies.filter((e) => !e.isBoss).length;
+    if (existingNonBoss < 5 && state.enemies.length < MAX_ENEMIES - 2) {
+      const hand = createEnemyState(
+        state,
+        'helhand',
+        boss.x + Math.cos(aimAngle + 1.0) * (boss.radius + 26),
+        boss.y + Math.sin(aimAngle + 1.0) * (boss.radius + 26),
+      );
+      hand.aiState = 'chase';
+      state.enemies.push(hand);
+    }
+    if (state.loopCount >= 1) {
+      spawnBossScythe(state, boss, p.x, p.y, 1, baseDmg * 0.95, '#9d4edd');
+    }
+    for (let i = -2; i <= 2; i++) {
+      fireBossProjectile(state, boss, aimAngle + i * 0.24, baseSpd, baseDmg * 0.85, color);
+    }
+    boss.aiState = 'chase';
+    boss.stateTimer = 36;
+    boss.bossTelegraph = null;
+    return true;
+  }
+
+  // `soul_orb_spiral` (P1) & `necrotic_nova_rings` (P2)
+  const count = p2 ? 16 : 10;
+  const off = (state.tick * 0.13) % (Math.PI * 2);
+  for (let i = 0; i < count; i++) {
+    const a = off + (Math.PI * 2 * i) / count;
+    fireBossProjectile(state, boss, a, baseSpd * 0.88, baseDmg * 0.9, color, { radius: 5.5, lifeTicks: 118 });
+  }
+  if (p2) {
+    spawnBossShockwaveRing(state, {
+      x: boss.x,
+      y: boss.y,
+      maxRadius: 150,
+      damage: Math.round(baseDmg * 1.05),
+      element: 'none',
+      color,
+      warmupTicks: SHOCKWAVE_WARMUP_TICKS,
+      activeTicks: 32,
+      thickness: 11,
+    });
+  }
+  boss.aiState = 'chase';
+  boss.stateTimer = p2 ? 26 : 36;
+  boss.bossTelegraph = null;
+  return true;
+}
+
+function executeSurturPattern(
+  state: SimState,
+  boss: EnemyState,
+  pattern: string,
+  aimAngle: number,
+  baseDmg: number,
+  baseSpd: number,
+  color: string,
+): boolean {
+  const p = state.player;
+  const p2 = boss.bossPhase === 2;
+  const phase: 1 | 2 = p2 ? 2 : 1;
+  const loopBonus = state.loopCount >= 1 ? 1 : 0;
+  const bh = ensureBossHazards(state);
+  const elemOpts = { burnTier: 2 };
+
+  if (pattern === 'magma_eruption_circles' || pattern === 'cataclysm_meteor_rain') {
+    // Staggered multi-reticle falling meteor barrages leaving brief molten magma pools!
+    const count = (p2 ? 5 : 4) + loopBonus;
+    const baseDelay = p2 ? 42 : 48;
+    const radius = p2 ? 40 : 35;
+    for (let i = 0; i < count; i++) {
+      let tx: number;
+      let ty: number;
+      if (i === 0) {
+        tx = p.x + p.vx * 9;
+        ty = p.y + p.vy * 9;
+      } else {
+        const ang = aimAngle + ((i - 1) / Math.max(1, count - 1)) * Math.PI * 2 + (p2 ? 0.32 : 0);
+        const dist = p2 ? 78 + (i % 2) * 30 : 82;
+        tx = p.x + Math.cos(ang) * dist;
+        ty = p.y + Math.sin(ang) * dist;
+      }
+      const clamped = clampToArenaInterior(state, tx, ty, 3.0);
+      const delayTicks = baseDelay + i * (p2 ? 9 : 10);
+      if (bh.strikes.length >= MAX_BOSS_ARTILLERY_STRIKES) bh.strikes.shift();
+      bh.strikes.push({
+        id: state.nextEntityId++,
+        x: clamped.x,
+        y: clamped.y,
+        radius,
+        ticksLeft: delayTicks,
+        maxTicks: delayTicks,
+        damage: Math.round(baseDmg * (p2 ? 1.05 : 0.92)),
+        color,
+        element: 'burn',
+        bossId: 'surtur',
+        leavesPoolKind: 'fire',
+        impactKind: 'meteor',
+      });
+      state.events.push({
+        type: 'boss_artillery_mark',
+        bossId: 'surtur',
+        x: clamped.x,
+        y: clamped.y,
+        radius,
+        delayTicks,
+        color,
+        phase,
+      });
+    }
+    boss.aiState = 'chase';
+    boss.stateTimer = p2 ? 26 : 36;
+    boss.bossTelegraph = null;
+    return true;
+  }
+
+  if (pattern === 'incarnate_beam_spin') {
+    // True rotating volcanic beam spin with dimmed warmup preview!
+    const beamCount = Math.min(3, 2 + loopBonus);
+    const activeTicks = 62;
+    const lifeTicks = activeTicks + BEAM_WARMUP_TICKS;
+    const sweepDir = boss.bossPatternIndex % 2 === 0 ? 1 : -1;
+    const sweepRad = 1.65 * (state.loopCount >= 1 ? 1.1 : 1.0) * sweepDir;
+    const angularVel = sweepRad / activeTicks;
+    for (let i = 0; i < beamCount; i++) {
+      const startAngle = aimAngle + (Math.PI * 2 * i) / beamCount + 0.4;
+      if (bh.beams.length >= MAX_BOSS_SWEEPING_BEAMS) bh.beams.shift();
+      bh.beams.push({
+        id: state.nextEntityId++,
+        originX: boss.x,
+        originY: boss.y,
+        angle: startAngle,
+        angularVel,
+        length: 375,
+        halfWidth: 7.2,
+        lifeTicks,
+        maxLifeTicks: lifeTicks,
+        damage: Math.round(baseDmg * 1.0),
+        color: '#ff2846',
+        phase2: true,
+        element: 'burn',
+        bossId: 'surtur',
+        anchorToBoss: true,
+      });
+      if (i === 0) {
+        state.events.push({
+          type: 'boss_beam_sweep',
+          bossId: 'surtur',
+          x: boss.x,
+          y: boss.y,
+          startAngle,
+          sweepRad,
+          length: 375,
+          color: '#ff2846',
+          phase: 2,
+        });
+      }
+    }
+    addCameraTrauma(state, 0.44, Math.cos(aimAngle), Math.sin(aimAngle));
+    boss.aiState = 'chase';
+    boss.stateTimer = 28;
+    boss.bossTelegraph = null;
+    return true;
+  }
+
+  if (pattern === 'inferno_wall_shatter') {
+    const chargeAngle = boss.bossTelegraph
+      ? Math.atan2(boss.bossTelegraph.targetY - boss.y, boss.bossTelegraph.targetX - boss.x)
+      : aimAngle;
+    spawnBossHazardLane(
+      state,
+      boss.x,
+      boss.y,
+      boss.x + Math.cos(chargeAngle) * 145,
+      boss.y + Math.sin(chargeAngle) * 145,
+      2,
+      {
+        bossId: 'surtur',
+        color: '#ff2846',
+        element: 'burn',
+        halfWidth: 7.5,
+        activeTicks: 115,
+        damage: 14,
+      },
+    );
+    boss.vx = Math.cos(chargeAngle) * 6.2;
+    boss.vy = Math.sin(chargeAngle) * 6.2;
+    boss.aiState = 'charge';
+    boss.stateTimer = 26;
+    boss.bossTelegraph = null;
+    const existingNonBoss = state.enemies.filter((e) => !e.isBoss).length;
+    if (existingNonBoss < 4 && state.enemies.length < MAX_ENEMIES - 2) {
+      const limb = createEnemyState(
+        state,
+        'surturleg',
+        boss.x - Math.cos(chargeAngle) * (boss.radius + 14),
+        boss.y - Math.sin(chargeAngle) * (boss.radius + 14),
+      );
+      limb.aiState = 'chase';
+      state.enemies.push(limb);
+    }
+    for (let k = -2; k <= 2; k++) {
+      fireBossProjectile(state, boss, chargeAngle + k * 0.28, baseSpd, baseDmg * 0.85, color, elemOpts);
+    }
+    return true;
+  }
+
+  if (pattern === 'crown_ember_fan') {
+    const existingNonBoss = state.enemies.filter((e) => !e.isBoss).length;
+    if (existingNonBoss < 5 && state.enemies.length < MAX_ENEMIES - 2) {
+      const crown = createEnemyState(
+        state,
+        'surturcrown',
+        boss.x + Math.cos(aimAngle + 1.05) * (boss.radius + 26),
+        boss.y + Math.sin(aimAngle + 1.05) * (boss.radius + 26),
+      );
+      crown.aiState = 'chase';
+      state.enemies.push(crown);
+    }
+    for (let i = -2; i <= 2; i++) {
+      fireBossProjectile(state, boss, aimAngle + i * 0.22, baseSpd, baseDmg * 0.9, color, elemOpts);
+    }
+    boss.aiState = 'chase';
+    boss.stateTimer = 36;
+    boss.bossTelegraph = null;
+    return true;
+  }
+
+  // `flame_blade_arc` (P1)
+  spawnBossHazardLane(
+    state,
+    boss.x,
+    boss.y,
+    boss.x + Math.cos(aimAngle) * 145,
+    boss.y + Math.sin(aimAngle) * 145,
+    1,
+    {
+      bossId: 'surtur',
+      color: '#ff6d00',
+      element: 'burn',
+      halfWidth: 7,
+      activeTicks: 115,
+      damage: 12,
+    },
+  );
+  for (let i = 0; i < 6; i++) {
+    const frac = i / 5 - 0.5;
+    fireBossProjectile(state, boss, aimAngle + frac * 0.9, baseSpd * (0.9 + (i % 2) * 0.16), baseDmg, color, elemOpts);
+  }
+  boss.aiState = 'chase';
+  boss.stateTimer = 32;
+  boss.bossTelegraph = null;
+  return true;
+}
+
 function executeBossPattern(
   state: SimState,
   boss: EnemyState,
@@ -1158,188 +2420,30 @@ function executeBossPattern(
   const loopDmgScale = getBossLoopDamageMult(state.loopCount);
   const baseDmg = Math.round((p2 ? 22 + state.act * 3 : 16 + state.act * 2) * loopDmgScale);
   const baseSpd = getBossProjectileBaseSpeed(state.act, p2);
-  let aimAngle = Math.atan2(p.y - boss.y, p.x - boss.x);
+  const aimAngle = Math.atan2(p.y - boss.y, p.x - boss.x);
   if (boss.bossId === 'krunked') {
-    return executeKrunkedPattern(state, boss, aimAngle, baseDmg, baseSpd, color);
+    const ok = executeKrunkedPattern(state, boss, aimAngle, baseDmg, baseSpd, color);
+    if (ok && state.loopCount >= 1) {
+      boss.stateTimer = Math.max(14, boss.stateTimer - 3);
+    }
+    return ok;
   }
-  const kind = getPatternKind(pattern);
-
-  const isFreeze = boss.bossId === 'skadi';
-  const isRad = boss.bossId === 'fenrir';
-  const isBurn = boss.bossId === 'surtur';
-  const elemOpts = {
-    burnTier: isBurn ? 2 : 0,
-    freezeTier: isFreeze ? 2 : 0,
-    radioactiveTier: isRad ? 2 : 0,
-  };
-
-  switch (kind) {
-    case 'charge': {
-      // Honor locked telegraph aim angle so dodging past windup cleanly evades the charge
-      const chargeAngle = boss.bossTelegraph
-        ? Math.atan2(boss.bossTelegraph.targetY - boss.y, boss.bossTelegraph.targetX - boss.x)
-        : aimAngle;
-      const chargeSpeed = p2 ? 6.6 : 5.2;
-      boss.vx = Math.cos(chargeAngle) * chargeSpeed;
-      boss.vy = Math.sin(chargeAngle) * chargeSpeed;
-      boss.aiState = 'charge';
-      boss.stateTimer = p2 ? 30 : 26;
-      boss.bossTelegraph = null;
-      addCameraTrauma(state, 0.25, Math.cos(chargeAngle), Math.sin(chargeAngle));
-      // Also fire flanking projectiles in Phase 2
-      if (p2) {
-        for (let k = -2; k <= 2; k++) {
-          fireBossProjectile(state, boss, chargeAngle + k * 0.28, baseSpd, baseDmg * 0.85, color, elemOpts);
-        }
-      }
-      return true;
-    }
-
-    case 'cone': {
-      const count = p2 ? 9 : 6;
-      const spread = p2 ? 1.15 : 0.85;
-      for (let i = 0; i < count; i++) {
-        const frac = count > 1 ? i / (count - 1) - 0.5 : 0;
-        const a = aimAngle + frac * spread;
-        fireBossProjectile(state, boss, a, baseSpd * (0.9 + (i % 2) * 0.18), baseDmg, color, {
-          ...elemOpts,
-          bouncesLeft: boss.bossId === 'skadi' ? 1 : 0,
-        });
-      }
-      boss.aiState = 'chase';
-      boss.stateTimer = p2 ? 24 : 34;
-      boss.bossTelegraph = null;
-      return true;
-    }
-
-    case 'ring': {
-      const count = p2 ? 18 : 12;
-      const offset = (state.tick * 0.13) % (Math.PI * 2);
-      for (let i = 0; i < count; i++) {
-        const a = offset + (Math.PI * 2 * i) / count;
-        fireBossProjectile(state, boss, a, baseSpd * 0.92, baseDmg, color, {
-          ...elemOpts,
-          radius: 5.5,
-          lifeTicks: 120,
-        });
-      }
-      if (p2) {
-        // Secondary offset spiral wave
-        for (let i = 0; i < count; i++) {
-          const a = offset + Math.PI / count + (Math.PI * 2 * i) / count;
-          fireBossProjectile(state, boss, a, baseSpd * 0.65, baseDmg * 0.85, color, elemOpts);
-        }
-      }
-      boss.aiState = 'chase';
-      boss.stateTimer = p2 ? 26 : 38;
-      boss.bossTelegraph = null;
-      return true;
-    }
-
-    case 'aoe': {
-      const tx = boss.bossTelegraph?.targetX ?? p.x;
-      const ty = boss.bossTelegraph?.targetY ?? p.y;
-      const blastR = p2 ? 68 : 54;
-      triggerExplosion(
-        state,
-        tx,
-        ty,
-        blastR,
-        baseDmg * 1.15,
-        isBurn ? 'burn' : isFreeze ? 'freeze' : 'explosive',
-        'enemy',
-        false,
-      );
-      // Radial shrapnel from blast center
-      const shards = p2 ? 8 : 5;
-      for (let i = 0; i < shards; i++) {
-        const a = (Math.PI * 2 * i) / shards;
-        fireBossProjectile(state, boss, a, baseSpd * 0.9, baseDmg * 0.8, color, elemOpts);
-      }
-      boss.aiState = 'chase';
-      boss.stateTimer = p2 ? 24 : 36;
-      boss.bossTelegraph = null;
-      return true;
-    }
-
-    case 'beam': {
-      // Telegraphed Bifrost blink reposition for Loki's Body: strictly honors locked telegraph mark;
-      // aborts into a brief recovery beat if player rushed onto the locked mark during late windup.
-      if (pattern.includes('blink') || pattern.includes('bifrost')) {
-        const minSafe = boss.radius + p.radius + 54;
-        const dest = resolveLockedBlinkDestination(state, boss, 3.2, minSafe);
-        if (!dest) {
-          return abortBossBlinkIntoRecovery(boss);
-        }
-        boss.x = dest.x;
-        boss.y = dest.y;
-        boss.prevX = dest.x;
-        boss.prevY = dest.y;
-        aimAngle = Math.atan2(p.y - boss.y, p.x - boss.x);
-      }
-      const arms = p2 ? 4 : 2;
-      for (let arm = 0; arm < arms; arm++) {
-        const a = aimAngle + (Math.PI * 2 * arm) / arms;
-        for (let k = 0; k < 4; k++) {
-          fireBossProjectile(state, boss, a, baseSpd * (1.05 + k * 0.22), baseDmg, color, {
-            ...elemOpts,
-            radius: 6,
-            lifeTicks: 95,
-          });
-        }
-      }
-      boss.aiState = 'chase';
-      boss.stateTimer = p2 ? 22 : 34;
-      boss.bossTelegraph = null;
-      return true;
-    }
-
-    case 'summon': {
-      // Summon boss-themed minion(s) while keeping arena count bounded
-      const minionId =
-        boss.bossId === 'fenrir'
-          ? 'bluewolf'
-          : boss.bossId === 'skadi'
-            ? 'snowwolf'
-            : boss.bossId === 'loki_body'
-              ? 'bodyclone'
-              : boss.bossId === 'hel'
-                ? 'helhand'
-                : boss.bossId === 'surtur'
-                  ? 'surturcrown'
-                  : 'whiteraven';
-
-      const maxSummons = p2 ? 2 : 1;
-      const existingNonBoss = state.enemies.filter((e) => !e.isBoss).length;
-      if (existingNonBoss < 6 && state.enemies.length < MAX_ENEMIES - 2) {
-        for (let s = 0; s < maxSummons; s++) {
-          const a = aimAngle + (s === 0 ? 1.1 : -1.1);
-          const m = createEnemyState(
-            state,
-            minionId,
-            boss.x + Math.cos(a) * (boss.radius + 26),
-            boss.y + Math.sin(a) * (boss.radius + 26),
-          );
-          m.aiState = 'chase';
-          state.enemies.push(m);
-        }
-      }
-      // Honor Skadi's telegraphed blizzard_drift frost circle so projectile-deleting builds still must reposition
-      if (pattern === 'blizzard_drift') {
-        const tx = boss.bossTelegraph?.targetX ?? p.x;
-        const ty = boss.bossTelegraph?.targetY ?? p.y;
-        triggerExplosion(state, tx, ty, 52, baseDmg * 0.95, 'freeze', 'enemy', false);
-      }
-      // Accompany summon with a pressure volley
-      for (let i = -2; i <= 2; i++) {
-        fireBossProjectile(state, boss, aimAngle + i * 0.22, baseSpd, baseDmg * 0.9, color, elemOpts);
-      }
-      boss.aiState = 'chase';
-      boss.stateTimer = p2 ? 30 : 42;
-      boss.bossTelegraph = null;
-      return true;
-    }
+  if (boss.bossId === 'fenrir') {
+    return executeFenrirPattern(state, boss, pattern, aimAngle, baseDmg, baseSpd, color);
   }
+  if (boss.bossId === 'skadi') {
+    return executeSkadiPattern(state, boss, pattern, aimAngle, baseDmg, baseSpd, color);
+  }
+  if (boss.bossId === 'loki_body') {
+    return executeLokiBodyPattern(state, boss, pattern, aimAngle, baseDmg, baseSpd, color);
+  }
+  if (boss.bossId === 'hel') {
+    return executeHelPattern(state, boss, pattern, aimAngle, baseDmg, baseSpd, color);
+  }
+  if (boss.bossId === 'surtur') {
+    return executeSurturPattern(state, boss, pattern, aimAngle, baseDmg, baseSpd, color);
+  }
+  return true;
 }
 
 /**
@@ -1451,6 +2555,21 @@ export function stepBossAI(state: SimState, boss: EnemyState): void {
     // Destroy interior destructible walls & cover crates in path
     damageTilesInRadius(state, boss.x + boss.vx * 2, boss.y + boss.vy * 2, boss.radius + 8, 95);
 
+    // Fenrir leaves brief irradiated puddles along its lunge wake!
+    if (boss.bossId === 'fenrir' && boss.stateTimer > 0 && boss.stateTimer % 8 === 0) {
+      spawnEnemyHazard(state, {
+        kind: 'rad',
+        x: boss.x,
+        y: boss.y,
+        radius: 18,
+        damage: Math.round((p2 ? 12 : 9) * getBossLoopDamageMult(state.loopCount)),
+        lifeTicks: 125,
+        warmupTicks: 16,
+        color: p2 ? '#ff6d00' : '#9ef01a',
+        sourceBossId: 'fenrir',
+      });
+    }
+
     const res = resolveCircleVsTilemap(
       state.map,
       boss.x,
@@ -1466,12 +2585,30 @@ export function stepBossAI(state: SimState, boss: EnemyState): void {
     if (res.hitX || res.hitY || boss.stateTimer <= 0) {
       boss.vx *= 0.25;
       boss.vy *= 0.25;
-      boss.aiState = 'chase';
-      boss.stateTimer = p2 ? 28 : 42;
-      boss.attackCooldown = p2 ? 40 : 56;
       if (res.hitX || res.hitY) {
         addCameraTrauma(state, 0.35, 0, 1);
       }
+      // Fenrir's 3-step chained telegraphed lunge continues smoothly into the next re-aimed dash!
+      if (boss.bossId === 'fenrir' && (boss.dashChainRemaining ?? 0) > 0) {
+        boss.dashChainRemaining = (boss.dashChainRemaining ?? 1) - 1;
+        boss.aiState = 'telegraph';
+        boss.stateTimer = 20;
+        boss.telegraphTotal = 20;
+        boss.bossTelegraph = {
+          kind: 'line',
+          x: boss.x,
+          y: boss.y,
+          targetX: p.x,
+          targetY: p.y,
+          radius: 155,
+          progress: 0,
+          color,
+        };
+        return;
+      }
+      boss.aiState = 'chase';
+      boss.stateTimer = p2 ? 28 : 42;
+      boss.attackCooldown = p2 ? 40 : 56;
     }
 
     // Contact collision with player during charge
@@ -1487,9 +2624,10 @@ export function stepBossAI(state: SimState, boss: EnemyState): void {
 
   // Telegraph windup state: clear visual warning before unleashing pattern
   if (boss.aiState === 'telegraph') {
+    const isFenrirChain = boss.bossId === 'fenrir' && boss.telegraphTotal === 20;
     const isKrunked = boss.bossId === 'krunked';
-    const windupTotal = isKrunked ? (p2 ? 22 : 30) : (p2 ? 34 : 46);
-    const isBlink = isBlinkBossPattern(boss, pattern);
+    const windupTotal = isFenrirChain ? 20 : isKrunked ? (p2 ? 22 : 30) : (p2 ? 34 : 46);
+    const isBlink = !isFenrirChain && isBlinkBossPattern(boss, pattern);
     boss.stateTimer -= 1;
     if (boss.bossTelegraph) {
       boss.bossTelegraph.x = boss.x;
@@ -1522,13 +2660,31 @@ export function stepBossAI(state: SimState, boss: EnemyState): void {
     }
 
     if (boss.stateTimer <= 0) {
+      if (isFenrirChain) {
+        const chargeAngle = boss.bossTelegraph
+          ? Math.atan2(boss.bossTelegraph.targetY - boss.y, boss.bossTelegraph.targetX - boss.x)
+          : boss.aimAngle;
+        const chargeSpeed = p2 ? 6.5 : 5.3;
+        boss.vx = Math.cos(chargeAngle) * chargeSpeed;
+        boss.vy = Math.sin(chargeAngle) * chargeSpeed;
+        boss.aiState = 'charge';
+        boss.stateTimer = p2 ? 26 : 24;
+        boss.telegraphTotal = 0;
+        boss.bossTelegraph = null;
+        addCameraTrauma(state, 0.3, Math.cos(chargeAngle), Math.sin(chargeAngle));
+        return;
+      }
       const patternKind = getPatternKind(pattern);
       const executed = executeBossPattern(state, boss, pattern, color);
       boss.bossPatternIndex = (boss.bossPatternIndex + 1) % patterns.length;
       if (!executed) {
         boss.attackCooldown = isKrunked ? 16 : 22;
       } else if (patternKind !== 'charge' || isKrunked) {
-        boss.attackCooldown = isKrunked ? (p2 ? 28 : 40) : (p2 ? 46 : 62);
+        const loopCooldownTrim = state.loopCount >= 1 ? 4 : 0;
+        boss.attackCooldown = Math.max(
+          20,
+          (isKrunked ? (p2 ? 28 : 40) : (p2 ? 46 : 62)) - loopCooldownTrim,
+        );
       }
     }
     return;

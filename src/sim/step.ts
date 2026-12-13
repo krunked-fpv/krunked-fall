@@ -11,6 +11,7 @@ import {
   type ActId,
   type AmmoType,
   type BiomeNodeDef,
+  type EnemyAffix,
   type HubPanel,
   type InputFrame,
   type OutcastId,
@@ -46,6 +47,7 @@ import {
 import { resolveCircleVsTilemap } from './collision.js';
 import {
   MAX_ENEMIES,
+  applyEnemyAffixes,
   checkPlayerLavaHazard,
   createEnemyState,
   emitLokiComment,
@@ -72,7 +74,7 @@ import {
   resetShieldDamageDebt,
   syncPlayerDerivedStats,
 } from './modGraph.js';
-import { nextInt, normalizeSeed, pick } from './rng.js';
+import { chance, nextInt, normalizeSeed, pick } from './rng.js';
 import { computeReachableMask, findNearestWalkablePos, worldToTile } from './tilemap.js';
 import { createWeaponInstance, stepWeapons } from './weaponExec.js';
 import {
@@ -93,6 +95,53 @@ export const BASE_MAX_AMMO: readonly [number, number, number, number, number, nu
   64, // 4: Explosives / Launchers
   180, // 5: Energy / Plasma Cells
 ];
+
+export const ALL_ELITE_AFFIXES: readonly EnemyAffix[] = [
+  'shielded',
+  'vampiric',
+  'hasted',
+  'splitter',
+  'volatile',
+];
+
+export const LOOP_INVASION_POOL_ACT1: readonly string[] = [
+  'viking_shieldbearer',
+  'rune',
+  'laserdrone',
+  'mil_artillery',
+  'lab_cyborg',
+  'temple_serpent',
+  'shrine_valkyrie',
+  'sulfur_spitter',
+];
+
+export const LOOP_INVASION_POOL_ACT2: readonly string[] = [
+  'shrine_valkyrie',
+  'shrine_sentinel',
+  'sulfur_spitter',
+  'ashcrab',
+  'cinder_bomber',
+  'stormganger',
+  'whiteraven',
+];
+
+/**
+ * Explicitly clears all room-scoped weapon, enemy, and boss ground hazards and
+ * beam/arc/warp FX across room transitions (`enterNode`, `enterHub`, `enterOverworld`, `startNextLoop`).
+ */
+export function clearRoomHazardsAndFx(state: SimState): void {
+  clearBossHazards(state);
+  if (state.weaponHazards) state.weaponHazards.length = 0;
+  else state.weaponHazards = [];
+  if (state.weaponBeams) state.weaponBeams.length = 0;
+  else state.weaponBeams = [];
+  if (state.weaponLightningArcs) state.weaponLightningArcs.length = 0;
+  else state.weaponLightningArcs = [];
+  if (state.weaponWarpFlashes) state.weaponWarpFlashes.length = 0;
+  else state.weaponWarpFlashes = [];
+  if (state.enemyHazards) state.enemyHazards.length = 0;
+  else state.enemyHazards = [];
+}
 
 export const TRAINING_DUMMY_COMBAT_HP = 40;
 
@@ -498,6 +547,11 @@ export function createInitialSimState(
     hubInteractables: hubWorld.hubInteractables,
     activeBossId: null,
     bossHazards: createEmptyBossHazards(),
+    enemyHazards: [],
+    weaponHazards: [],
+    weaponBeams: [],
+    weaponLightningArcs: [],
+    weaponWarpFlashes: [],
     shopOffers: [],
     shopStockCache: null,
     shopUpgradeBuys: { maxHp: 0, dash: 0, ammoCap: 0, power: 0 },
@@ -580,7 +634,7 @@ export function enterHub(state: SimState): SimState {
   state.act = 0;
   state.currentNodeId = 'act0_hub';
   state.activeBossId = null;
-  clearBossHazards(state);
+  clearRoomHazardsAndFx(state);
   state.map = hubWorld.map;
   state.hubInteractables = hubWorld.hubInteractables;
   state.enemies = [];
@@ -667,7 +721,7 @@ export function enterOverworld(state: SimState): SimState {
   state.hubPanel = 'none';
   state.paused = false;
   state.activeBossId = null;
-  clearBossHazards(state);
+  clearRoomHazardsAndFx(state);
   state.lokiToast = null;
   state.roomTransition = null;
   state.exitDwellTicks = 0;
@@ -713,7 +767,7 @@ export function enterNode(state: SimState, nodeId: string): SimState {
   state.hubPanel = 'none';
   state.paused = false;
   state.activeBossId = null;
-  clearBossHazards(state);
+  clearRoomHazardsAndFx(state);
   state.lokiToast = null;
   state.roomTransition = null;
   state.exitDwellTicks = 0;
@@ -845,22 +899,64 @@ export function enterNode(state: SimState, nodeId: string): SimState {
   }
 
   const reachable = computeReachableMask(state.map);
+  const isLoopCombatRoom =
+    state.loopCount >= 1 &&
+    (node.nodeType === 'combat' || node.nodeType === 'arena' || node.nodeType === 'infinite');
+  const invasionPool =
+    isLoopCombatRoom && node.act === 1
+      ? LOOP_INVASION_POOL_ACT1
+      : isLoopCombatRoom && node.act === 2
+        ? LOOP_INVASION_POOL_ACT2
+        : null;
+  const invasionRate = Math.min(0.35, 0.25 + Math.max(0, state.loopCount - 1) * 0.05);
+  const minInvaders = invasionPool ? Math.max(1, Math.floor(totalEnemies * 0.22)) : 0;
+  let invaderCount = 0;
+
+  const eliteRate = state.loopCount >= 2 ? 0.42 : 0.3;
+  const minElites = isLoopCombatRoom && totalEnemies >= 3 ? (state.loopCount >= 2 ? 3 : 2) : 0;
+  let eliteCount = 0;
+
   for (let i = 0; i < totalEnemies; i++) {
     const pt = world.spawnPoints[i % world.spawnPoints.length];
     const jitterX = node.nodeType === 'training' ? 0 : nextInt(state, -4, 4);
     const jitterY = node.nodeType === 'training' ? 0 : nextInt(state, -4, 4);
-    const defId =
-      node.nodeType === 'training'
-        ? i === 0 || (node.id === 'act0_easytraining' && i === 1)
+    let defId: string;
+    if (node.nodeType === 'training') {
+      defId =
+        i === 0 || (node.id === 'act0_easytraining' && i === 1)
           ? 'training_dummy'
-          : activePool[i % activePool.length]
-        : pick(state, pool);
+          : activePool[i % activePool.length];
+    } else if (
+      invasionPool &&
+      (chance(state, invasionRate) ||
+        (totalEnemies - i <= minInvaders - invaderCount && invaderCount < minInvaders))
+    ) {
+      defId = pick(state, invasionPool);
+      invaderCount += 1;
+    } else {
+      defId = pick(state, pool);
+    }
     const enemy = createEnemyState(state, defId, pt.x + jitterX, pt.y + jitterY);
     if (node.nodeType === 'training' && defId === 'training_dummy') {
       // Keep Hub shooting-range dummy at 500 HP for DPS checks, while making training
       // ground target dummies crisp and destroyable so practice rooms never bog down.
       enemy.maxHp = TRAINING_DUMMY_COMBAT_HP;
       enemy.hp = TRAINING_DUMMY_COMBAT_HP;
+    }
+    if (
+      isLoopCombatRoom &&
+      defId !== 'training_dummy' &&
+      !enemy.isBoss &&
+      (chance(state, eliteRate) || (totalEnemies - i <= minElites - eliteCount && eliteCount < minElites))
+    ) {
+      const firstAffix = pick(state, ALL_ELITE_AFFIXES);
+      const rolled: EnemyAffix[] = [firstAffix];
+      if (state.loopCount >= 2 && (eliteCount % 2 === 0 || chance(state, 0.6))) {
+        const remaining = ALL_ELITE_AFFIXES.filter((a) => a !== firstAffix);
+        rolled.push(pick(state, remaining));
+      }
+      applyEnemyAffixes(state, enemy, rolled);
+      eliteCount += 1;
     }
     const etx = worldToTile(enemy.x, state.map.tileSize);
     const ety = worldToTile(enemy.y, state.map.tileSize);
@@ -1309,7 +1405,7 @@ export function startNextLoop(state: SimState): SimState {
   state.paused = false;
   state.hubPanel = 'none';
   state.activeBossId = null;
-  clearBossHazards(state);
+  clearRoomHazardsAndFx(state);
   state.lokiToast = null;
   state.roomTransition = null;
   state.exitDwellTicks = 0;
@@ -1485,7 +1581,7 @@ function applyPlayerEnemySeparation(state: SimState): void {
   let mobPushY = 0;
   for (let i = 0; i < state.enemies.length; i++) {
     const e = state.enemies[i];
-    if (e.hp <= 0 || e.isBoss) continue;
+    if (e.hp <= 0 || e.isBoss || e.aiState === 'burrowed') continue;
 
     const minDist = p.radius + e.radius * 0.65;
     const dx = p.x - e.x;
