@@ -5,17 +5,19 @@
 // Loki's Body (-> Overdrive), Hel (-> Hel Scorned),
 // Surtur (-> Hate Incarnate), and Krunked (-> Corrupted Krunked).
 
-import type {
-  AmmoType,
-  BossHazardState,
-  BossIcePillar,
-  BossId,
-  BossScythe,
-  BossShockwaveRing,
-  ElementType,
-  EnemyState,
-  ProjectileState,
-  SimState,
+import {
+  TileKind,
+  type AmmoType,
+  type BossHazardState,
+  type BossIcePillar,
+  type BossId,
+  type BossScythe,
+  type BossShockwaveRing,
+  type ElementType,
+  type EnemyState,
+  type ProjectileState,
+  type SimState,
+  type TileMapState,
 } from '../contracts/index.js';
 import { getBossDef, getWeaponDef } from '../data/index.js';
 import { hasLineOfSight, resolveCircleVsTilemap } from './collision.js';
@@ -373,6 +375,81 @@ function pointToSegmentDist(
   if (lenSq <= 1e-6) return Math.hypot(px - x0, py - y0);
   const t = Math.max(0, Math.min(1, ((px - x0) * dx + (py - y0) * dy) / lenSq));
   return Math.hypot(px - (x0 + dx * t), py - (y0 + dy * t));
+}
+
+/**
+ * Exact Amanatides-Woo grid DDA raycast for boss sweeping/frost beams stopping
+ * at solid walls (`WallBedrock` and `WallDestructible`, passing over low crates).
+ * Shared identically by simulation damage and WebGL beam/light rendering.
+ */
+export function computeBossBeamEndpoint(
+  map: TileMapState,
+  originX: number,
+  originY: number,
+  angle: number,
+  length: number,
+): { x: number; y: number } {
+  const ts = map.tileSize || 16;
+  const dx = Math.cos(angle) * length;
+  const dy = Math.sin(angle) * length;
+  const rawEndX = originX + dx;
+  const rawEndY = originY + dy;
+
+  let tx = Math.floor(originX / ts);
+  let ty = Math.floor(originY / ts);
+  const endTx = Math.floor(rawEndX / ts);
+  const endTy = Math.floor(rawEndY / ts);
+
+  const isBeamBlockingTile = (k: TileKind): boolean =>
+    k === TileKind.WallBedrock || k === TileKind.WallDestructible;
+
+  if (isBeamBlockingTile(getTileAt(map, tx, ty))) {
+    return { x: originX, y: originY };
+  }
+
+  const stepX = dx > 0 ? 1 : dx < 0 ? -1 : 0;
+  const stepY = dy > 0 ? 1 : dy < 0 ? -1 : 0;
+  const tDeltaX = dx !== 0 ? Math.abs(ts / dx) : Infinity;
+  const tDeltaY = dy !== 0 ? Math.abs(ts / dy) : Infinity;
+
+  let tMaxX =
+    dx > 0 ? ((tx + 1) * ts - originX) / dx : dx < 0 ? (tx * ts - originX) / dx : Infinity;
+  let tMaxY =
+    dy > 0 ? ((ty + 1) * ts - originY) / dy : dy < 0 ? (ty * ts - originY) / dy : Infinity;
+
+  const maxSteps = Math.abs(endTx - tx) + Math.abs(endTy - ty) + 4;
+  let tCurrent = 0;
+
+  for (let i = 0; i < maxSteps; i++) {
+    if (tMaxX <= tMaxY) {
+      if (tMaxX > 1.0 + 1e-9) break;
+      tCurrent = tMaxX < 0 ? 0 : tMaxX;
+      tx += stepX;
+      tMaxX += tDeltaX;
+    } else {
+      if (tMaxY > 1.0 + 1e-9) break;
+      tCurrent = tMaxY < 0 ? 0 : tMaxY;
+      ty += stepY;
+      tMaxY += tDeltaY;
+    }
+
+    if (
+      tx < 0 ||
+      ty < 0 ||
+      tx >= map.width ||
+      ty >= map.height ||
+      isBeamBlockingTile(getTileAt(map, tx, ty))
+    ) {
+      const clampedT = tCurrent < 0 ? 0 : tCurrent > 1 ? 1 : tCurrent;
+      return { x: originX + dx * clampedT, y: originY + dy * clampedT };
+    }
+
+    if (tx === endTx && ty === endTy) {
+      break;
+    }
+  }
+
+  return { x: rawEndX, y: rawEndY };
 }
 
 function clampToArenaInterior(
@@ -893,6 +970,7 @@ export function stepBossHazards(state: SimState): void {
     const elapsed = fl.maxLifeTicks - fl.lifeTicks;
     if (
       state.screenMode === 'combat' &&
+      !p.isInvisible &&
       elapsed > FLAME_LANE_WARMUP_TICKS &&
       fl.lifeTicks > 8 &&
       pointToSegmentDist(p.x, p.y, fl.x0, fl.y0, fl.x1, fl.y1) <= fl.halfWidth + p.radius * 0.6
@@ -960,13 +1038,13 @@ export function stepBossHazards(state: SimState): void {
     if (elapsed > BEAM_WARMUP_TICKS) {
       bm.angle += bm.angularVel;
     }
-    const endX = bm.originX + Math.cos(bm.angle) * bm.length;
-    const endY = bm.originY + Math.sin(bm.angle) * bm.length;
+    const end = computeBossBeamEndpoint(state.map, bm.originX, bm.originY, bm.angle, bm.length);
     if (
       state.screenMode === 'combat' &&
+      !p.isInvisible &&
       elapsed > BEAM_WARMUP_TICKS &&
       bm.lifeTicks > 2 &&
-      pointToSegmentDist(p.x, p.y, bm.originX, bm.originY, endX, endY) <= bm.halfWidth + p.radius * 0.55
+      pointToSegmentDist(p.x, p.y, bm.originX, bm.originY, end.x, end.y) <= bm.halfWidth + p.radius * 0.55
     ) {
       applyDamageToPlayer(state, bm.damage, bm.originX, bm.originY, bm.element ?? 'burn', killerInfo);
     }
@@ -2612,7 +2690,7 @@ export function stepBossAI(state: SimState, boss: EnemyState): void {
     }
 
     // Contact collision with player during charge
-    if (Math.hypot(p.x - boss.x, p.y - boss.y) <= boss.radius + p.radius) {
+    if (!p.isInvisible && Math.hypot(p.x - boss.x, p.y - boss.y) <= boss.radius + p.radius) {
       applyDamageToPlayer(state, Math.round((p2 ? 32 : 24) * getBossLoopDamageMult(state.loopCount)), boss.x, boss.y, 'none', {
         defId: boss.defId,
         bossId: boss.bossId,
@@ -2758,7 +2836,7 @@ export function stepBossAI(state: SimState, boss: EnemyState): void {
   boss.vy = res.vy;
 
   // Contact damage
-  if (Math.hypot(p.x - boss.x, p.y - boss.y) <= boss.radius + p.radius) {
+  if (!p.isInvisible && Math.hypot(p.x - boss.x, p.y - boss.y) <= boss.radius + p.radius) {
     applyDamageToPlayer(state, Math.round((p2 ? 28 : 20) * getBossLoopDamageMult(state.loopCount)), boss.x, boss.y, 'none', {
       defId: boss.defId,
       bossId: boss.bossId,

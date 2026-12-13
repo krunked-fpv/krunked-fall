@@ -56,6 +56,7 @@ import {
   PILLAR_WARMUP_TICKS,
   SCYTHE_WARMUP_TICKS,
   SHOCKWAVE_WARMUP_TICKS,
+  computeBossBeamEndpoint,
 } from '../sim/bosses';
 import { isTrainingNodeId } from '../sim/freezeStorm';
 import { computeEffectiveWeaponStats } from '../sim/modGraph';
@@ -5685,7 +5686,7 @@ export class WebGL2Renderer {
       const elapsed = Math.max(0, bm.maxLifeTicks - bm.lifeTicks);
       const isWarmup = elapsed <= BEAM_WARMUP_TICKS;
       const fade = Math.min(1, bm.lifeTicks / 10);
-      const end = this.raycastLaser(state, bm.originX, bm.originY, bm.angle, bm.length);
+      const end = computeBossBeamEndpoint(state.map, bm.originX, bm.originY, bm.angle, bm.length);
       const col = parseHexRgb(bm.color, bm.phase2 ? [1.0, 0.14, 0.38] : [1.0, 0.84, 0.16]);
       const dx = end.x - bm.originX;
       const dy = end.y - bm.originY;
@@ -7270,7 +7271,7 @@ export class WebGL2Renderer {
         const elapsed = Math.max(0, bm.maxLifeTicks - bm.lifeTicks);
         const isWarmup = elapsed <= BEAM_WARMUP_TICKS;
         const c = parseHexRgb(bm.color, bm.phase2 ? [1.0, 0.14, 0.38] : [1.0, 0.86, 0.22]);
-        const end = this.raycastLaser(state, bm.originX, bm.originY, bm.angle, bm.length);
+        const end = computeBossBeamEndpoint(state.map, bm.originX, bm.originY, bm.angle, bm.length);
         const beamLen = Math.max(16, Math.hypot(end.x - bm.originX, end.y - bm.originY));
         const ux = (end.x - bm.originX) / beamLen;
         const uy = (end.y - bm.originY) / beamLen;

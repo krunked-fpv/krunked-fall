@@ -553,16 +553,50 @@ export function stepEnemies(state: SimState): void {
       }
 
       if (e.burrowSubmergeTicks <= 0) {
-        // Final zero-telefrag safety guard if player rushed onto the locked ring
+        // Zero-telefrag safety guard: if the player entered the locked reticle during late windup,
+        // NEVER snap out of the ground untelegraphed and fire immediately! Instead relocate underground
+        // and display a full fresh eruption telegraph ring (up to 2 re-telegraphs, then abort quietly).
         const minSafe = p.radius + e.radius + 20;
         if (Math.hypot(eruptX - p.x, eruptY - p.y) < minSafe) {
           const safeSpot = pickSafeBurrowEruptPos(state, e, p);
+          if (e.stateTimer < 2) {
+            e.burrowEruptX = safeSpot.x;
+            e.burrowEruptY = safeSpot.y;
+            e.x = safeSpot.x;
+            e.y = safeSpot.y;
+            e.prevX = safeSpot.x;
+            e.prevY = safeSpot.y;
+            e.vx = 0;
+            e.vy = 0;
+            e.burrowSubmergeTicks = BURROW_TELEGRAPH_TICKS;
+            e.stateTimer += 1;
+            e.bossTelegraph = {
+              kind: 'circle',
+              x: safeSpot.x,
+              y: safeSpot.y,
+              targetX: safeSpot.x,
+              targetY: safeSpot.y,
+              radius: e.radius + 14,
+              progress: 0,
+              color: '#e9c46a',
+            };
+            continue;
+          }
+          // Repeated reticle-chasing fallback: emerge safely into recovery WITHOUT firing
           e.x = safeSpot.x;
           e.y = safeSpot.y;
-        } else {
-          e.x = eruptX;
-          e.y = eruptY;
+          e.prevX = e.x;
+          e.prevY = e.y;
+          e.aiState = 'chase';
+          e.bossTelegraph = null;
+          e.burrowCooldown = BURROW_COOLDOWN_TICKS;
+          e.recoveryTicks = 28;
+          e.attackCooldown = Math.max(e.attackCooldown, 60);
+          e.stateTimer = 0;
+          continue;
         }
+        e.x = eruptX;
+        e.y = eruptY;
         e.prevX = e.x;
         e.prevY = e.y;
         e.aiState = 'chase';
@@ -570,6 +604,7 @@ export function stepEnemies(state: SimState): void {
         e.burrowCooldown = BURROW_COOLDOWN_TICKS;
         e.recoveryTicks = 18;
         e.attackCooldown = Math.max(e.attackCooldown, 36);
+        e.stateTimer = 0;
         e.aimAngle = Math.atan2(p.y - e.y, p.x - e.x);
         if (def.projectileDamage > 0 && def.projectileSpeed > 0 && !p.isInvisible) {
           for (let s = -1; s <= 1; s += 2) {
@@ -711,6 +746,7 @@ export function stepEnemies(state: SimState): void {
       e.burrowSubmergeTicks = BURROW_SUBMERGE_TICKS;
       e.burrowEruptX = erupt.x;
       e.burrowEruptY = erupt.y;
+      e.stateTimer = 0;
       e.vx = 0;
       e.vy = 0;
       e.bossTelegraph = null;

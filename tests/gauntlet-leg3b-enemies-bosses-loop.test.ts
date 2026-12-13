@@ -16,7 +16,9 @@ import { TileKind, type BossId, type InputFrame, type SimState } from '../src/co
 import { BOSSES, ENEMIES, OVERWORLD_NODES, getBossDef } from '../src/data/index.js';
 import {
   BEAM_WARMUP_TICKS,
+  FLAME_LANE_WARMUP_TICKS,
   SCYTHE_WARMUP_TICKS,
+  computeBossBeamEndpoint,
   damageBossIcePillar,
   spawnBossById,
   stepBossHazards,
@@ -293,17 +295,19 @@ describe('Gauntlet Leg 3B — Track 1: 6 Tactical Enemy Roles, 25 Wired Ranged D
     expect(droneShots.length).toBeGreaterThanOrEqual(3);
   });
 
-  it('achieves 129/129 Bestiary reachability with zero orphan enemies and live split/pool spawns', () => {
+  it('achieves 129/129 Bestiary reachability via live-sampled combat pools, bosses, summons, and splits (zero orphans)', () => {
     expect(ENEMIES).toHaveLength(129);
+    const liveSampledTypes = new Set(['combat', 'arena', 'infinite', 'stash', 'training']);
     const reachable = new Set<string>();
     for (const node of OVERWORLD_NODES) {
+      if (!liveSampledTypes.has(node.nodeType)) continue;
       for (const id of node.enemyPool) reachable.add(id);
     }
     for (const b of BOSSES) {
       reachable.add(`boss_${b.id}_p1`);
       reachable.add(`boss_${b.id}_p2`);
     }
-    // Boss minions summoned directly by bosses
+    // Boss minions actually summoned during live boss patterns
     for (const id of ['bluewolf', 'snowwolf', 'bodyclone', 'helhand', 'surturcrown', 'surturleg', 'whiteraven']) {
       reachable.add(id);
     }
@@ -692,5 +696,436 @@ describe('Gauntlet Leg 3B — Track 3: Loop 1–3 Elite Affixes, Cross-Act Remix
     seedHazards(state);
     startNextLoop(state);
     assertCleared(state, 'startNextLoop');
+  });
+});
+
+describe('Gauntlet Leg 3B — Audit Blocker Regressions (6/6 Sealed)', () => {
+  it('Blocker 1: spawns polarbear, snowman, frost_sniper, and frost_summoner live via Act 1 combat nodes', () => {
+    const seen = new Set<string>();
+    for (let seed = 4100; seed < 4140; seed++) {
+      const sCave = createInitialSimState(seed, 'britta');
+      enterNode(sCave, 'act1_sandcave');
+      for (const e of sCave.enemies) seen.add(e.defId);
+
+      const sField = createInitialSimState(seed, 'britta');
+      enterNode(sField, 'act1_battlefield');
+      for (const e of sField.enemies) seen.add(e.defId);
+    }
+    expect(seen.has('polarbear')).toBe(true);
+    expect(seen.has('snowman')).toBe(true);
+    expect(seen.has('frost_sniper')).toBe(true);
+    expect(seen.has('frost_summoner')).toBe(true);
+  });
+
+  it('Blocker 2: hashSimState covers enemy hazard tickInterval/leavesPoolKind/sourceEnemyId, projectile sourceEnemyId, and boss scythe/beam/shockwave parameters', () => {
+    const base = makeOpenCombatArena(4201);
+    spawnEnemyHazard(base, {
+      kind: 'mortar',
+      x: base.player.x + 60,
+      y: base.player.y,
+      radius: 26,
+      damage: 14,
+      lifeTicks: 30,
+      tickInterval: 18,
+      warmupTicks: 10,
+      sourceEnemyId: 101,
+      leavesPoolKind: 'fire',
+    });
+    base.projectiles.push({
+      id: base.nextEntityId++,
+      owner: 'enemy',
+      sourceDefId: 'bandit',
+      sourceEnemyId: 202,
+      x: base.player.x + 80,
+      y: base.player.y,
+      prevX: base.player.x + 80,
+      prevY: base.player.y,
+      vx: -2,
+      vy: 0,
+      radius: 4,
+      damage: 10,
+      damageType: 2,
+      speed: 2,
+      lifeTicks: 40,
+      maxLifeTicks: 40,
+      scale: 1,
+      bouncesLeft: 0,
+      pierceLeft: 0,
+      heatseekingRate: 0,
+      isMelee: false,
+      burnTier: 0,
+      freezeTier: 0,
+      acidTier: 0,
+      explosiveTier: 0,
+      radioactiveTier: 0,
+      lightningTier: 0,
+      lifestealChance: 0,
+      chainJump: false,
+      ethereal: false,
+      teleportOwner: false,
+      goldDropBonus: false,
+      ragnarokNova: false,
+      color: '#ff595e',
+      spriteKey: 'proj_bullet',
+    });
+    base.bossHazards = {
+      flameLanes: [],
+      strikes: [],
+      beams: [
+        {
+          id: 9001,
+          originX: 120,
+          originY: 120,
+          angle: 0,
+          angularVel: 0.02,
+          length: 300,
+          halfWidth: 6.5,
+          lifeTicks: 50,
+          maxLifeTicks: 70,
+          damage: 20,
+          color: '#00f5d4',
+          phase2: true,
+          element: 'freeze',
+          bossId: 'skadi',
+          anchorToBoss: false,
+        },
+      ],
+      pillars: [],
+      scythes: [
+        {
+          id: 9002,
+          ownerId: 501,
+          originX: 120,
+          originY: 120,
+          x: 120,
+          y: 120,
+          prevX: 120,
+          prevY: 120,
+          targetX: 260,
+          targetY: 140,
+          curveSide: 1,
+          radius: 17,
+          spinAngle: 0.5,
+          elapsedTicks: 10,
+          warmupTicks: 18,
+          outboundTicks: 38,
+          returnTicks: 38,
+          damage: 24,
+          color: '#ff006e',
+        },
+      ],
+      shockwaves: [
+        {
+          id: 9003,
+          x: 150,
+          y: 150,
+          radius: 20,
+          maxRadius: 120,
+          thickness: 11,
+          elapsedTicks: 5,
+          warmupTicks: 18,
+          activeTicks: 30,
+          damage: 18,
+          element: 'radioactive',
+          color: '#9ef01a',
+          hitPlayer: false,
+        },
+      ],
+    };
+
+    const hBase = hashSimState(base);
+
+    const mutateAndCompare = (fn: (s: SimState) => void, label: string) => {
+      const clone: SimState = structuredClone(base);
+      fn(clone);
+      expect(hashSimState(clone), `${label} must perturb hashSimState`).not.toBe(hBase);
+    };
+
+    mutateAndCompare((s) => { s.enemyHazards![0].tickInterval = 11; }, 'enemyHazard.tickInterval');
+    mutateAndCompare((s) => { s.enemyHazards![0].leavesPoolKind = 'acid'; }, 'enemyHazard.leavesPoolKind');
+    mutateAndCompare((s) => { s.enemyHazards![0].sourceEnemyId = 999; }, 'enemyHazard.sourceEnemyId');
+    mutateAndCompare((s) => { s.projectiles[0].sourceEnemyId = 888; }, 'projectile.sourceEnemyId');
+    mutateAndCompare((s) => { s.bossHazards!.scythes![0].ownerId = 777; }, 'scythe.ownerId');
+    mutateAndCompare((s) => { s.bossHazards!.scythes![0].originX = 145; }, 'scythe.originX');
+    mutateAndCompare((s) => { s.bossHazards!.scythes![0].targetX = 310; }, 'scythe.targetX');
+    mutateAndCompare((s) => { s.bossHazards!.scythes![0].outboundTicks = 44; }, 'scythe.outboundTicks');
+    mutateAndCompare((s) => { s.bossHazards!.scythes![0].returnTicks = 44; }, 'scythe.returnTicks');
+    mutateAndCompare((s) => { s.bossHazards!.scythes![0].damage = 32; }, 'scythe.damage');
+    mutateAndCompare((s) => { s.bossHazards!.beams[0].length = 220; }, 'beam.length');
+    mutateAndCompare((s) => { s.bossHazards!.beams[0].maxLifeTicks = 85; }, 'beam.maxLifeTicks');
+    mutateAndCompare((s) => { s.bossHazards!.shockwaves![0].maxRadius = 175; }, 'shockwave.maxRadius');
+  });
+
+  it('Blocker 3: boss beams clip cleanly at bedrock & destructible walls and deal 0 damage behind cover', () => {
+    for (const wallKind of [TileKind.WallBedrock, TileKind.WallDestructible] as const) {
+      const state = makeOpenCombatArena(4301, 'act1_jotunheim');
+      const ts = state.map.tileSize;
+      const p = state.player;
+      const wallTx = Math.floor(p.x / ts) - 3;
+      const wallTy = Math.floor(p.y / ts);
+      for (let dy = -2; dy <= 2; dy++) {
+        const idx = (wallTy + dy) * state.map.width + wallTx;
+        state.map.tiles[idx] = wallKind;
+        state.map.tileHp[idx] = wallKind === TileKind.WallDestructible ? 80 : 0;
+        state.map.tileMaxHp[idx] = wallKind === TileKind.WallDestructible ? 80 : 0;
+      }
+
+      const originX = (wallTx - 3) * ts + ts * 0.5;
+      const originY = p.y;
+      const clipped = computeBossBeamEndpoint(state.map, originX, originY, 0, 340);
+      expect(clipped.x).toBeLessThanOrEqual(wallTx * ts + 0.5);
+
+      state.bossHazards = {
+        flameLanes: [],
+        strikes: [],
+        beams: [
+          {
+            id: state.nextEntityId++,
+            originX,
+            originY,
+            angle: 0,
+            angularVel: 0,
+            length: 340,
+            halfWidth: 6.5,
+            lifeTicks: 30,
+            maxLifeTicks: 30 + BEAM_WARMUP_TICKS + 5,
+            damage: 20,
+            color: '#00f5d4',
+            phase2: true,
+            element: 'freeze',
+            bossId: 'skadi',
+            anchorToBoss: false,
+          },
+        ],
+        pillars: [],
+        scythes: [],
+        shockwaves: [],
+      };
+
+      const hpBefore = p.hp;
+      const shieldBefore = p.shield;
+      stepBossHazards(state);
+      expect(p.hp, `beam must not pierce wallKind=${wallKind}`).toBe(hpBefore);
+      expect(p.shield).toBe(shieldBefore);
+
+      // Remove wall -> same active beam now reaches and damages the player
+      for (let dy = -2; dy <= 2; dy++) {
+        state.map.tiles[(wallTy + dy) * state.map.width + wallTx] = TileKind.Floor;
+      }
+      stepBossHazards(state);
+      expect(p.hp + p.shield).toBeLessThan(hpBefore + shieldBefore);
+    }
+  });
+
+  it('Blocker 4: Gustaf Ghost Walk phases cleanly through active boss beams and flame lanes with 0 damage', () => {
+    const gustafState = createInitialSimState(4401, 'gustaf');
+    enterNode(gustafState, 'act1_jotunheim');
+    gustafState.roomTransition = null;
+    gustafState.godMode = false;
+    gustafState.enemies = [];
+    gustafState.projectiles = [];
+    gustafState.player.iframes = 0;
+    // Clear interior so beam reaches Gustaf directly
+    const { width, height, tiles, tileHp, tileMaxHp, tileSize } = gustafState.map;
+    for (let y = 2; y < height - 2; y++) {
+      for (let x = 2; x < width - 2; x++) {
+        const idx = y * width + x;
+        tiles[idx] = TileKind.Floor;
+        tileHp[idx] = 0;
+        tileMaxHp[idx] = 0;
+      }
+    }
+    gustafState.player.x = Math.floor(width * 0.5) * tileSize;
+    gustafState.player.y = Math.floor(height * 0.5) * tileSize;
+    gustafState.player.prevX = gustafState.player.x;
+    gustafState.player.prevY = gustafState.player.y;
+
+    // Activate Ghost Walk through stepSim
+    stepSim(gustafState, { ...createNeutralInput(), abilityPressed: true });
+    expect(gustafState.player.isInvisible).toBe(true);
+
+    const p = gustafState.player;
+    const hpBefore = p.hp;
+    const shieldBefore = p.shield;
+    gustafState.bossHazards = {
+      flameLanes: [
+        {
+          id: gustafState.nextEntityId++,
+          x0: p.x - 60,
+          y0: p.y,
+          x1: p.x + 60,
+          y1: p.y,
+          halfWidth: 8,
+          lifeTicks: 40,
+          maxLifeTicks: 40 + FLAME_LANE_WARMUP_TICKS + 10,
+          damage: 20,
+          color: '#ff3b5c',
+          element: 'burn',
+          bossId: 'krunked',
+        },
+      ],
+      strikes: [],
+      beams: [
+        {
+          id: gustafState.nextEntityId++,
+          originX: p.x - 80,
+          originY: p.y,
+          angle: 0,
+          angularVel: 0,
+          length: 260,
+          halfWidth: 7,
+          lifeTicks: 30,
+          maxLifeTicks: 30 + BEAM_WARMUP_TICKS + 10,
+          damage: 20,
+          color: '#00f5d4',
+          phase2: true,
+          element: 'freeze',
+          bossId: 'skadi',
+          anchorToBoss: false,
+        },
+      ],
+      pillars: [],
+      scythes: [],
+      shockwaves: [],
+    };
+
+    stepMany(gustafState, 5);
+    expect(p.isInvisible).toBe(true);
+    expect(p.hp).toBe(hpBefore);
+    expect(p.shield).toBe(shieldBefore);
+  });
+
+  it('Blocker 5: preserves player-first boss kill tie-break over same-tick lethal Fenrir ground hazards', () => {
+    const state = makeOpenCombatArena(4501, 'act1_darkcity');
+    const fenrir = spawnBossById(state, 'fenrir');
+    transitionBossToPhase2(state, fenrir);
+    state.hitstopTicks = 0;
+    fenrir.aiState = 'chase';
+    fenrir.stateTimer = 30;
+    fenrir.attackCooldown = 99;
+    fenrir.x = state.player.x + 90;
+    fenrir.y = state.player.y;
+    fenrir.prevX = fenrir.x;
+    fenrir.prevY = fenrir.y;
+    fenrir.hp = 5;
+
+    const p = state.player;
+    p.hp = 1;
+    p.shield = 0;
+    p.iframes = 0;
+
+    // Place a lethal Fenrir rad pool directly under the player that will tick on THIS exact step
+    spawnEnemyHazard(state, {
+      kind: 'rad',
+      x: p.x,
+      y: p.y,
+      radius: 24,
+      damage: 25,
+      lifeTicks: 41, // decrements to 40 -> 40 % 20 === 0, elapsed = 120 - 40 = 80 > warmup(16)
+      tickInterval: 20,
+      warmupTicks: 16,
+      sourceBossId: 'fenrir',
+    });
+    state.enemyHazards![0].maxLifeTicks = 120;
+
+    // Control proof: without the killing shot, the rad pool IS lethal on this exact tick
+    const control: SimState = structuredClone(state);
+    stepSim(control, createNeutralInput());
+    expect(control.screenMode).toBe('gameover');
+
+    // Place a killing player projectile impacting Fenrir on THIS exact step
+    state.projectiles.push({
+      id: state.nextEntityId++,
+      owner: 'player',
+      x: fenrir.x - fenrir.radius - 2,
+      y: fenrir.y,
+      prevX: fenrir.x - fenrir.radius - 2,
+      prevY: fenrir.y,
+      vx: 14,
+      vy: 0,
+      radius: 5,
+      damage: 40,
+      damageType: 2,
+      speed: 14,
+      lifeTicks: 20,
+      maxLifeTicks: 20,
+      scale: 1,
+      bouncesLeft: 0,
+      pierceLeft: 0,
+      heatseekingRate: 0,
+      isMelee: false,
+      burnTier: 0,
+      freezeTier: 0,
+      acidTier: 0,
+      explosiveTier: 0,
+      radioactiveTier: 0,
+      lightningTier: 0,
+      lifestealChance: 0,
+      chainJump: false,
+      ethereal: false,
+      teleportOwner: false,
+      goldDropBonus: false,
+      ragnarokNova: false,
+      color: '#ffbe0b',
+      spriteKey: 'proj_bullet',
+    });
+
+    stepSim(state, createNeutralInput());
+    expect(state.screenMode).toBe('combat');
+    expect(p.hp).toBe(1);
+    expect(state.runStats.bossesDefeated).toContain('fenrir');
+    expect(state.enemyHazards ?? []).toHaveLength(0);
+  });
+
+  it('Blocker 6: entering a locked burrow reticle late re-telegraphs underground instead of snapping & firing immediately', () => {
+    const state = makeOpenCombatArena(4601, 'act1_saltpan');
+    const crab = createEnemyState(state, 'boatcrab', state.player.x + 120, state.player.y);
+    crab.aiState = 'chase';
+    crab.burrowCooldown = 0;
+    crab.attackCooldown = 999;
+    state.enemies = [crab];
+
+    // Wait until Boat Crab locks its circle eruption reticle and reaches late windup (2 ticks remaining)
+    let lockedMark: { x: number; y: number } | null = null;
+    for (let t = 0; t < 70; t++) {
+      stepSim(state, createNeutralInput());
+      if (
+        (crab.aiState as string) === 'burrowed' &&
+        crab.bossTelegraph?.kind === 'circle' &&
+        (crab.burrowSubmergeTicks ?? 99) <= 2
+      ) {
+        lockedMark = { x: crab.bossTelegraph.targetX, y: crab.bossTelegraph.targetY };
+        break;
+      }
+    }
+    expect(lockedMark).not.toBeNull();
+
+    // Player steps directly into the locked reticle late!
+    state.player.x = lockedMark!.x;
+    state.player.y = lockedMark!.y;
+    state.player.prevX = lockedMark!.x;
+    state.player.prevY = lockedMark!.y;
+
+    // Advance past the original emergence tick: crab must stay burrowed, fire 0 shots, and show a fresh telegraph
+    stepMany(state, 3);
+    expect(crab.aiState).toBe('burrowed');
+    expect(state.projectiles.filter((pr) => pr.owner === 'enemy')).toHaveLength(0);
+    expect(crab.bossTelegraph?.kind).toBe('circle');
+
+    // Track the final visible telegraph mark until Boat Crab finishes its fresh telegraph and surfaces
+    let lastVisibleMark = { x: crab.bossTelegraph!.targetX, y: crab.bossTelegraph!.targetY };
+    for (let t = 0; t < 40; t++) {
+      stepSim(state, createNeutralInput());
+      if ((crab.aiState as string) === 'burrowed' && crab.bossTelegraph?.kind === 'circle') {
+        lastVisibleMark = { x: crab.bossTelegraph.targetX, y: crab.bossTelegraph.targetY };
+      } else if ((crab.aiState as string) !== 'burrowed') {
+        break;
+      }
+    }
+    expect(crab.aiState).toBe('chase');
+    expect(Math.hypot(crab.x - lastVisibleMark.x, crab.y - lastVisibleMark.y)).toBeLessThan(0.5);
+    expect(Math.hypot(crab.x - state.player.x, crab.y - state.player.y)).toBeGreaterThanOrEqual(
+      state.player.radius + crab.radius + 20,
+    );
   });
 });

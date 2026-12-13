@@ -217,8 +217,12 @@ export function hashSimState(state: SimState): string {
     h = mixFloat(h, e.y);
     h = mixFloat(h, e.vx);
     h = mixFloat(h, e.vy);
+    h = mixFloat(h, e.radius);
     h = mixFloat(h, e.hp);
     h = mixFloat(h, e.maxHp);
+    h = mixFloat(h, e.armor);
+    h = mixFloat(h, e.aimAngle);
+    h = mixByte(h, e.facing === 1 ? 1 : 0);
     h = mixString(h, e.aiState);
     h = mixU32(h, e.stateTimer);
     h = mixU32(h, e.attackCooldown);
@@ -258,6 +262,18 @@ export function hashSimState(state: SimState): string {
     h = mixByte(h, e.rangedAttackNext ? 1 : 0);
     h = mixByte(h, e.isBossDecoy ? 1 : 0);
     h = mixU32(h, e.decoyOwnerId ?? 0);
+    if (e.bossTelegraph) {
+      h = mixByte(h, 1);
+      h = mixString(h, e.bossTelegraph.kind);
+      h = mixFloat(h, e.bossTelegraph.x);
+      h = mixFloat(h, e.bossTelegraph.y);
+      h = mixFloat(h, e.bossTelegraph.targetX);
+      h = mixFloat(h, e.bossTelegraph.targetY);
+      h = mixFloat(h, e.bossTelegraph.radius);
+      h = mixFloat(h, e.bossTelegraph.progress);
+    } else {
+      h = mixByte(h, 0);
+    }
   }
 
   // Projectiles
@@ -267,6 +283,9 @@ export function hashSimState(state: SimState): string {
     const pr = projs[i];
     h = mixU32(h, pr.id);
     h = mixString(h, pr.owner);
+    h = mixString(h, pr.sourceDefId ?? '');
+    h = mixString(h, pr.sourceBossId ?? '');
+    h = mixU32(h, pr.sourceEnemyId ?? 0);
     h = mixFloat(h, pr.x);
     h = mixFloat(h, pr.y);
     h = mixFloat(h, pr.vx);
@@ -391,7 +410,12 @@ export function hashSimState(state: SimState): string {
       h = mixFloat(h, fl.y0);
       h = mixFloat(h, fl.x1);
       h = mixFloat(h, fl.y1);
+      h = mixFloat(h, fl.halfWidth);
       h = mixU32(h, fl.lifeTicks);
+      h = mixU32(h, fl.maxLifeTicks);
+      h = mixFloat(h, fl.damage);
+      h = mixString(h, fl.element ?? '');
+      h = mixString(h, fl.bossId ?? '');
     }
     h = mixU32(h, bh.strikes.length);
     for (let i = 0; i < bh.strikes.length; i++) {
@@ -399,7 +423,12 @@ export function hashSimState(state: SimState): string {
       h = mixU32(h, st.id);
       h = mixFloat(h, st.x);
       h = mixFloat(h, st.y);
+      h = mixFloat(h, st.radius);
       h = mixU32(h, st.ticksLeft);
+      h = mixU32(h, st.maxTicks);
+      h = mixFloat(h, st.damage);
+      h = mixString(h, st.element ?? '');
+      h = mixString(h, st.bossId ?? '');
       h = mixString(h, st.leavesPoolKind ?? '');
       h = mixString(h, st.impactKind ?? '');
       h = mixByte(h, st.impactShockwave ? 1 : 0);
@@ -412,8 +441,14 @@ export function hashSimState(state: SimState): string {
       h = mixFloat(h, bm.originY);
       h = mixFloat(h, bm.angle);
       h = mixFloat(h, bm.angularVel);
+      h = mixFloat(h, bm.length);
+      h = mixFloat(h, bm.halfWidth);
       h = mixU32(h, bm.lifeTicks);
+      h = mixU32(h, bm.maxLifeTicks);
+      h = mixFloat(h, bm.damage);
       h = mixByte(h, bm.phase2 ? 1 : 0);
+      h = mixString(h, bm.element ?? '');
+      h = mixString(h, bm.bossId ?? '');
       h = mixByte(h, bm.anchorToBoss === false ? 0 : 1);
     }
     const pillars = bh.pillars ?? [];
@@ -423,8 +458,11 @@ export function hashSimState(state: SimState): string {
       h = mixU32(h, pl.id);
       h = mixFloat(h, pl.x);
       h = mixFloat(h, pl.y);
+      h = mixFloat(h, pl.radius);
       h = mixFloat(h, pl.hp);
+      h = mixFloat(h, pl.maxHp);
       h = mixU32(h, pl.lifeTicks);
+      h = mixU32(h, pl.maxLifeTicks);
       h = mixU32(h, pl.warmupTicks);
     }
     const scythes = bh.scythes ?? [];
@@ -432,10 +470,21 @@ export function hashSimState(state: SimState): string {
     for (let i = 0; i < scythes.length; i++) {
       const sc = scythes[i];
       h = mixU32(h, sc.id);
+      h = mixU32(h, sc.ownerId);
+      h = mixFloat(h, sc.originX);
+      h = mixFloat(h, sc.originY);
       h = mixFloat(h, sc.x);
       h = mixFloat(h, sc.y);
-      h = mixU32(h, sc.elapsedTicks);
+      h = mixFloat(h, sc.targetX);
+      h = mixFloat(h, sc.targetY);
       h = mixByte(h, sc.curveSide > 0 ? 1 : 0);
+      h = mixFloat(h, sc.radius);
+      h = mixFloat(h, sc.spinAngle);
+      h = mixU32(h, sc.elapsedTicks);
+      h = mixU32(h, sc.warmupTicks);
+      h = mixU32(h, sc.outboundTicks);
+      h = mixU32(h, sc.returnTicks);
+      h = mixFloat(h, sc.damage);
     }
     const shockwaves = bh.shockwaves ?? [];
     h = mixU32(h, shockwaves.length);
@@ -445,7 +494,13 @@ export function hashSimState(state: SimState): string {
       h = mixFloat(h, sw.x);
       h = mixFloat(h, sw.y);
       h = mixFloat(h, sw.radius);
+      h = mixFloat(h, sw.maxRadius);
+      h = mixFloat(h, sw.thickness);
       h = mixU32(h, sw.elapsedTicks);
+      h = mixU32(h, sw.warmupTicks);
+      h = mixU32(h, sw.activeTicks);
+      h = mixFloat(h, sw.damage);
+      h = mixString(h, sw.element);
       h = mixByte(h, sw.hitPlayer ? 1 : 0);
     }
   } else {
@@ -466,8 +521,13 @@ export function hashSimState(state: SimState): string {
       h = mixFloat(h, hz.damage);
       h = mixU32(h, hz.lifeTicks);
       h = mixU32(h, hz.maxLifeTicks);
+      h = mixU32(h, hz.tickInterval);
       h = mixU32(h, hz.warmupTicks);
       h = mixString(h, hz.roomNodeId);
+      h = mixString(h, hz.sourceDefId ?? '');
+      h = mixString(h, hz.sourceBossId ?? '');
+      h = mixU32(h, hz.sourceEnemyId ?? 0);
+      h = mixString(h, hz.leavesPoolKind ?? '');
     }
   } else {
     h = mixU32(h, 0);

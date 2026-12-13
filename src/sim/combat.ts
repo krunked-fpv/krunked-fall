@@ -2263,18 +2263,28 @@ function handleEnemyDeath(
     for (let s = 0; s < 2; s++) {
       if (state.enemies.length >= MAX_ENEMIES) break;
       const a = (s === 0 ? 0.65 : Math.PI + 0.65) + nextRange(state, -0.25, 0.25);
+      const miniRadius = Math.max(5, Math.round(enemy.radius * 0.78));
+      const slid = resolveCircleVsTilemap(
+        state.map,
+        enemy.x,
+        enemy.y,
+        Math.cos(a) * 13,
+        Math.sin(a) * 13,
+        miniRadius,
+        false,
+      );
       const mini = createEnemyState(
         state,
         enemy.defId,
-        enemy.x + Math.cos(a) * 13,
-        enemy.y + Math.sin(a) * 13,
+        slid.x,
+        slid.y,
       );
       mini.isMiniSplit = true;
       mini.affixes = [];
       mini.isElite = false;
       mini.maxHp = Math.max(8, Math.round(enemy.maxHp * 0.36));
       mini.hp = mini.maxHp;
-      mini.radius = Math.max(5, Math.round(enemy.radius * 0.78));
+      mini.radius = miniRadius;
       mini.aiState = 'chase';
       state.enemies.push(mini);
     }
@@ -3314,15 +3324,24 @@ function stepSingleProjectile(state: SimState, p: ProjectileState): void {
     icePillars &&
     icePillars.length > 0
   ) {
-    for (let pi = 0; pi < icePillars.length; pi++) {
-      const pl = icePillars[pi];
-      if (pl.hp <= 0 || pl.warmupTicks > 0) continue;
-      const hit = sweepSegmentVsCircle(p.x, p.y, nx, ny, pl.x, pl.y, p.radius + pl.radius);
-      if (hit && hit.t <= maxEntityT + 1e-6) {
-        if (p.isMelee) {
+    if (p.isMelee) {
+      for (let pi = icePillars.length - 1; pi >= 0; pi--) {
+        const pl = icePillars[pi];
+        if (pl.hp <= 0 || pl.warmupTicks > 0) continue;
+        const hit = sweepSegmentVsCircle(p.x, p.y, nx, ny, pl.x, pl.y, p.radius + pl.radius);
+        if (hit && hit.t <= maxEntityT + 1e-6) {
           damageBossIcePillar(state, pl, Math.max(12, p.damage));
-        } else if (!pillarHit || hit.t < pillarHit.t) {
-          pillarHit = { pillarIdx: pi, t: hit.t, hx: hit.x, hy: hit.y };
+        }
+      }
+    } else {
+      for (let pi = 0; pi < icePillars.length; pi++) {
+        const pl = icePillars[pi];
+        if (pl.hp <= 0 || pl.warmupTicks > 0) continue;
+        const hit = sweepSegmentVsCircle(p.x, p.y, nx, ny, pl.x, pl.y, p.radius + pl.radius);
+        if (hit && hit.t <= maxEntityT + 1e-6) {
+          if (!pillarHit || hit.t < pillarHit.t) {
+            pillarHit = { pillarIdx: pi, t: hit.t, hx: hit.x, hy: hit.y };
+          }
         }
       }
     }
@@ -3887,9 +3906,8 @@ export function stepProjectiles(state: SimState): void {
     projs.splice(0, projs.length - MAX_PROJECTILES);
   }
 
-  // Step active player weapon ground hazards, beam trail decay, and hostile enemy ground hazards
+  // Step active player weapon ground hazards & beam trail decay first (player-first)
   stepWeaponHazardsAndBeams(state);
-  stepEnemyHazards(state);
 
   // Reflect incoming enemy/frost projectiles during active melee swing arcs before player hit tests
   reflectEnemyProjectilesWithMelee(state);
@@ -3898,7 +3916,7 @@ export function stepProjectiles(state: SimState): void {
   // `reserveProjectileSlot` can never shift loop indices and skip surviving projectiles.
   const snapshot = projs.slice();
   // Pass 1: Step player projectiles first (favor-the-player same-tick tie-break so boss
-  // kills / Phase 2 transitions clear enemy projectiles before same-tick trade hits can land).
+  // kills / Phase 2 transitions clear enemy projectiles & hostile hazards before trade hits land).
   for (let i = 0; i < snapshot.length; i++) {
     const p = snapshot[i];
     if (p.owner === 'player' && p.lifeTicks > 0) {
@@ -3913,6 +3931,10 @@ export function stepProjectiles(state: SimState): void {
       stepSingleProjectile(state, p);
     }
   }
+
+  // Pass 3: Step hostile enemy ground hazards AFTER player projectiles so same-tick boss
+  // kills / Phase 2 transitions clear boss pools before lethal trade damage can resolve.
+  stepEnemyHazards(state);
 
   // Compact active `state.projectiles` in-place so consumed killing bullets and cleared shots never linger.
   let compactIdx = 0;
