@@ -38,6 +38,7 @@ import {
   computeWeaponComparison,
   findNearestFloorInteractable,
   getWeaponModLimit,
+  isNextWaveInteractPreferred,
 } from '../sim/index.js';
 import {
   getModCategoryVisual,
@@ -951,17 +952,27 @@ export class CombatHud {
     } else if (!this.lastExitUnlocked && state.map.exitUnlocked) {
       this.lastExitUnlocked = true;
       const isBossNode = node.nodeType === 'boss' || state.map.exitKind === 'end_run';
+      const isInfiniteClear = ws?.mode === 'infinite';
+      const isArenaClear = ws?.mode === 'arena';
       this.clearBannerTitle.textContent = isBossNode
         ? 'LEVEL CLEAR!'
         : isTrainingNode
           ? 'TRAINING COMPLETE!'
-          : 'AREA CLEAR!';
+          : isInfiniteClear && ws
+            ? `WAVE ${ws.wave} CLEAR!`
+            : isArenaClear
+              ? 'ARENA CHAMPION!'
+              : 'AREA CLEAR!';
       this.clearBannerSub.textContent =
         state.map.exitKind === 'end_run'
           ? '· END RUN HATCH OPEN ·'
           : isTrainingNode
             ? '· EMERALD HATCH OPEN · RETURN TO HUB ·'
-            : '· EMERALD HATCH OPEN ·';
+            : isInfiniteClear && ws
+              ? `· EXTRACT HATCH OPEN · OR TRIGGER WAVE ${ws.wave + 1} ·`
+              : isArenaClear
+                ? '· HIGH-TIER SPOILS DROPPED · EXIT OPEN ·'
+                : '· EMERALD HATCH OPEN ·';
       this.clearBannerEl.classList.remove('pop');
       void this.clearBannerEl.offsetWidth;
       this.clearBannerEl.classList.add('pop');
@@ -999,7 +1010,13 @@ export class CombatHud {
       this.stageIntroEl.style.display = 'flex';
       this.stageIntroEl.style.opacity = opacity.toFixed(2);
       this.stageIntroEl.style.transform = `translate3d(-50%, ${slideY}px, 0)`;
-    } else if (state.screenMode === 'combat' && ws && waveBannerTicks > 0 && waveBannerText) {
+    } else if (
+      state.screenMode === 'combat' &&
+      ws &&
+      waveBannerTicks > 0 &&
+      waveBannerText &&
+      nowMs >= this.clearBannerUntilMs
+    ) {
       const opacity = Math.max(0, Math.min(1, waveBannerTicks / 24));
       const subLabel =
         ws.mode === 'arena'
@@ -1131,11 +1148,7 @@ export class CombatHud {
       !state.shrineState.resolved &&
       !state.shrineState.modalOpen &&
       Math.hypot(p.x - state.shrineState.altarX, p.y - state.shrineState.altarY) <= 44;
-    const nearNextWaveAltar =
-      ws &&
-      ws.mode === 'infinite' &&
-      ws.awaitingNextWave &&
-      Math.hypot(p.x - ws.nextWaveX, p.y - ws.nextWaveY) <= EXIT_INTERACT_RADIUS;
+    const nearNextWaveAltar = Boolean(ws && isNextWaveInteractPreferred(state));
     if (!showingGroundCard && nearShrineAltar) {
       promptText = `${interactTag} COMMUNE WITH NORSE SHRINE ALTAR`;
     } else if (!showingGroundCard && nearNextWaveAltar && ws) {

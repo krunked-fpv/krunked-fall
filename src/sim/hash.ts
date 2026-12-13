@@ -118,6 +118,10 @@ export function hashSimState(state: SimState): string {
   h = mixStringList(h, state.clearedNodeIds);
   h = mixStringList(h, state.unlockedNodeIds);
   h = mixStringList(h, state.activeModifiers);
+  const memoryFragments = state.unlockedMemoryFragments
+    ? [...state.unlockedMemoryFragments].sort()
+    : [];
+  h = mixStringList(h, memoryFragments);
   h = mixString(h, state.activeBossId ?? '');
   h = mixU32(h, state.exitDwellTicks ?? 0);
   h = mixU32(h, state.hubReturnDwellTicks ?? 0);
@@ -344,6 +348,10 @@ export function hashSimState(state: SimState): string {
     h = mixFloat(h, pk.x);
     h = mixFloat(h, pk.y);
     h = mixU32(h, pk.value);
+    h = mixU32(h, pk.ammoType ?? 0);
+    h = mixU32(h, pk.weaponUniqueId ?? 0);
+    h = mixString(h, pk.modId ?? '');
+    h = mixU32(h, pk.minWeaponTier ?? 0);
     h = mixByte(h, pk.opened ? 1 : 0);
     h = mixByte(h, pk.golden ? 1 : 0);
     if (pk.mods && pk.mods.length > 0) {
@@ -408,6 +416,11 @@ export function hashSimState(state: SimState): string {
     h = mixU32(h, m.secretWall.ty);
     h = mixByte(h, m.secretWall.revealed ? 1 : 0);
     h = mixU32(h, m.secretWall.alcoveTiles.length);
+    for (let i = 0; i < m.secretWall.alcoveTiles.length; i++) {
+      const a = m.secretWall.alcoveTiles[i];
+      h = mixU32(h, a.tx);
+      h = mixU32(h, a.ty);
+    }
   } else {
     h = mixByte(h, 0);
   }
@@ -686,6 +699,18 @@ export function hashSimState(state: SimState): string {
     ? [...state.claimedCampfireRewards].sort()
     : [];
   h = mixStringList(h, claimedCampfires);
+  const claimedShrines = state.claimedShrines;
+  if (claimedShrines) {
+    const shrineKeys = Object.keys(claimedShrines).sort();
+    h = mixU32(h, shrineKeys.length);
+    for (let i = 0; i < shrineKeys.length; i++) {
+      const k = shrineKeys[i];
+      h = mixString(h, k);
+      h = mixString(h, claimedShrines[k] ?? '');
+    }
+  } else {
+    h = mixU32(h, 0);
+  }
   const contactTable = state.contactHitLastTicks;
   if (contactTable) {
     const contactKeys = Object.keys(contactTable).sort();

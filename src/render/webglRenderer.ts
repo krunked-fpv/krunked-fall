@@ -66,6 +66,7 @@ import {
   getHubReturnHatchPromptText,
   getShockGridPhase,
   getSporeVentPhase,
+  isNextWaveInteractPreferred,
 } from '../sim/step';
 import { isExplosiveBarrelCoord } from '../sim/tilemap';
 import { isChargeReleaseArchetype, resolveWeaponArchetype } from '../sim/weaponExec';
@@ -3108,7 +3109,9 @@ export class WebGL2Renderer {
         const pulse = 0.78 + 0.22 * Math.sin(timeSec * 6.2);
         batch.drawArcRibbon(wp.pageTexture, wpu, wpv, nx, ny, 0, 15, 0, Math.PI * 2, 24, 0.10, 0.04, 0.20, 0.85);
         batch.drawArcRibbon(wp.pageTexture, wpu, wpv, nx, ny, 10, 16, 0, Math.PI * 2, 26, 0.76, 0.44, 1.0, 0.88 * pulse);
-        const lbl = `[E] WAVE ${state.waveState.wave + 1}`;
+        const lbl = isNextWaveInteractPreferred(state)
+          ? `${this.hubInteractGlyph} WAVE ${state.waveState.wave + 1}`
+          : `WAVE ${state.waveState.wave + 1}`;
         this.drawPixelText(batch, lbl, nx, ny - 26, 1, 0.94, 0.80, 1.0, 1, true, 1);
       }
       if (state.shrineState) {

@@ -22,6 +22,7 @@ import {
   type SimEvent,
   type SimState,
   type SkinId,
+  type TileMapState,
   type WeaponInstance,
 } from '../contracts/index.js';
 import {
@@ -174,6 +175,66 @@ export const AREA_CLEAR_HITSTOP_TICKS = 6; // Brief celebratory freeze-frame whe
 export const AREA_CLEAR_BEAT_TICKS = 33; // ~0.55s celebratory room-clear wave beat at 60 Hz
 
 /**
+ * Returns true when an Infinite Survival room's Next-Wave Altar is the closer
+ * `[E]` target than the unlocked Extract Hatch. Extract Hatch always wins ties
+ * and center-hatch presses so standing on the hatch never accidentally starts
+ * the next wave.
+ */
+export function isNextWaveInteractPreferred(
+  state: Pick<SimState, 'map' | 'player' | 'waveState'>,
+): boolean {
+  const ws = state.waveState;
+  if (!ws || ws.mode !== 'infinite' || !ws.awaitingNextWave) return false;
+  const distNext = Math.hypot(state.player.x - ws.nextWaveX, state.player.y - ws.nextWaveY);
+  if (distNext > EXIT_INTERACT_RADIUS) return false;
+  if (!state.map.exitUnlocked) return true;
+  const distExit = Math.hypot(state.player.x - state.map.exitX, state.player.y - state.map.exitY);
+  return distNext < distExit;
+}
+
+/**
+ * Finds a reachable floor tile cleanly separated (>= 92px preferred, >= 80px
+ * fallback) from the Infinite Extract Hatch so the Next-Wave Altar and Extract
+ * Hatch never overlap their 64px `[E]` interaction radii.
+ */
+function findInfiniteNextWaveSpot(map: TileMapState): { x: number; y: number } {
+  const reachable = computeReachableMask(map);
+  const ts = map.tileSize;
+  let bestStrict: { x: number; y: number; score: number } | null = null;
+  let bestWide: { x: number; y: number; score: number } | null = null;
+
+  for (let ty = 2; ty < map.height - 2; ty++) {
+    for (let tx = 2; tx < map.width - 2; tx++) {
+      const idx = ty * map.width + tx;
+      if (!reachable[idx]) continue;
+      const tk = map.tiles[idx] as TileKind;
+      const isCleanFloor = tk === TileKind.Floor || tk === TileKind.Rubble || tk === TileKind.IceSlick;
+      const wx = tileToWorldCenter(tx, ts);
+      const wy = tileToWorldCenter(ty, ts);
+      const distExit = Math.hypot(wx - map.exitX, wy - map.exitY);
+      if (distExit < 80) continue;
+      // Prefer ~112px away (7 tiles) slightly west/inward from exit on clean floor
+      const score =
+        Math.abs(distExit - 112) +
+        (wx > map.exitX ? 18 : 0) +
+        (isCleanFloor ? 0 : 40);
+      if (distExit >= 92 && distExit <= 168 && isCleanFloor) {
+        if (!bestStrict || score < bestStrict.score) {
+          bestStrict = { x: wx, y: wy, score };
+        }
+      }
+      if (!bestWide || score < bestWide.score) {
+        bestWide = { x: wx, y: wy, score };
+      }
+    }
+  }
+
+  if (bestStrict) return { x: bestStrict.x, y: bestStrict.y };
+  if (bestWide) return { x: bestWide.x, y: bestWide.y };
+  return findNearestWalkablePos(map, map.exitX - 112, map.exitY);
+}
+
+/**
  * Returns the pill-backed world label rendered above an unlocked combat exit
  * hatch: switches from `EXIT` to `[E] DESCEND` (or `[E] END RUN`) within 64px.
  */
@@ -187,7 +248,7 @@ export function getExitHatchPromptText(
   const isInfiniteExtract = state.waveState?.mode === 'infinite';
   const verb = isEndRun ? 'END RUN' : isInfiniteExtract ? 'EXTRACT' : 'DESCEND';
   const idle = isEndRun ? 'END RUN' : isInfiniteExtract ? 'EXTRACT' : 'EXIT';
-  if (dist <= EXIT_PROMPT_RADIUS) {
+  if (dist <= EXIT_PROMPT_RADIUS && !isNextWaveInteractPreferred(state)) {
     return `${interactGlyph} ${verb}`;
   }
   return idle;
@@ -286,6 +347,13 @@ function getCampfireClaimedList(state: SimState): string[] {
     state.claimedCampfireRewards = [];
   }
   return state.claimedCampfireRewards;
+}
+
+function getClaimedShrines(state: SimState): Record<string, ShrineChoiceId> {
+  if (!state.claimedShrines) {
+    state.claimedShrines = {};
+  }
+  return state.claimedShrines;
 }
 
 function spawnArenaAmmoSupplies(
@@ -576,6 +644,7 @@ export function createInitialSimState(
     shopStockCache: null,
     shopUpgradeBuys: { maxHp: 0, dash: 0, ammoCap: 0, power: 0 },
     claimedCampfireRewards: [],
+    claimedShrines: {},
     contactHitLastTicks: {},
     combatDryTicks: 0,
     lastKillHitstopTick: -999,
@@ -871,11 +940,17 @@ export function enterNode(state: SimState, nodeId: string): SimState {
     state.map.exitUnlocked = true;
     const altarX = tileToWorldCenter(Math.floor(state.map.width * 0.5), state.map.tileSize);
     const altarY = tileToWorldCenter(Math.floor(state.map.height * 0.5), state.map.tileSize);
+    const claimedShrines = getClaimedShrines(state);
+    const shrineKey = `${state.loopCount}:${node.id}`;
+    const priorChoice = claimedShrines[shrineKey];
+    const alreadyCleared = priorChoice !== undefined || state.clearedNodeIds.includes(node.id);
     state.shrineState = {
       altarX,
       altarY,
-      resolved: false,
-      modalOpen: true,
+      resolved: alreadyCleared,
+      modalOpen: !alreadyCleared,
+      choiceTaken: priorChoice,
+      resultText: alreadyCleared ? 'THIS NORSE SHRINE HAS ALREADY BESTOWED ITS BOON.' : undefined,
       gambleCost: 110 + node.act * 45,
       bloodCostHp: Math.max(15, Math.round(p.maxHp * 0.2)),
     };
@@ -922,11 +997,7 @@ export function enterNode(state: SimState, nodeId: string): SimState {
       goldMult: 1.0,
     };
   } else if (node.nodeType === 'infinite') {
-    const nextSpot = findNearestWalkablePos(
-      state.map,
-      state.map.exitX - 64,
-      state.map.exitY,
-    );
+    const nextSpot = findInfiniteNextWaveSpot(state.map);
     state.waveState = {
       mode: 'infinite',
       wave: 1,
@@ -1189,15 +1260,19 @@ export function triggerNextInfiniteWave(state: SimState): boolean {
  */
 export function useShrineChoice(state: SimState, choice: ShrineChoiceId): boolean {
   const ss = state.shrineState;
-  if (!ss || ss.resolved) return false;
+  const claimedShrines = getClaimedShrines(state);
+  const shrineKey = `${state.loopCount}:${state.currentNodeId}`;
+  if (!ss || ss.resolved || claimedShrines[shrineKey] !== undefined) return false;
   const p = state.player;
   const node = getOverworldNode(state.currentNodeId);
 
   switch (choice) {
     case 'blood_altar': {
-      // Sacrifice 20% Max HP (min floor 45) for a Tier+1 multi-modded weapon!
+      // Sacrifice 20% Max HP (min floor 45; requires actual blood sacrifice > 0!)
+      if (p.maxHp <= 45) return false;
       const newMax = Math.max(45, p.maxHp - ss.bloodCostHp);
       const actualSacrifice = Math.max(0, p.maxHp - newMax);
+      if (actualSacrifice <= 0) return false;
       p.maxHp = newMax;
       p.hp = Math.min(p.maxHp, Math.max(1, p.hp - Math.round(actualSacrifice * 0.5)));
 
@@ -1288,6 +1363,7 @@ export function useShrineChoice(state: SimState, choice: ShrineChoiceId): boolea
   ss.resolved = true;
   ss.choiceTaken = choice;
   ss.modalOpen = false;
+  claimedShrines[shrineKey] = choice;
   markNodeCleared(state, state.currentNodeId);
   state.map.exitUnlocked = true;
   state.events.push({ type: 'portal_open', x: state.map.exitX, y: state.map.exitY });
@@ -2267,7 +2343,7 @@ function stepBiomeTileHazards(state: SimState): void {
     } else if (!isFlier && eTile === TileKind.ShockGrid && getShockGridPhase(state.tick, etx, ety) === 'active') {
       e.status.shockTicks = Math.max(e.status.shockTicks, 45);
       if ((state.tick + e.id * 3) % 28 === 0) {
-        applyDamageToEnemy(state, e, 8, { element: 'lightning', lightningTier: 2 });
+        applyDamageToEnemy(state, e, 8, { element: 'lightning', lightningTier: 2, fromEnvironment: true });
         enemyHitAny = true;
       }
     }
@@ -2276,7 +2352,7 @@ function stepBiomeTileHazards(state: SimState): void {
       e.status.acidTicks = Math.max(e.status.acidTicks, 60);
       e.status.acidTier = Math.max(e.status.acidTier, 1);
       if ((state.tick + e.id * 7) % 30 === 0) {
-        applyDamageToEnemy(state, e, 4, { element: 'acid', acidTier: 1 });
+        applyDamageToEnemy(state, e, 4, { element: 'acid', acidTier: 1, fromEnvironment: true });
         enemyHitAny = true;
       }
     }
@@ -2320,7 +2396,7 @@ function stepBiomeTileHazards(state: SimState): void {
             const e = state.enemies[ei];
             if (e.hp <= 0 || e.aiState === 'burrowed') continue;
             if (Math.hypot(e.x - pcx, e.y - pcy) <= 15 + e.radius) {
-              applyDamageToEnemy(state, e, 28, { isMelee: true });
+              applyDamageToEnemy(state, e, 28, { fromEnvironment: true, piercesShield: true });
               enemyHitAny = true;
             }
           }
@@ -2851,15 +2927,22 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
     }
 
     // Infinite Survival Next-Wave Altar dwell / [E] push-your-luck trigger
+    // Strictly arbitrates against the unlocked Extract Hatch so standing on or
+    // closer to the Extract Hatch NEVER hijacks [E] into starting the next wave.
+    let consumedNextWaveInteract = false;
     if (ws && ws.mode === 'infinite' && ws.awaitingNextWave && !state.roomTransition) {
       const distNext = Math.hypot(p.x - ws.nextWaveX, p.y - ws.nextWaveY);
-      const interactNext = !consumedFloorInteract && distNext <= EXIT_INTERACT_RADIUS && input.interactPressed;
-      if (distNext <= EXIT_DWELL_RADIUS) {
+      const distExit = Math.hypot(p.x - state.map.exitX, p.y - state.map.exitY);
+      const closerToNext = !state.map.exitUnlocked || distNext < distExit;
+      const interactNext =
+        !consumedFloorInteract && input.interactPressed && isNextWaveInteractPreferred(state);
+      if (distNext <= EXIT_DWELL_RADIUS && closerToNext) {
         ws.nextWaveDwellTicks = Math.min(EXIT_DWELL_REQUIRED_TICKS, ws.nextWaveDwellTicks + 1);
       } else if (ws.nextWaveDwellTicks > 0) {
         ws.nextWaveDwellTicks = Math.max(0, ws.nextWaveDwellTicks - 2);
       }
       if (interactNext || ws.nextWaveDwellTicks >= EXIT_DWELL_REQUIRED_TICKS) {
+        consumedNextWaveInteract = interactNext;
         triggerNextInfiniteWave(state);
       }
     }
@@ -2947,11 +3030,22 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
         const rewardSpot = findNearestWalkablePos(state.map, state.map.exitX - 36, state.map.exitY);
         spawnPickup(state, 'chest_weapon', rewardSpot.x, rewardSpot.y);
       } else if (clearedNode.nodeType === 'arena') {
-        // Guaranteed high-tier Weapon Chest + Loose Mod payout on Wave 3 Arena clear!
+        // Guaranteed high-tier (Tier 4+ in Act 1, Tier 5+ in Loop 1+) Weapon Chest + Tier 2+ Loose Mod payout on Wave 3 Arena clear!
+        const arenaMinTier = Math.min(6, Math.max(4, clearedNode.act + 3 + state.loopCount));
         const chestSpot = findNearestWalkablePos(state.map, state.map.exitX - 28, state.map.exitY);
-        spawnPickup(state, 'chest_weapon', chestSpot.x, chestSpot.y);
+        const chestMod = pickRandomModForNode(state);
+        spawnPickup(state, 'chest_weapon', chestSpot.x, chestSpot.y, {
+          golden: true,
+          minWeaponTier: arenaMinTier,
+          mods: [chestMod],
+        });
+        let arenaLooseMod = pickRandomModForNode(state);
+        if (getModDef(arenaLooseMod).tier < 2) {
+          const highMods = MODS.filter((m) => m.tier >= 2);
+          if (highMods.length > 0) arenaLooseMod = pick(state, highMods).id;
+        }
         spawnPickup(state, 'mod', chestSpot.x + 18, chestSpot.y + 8, {
-          modId: pickRandomModForNode(state),
+          modId: arenaLooseMod,
         });
       } else if (
         clearedNode.nodeType === 'combat' &&
@@ -3011,7 +3105,11 @@ export function stepSim(state: SimState, input: InputFrame): SimState {
       const dest: 'overworld' | 'victory' =
         state.map.exitKind === 'end_run' ? 'victory' : 'overworld';
       const interactTrigger =
-        !consumedFloorInteract && distToExit <= EXIT_INTERACT_RADIUS && input.interactPressed;
+        !consumedFloorInteract &&
+        !consumedNextWaveInteract &&
+        distToExit <= EXIT_INTERACT_RADIUS &&
+        input.interactPressed &&
+        !isNextWaveInteractPreferred(state);
       if (distToExit <= EXIT_DWELL_RADIUS) {
         state.exitDwellTicks = Math.min(
           EXIT_DWELL_REQUIRED_TICKS,

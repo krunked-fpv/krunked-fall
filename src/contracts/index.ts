@@ -1064,6 +1064,7 @@ export interface PickupState {
   golden?: boolean;
   mods?: string[];
   modId?: string;
+  minWeaponTier?: number;
   opened?: boolean;
   lifeTicks: number;
 }
@@ -1392,6 +1393,7 @@ export interface SimState {
   shopUpgradeBuys?: ShopUpgradeCounts;
   shopRerollCount?: number;
   claimedCampfireRewards?: string[];
+  claimedShrines?: Record<string, ShrineChoiceId>;
   waveState?: WaveEncounterState | null;
   shrineState?: ShrineEncounterState | null;
   unlockedMemoryFragments?: BossId[];

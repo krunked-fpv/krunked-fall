@@ -39,16 +39,20 @@ import {
   damageTilesInRadius,
   drainSimEvents,
   enterNode,
+  enterOverworld,
   equipWeaponByUniqueId,
+  getExitHatchPromptText,
   getShockGridPhase,
   getSkillEffectValue,
   getSporeVentPhase,
   getTileAt,
   getWeaponModLimit,
   hashSimState,
+  isNextWaveInteractPreferred,
   openBazaarFromCampfire,
   setTileAt,
   spawnPickup,
+  startNextLoop,
   stepSim,
   tileToWorldCenter,
   triggerNextInfiniteWave,
@@ -823,5 +827,212 @@ describe('Gauntlet Leg 3C — Track 4: Repo & UI Hygiene', () => {
     const css = fs.readFileSync(path.join(ROOT, 'src/styles/main.css'), 'utf8');
     expect(css).toContain('.kf-shop-mod-card .kf-shop-row-desc');
     expect(css).toContain('-webkit-line-clamp: 3;');
+  });
+});
+
+// ============================================================================
+// SNIPER AUDIT BLOCKER REGRESSIONS (ALL 6 BLOCKERS SEALED)
+// ============================================================================
+
+describe('Gauntlet Leg 3C — Audit Blocker Regressions', () => {
+  it('Blocker 1: Infinite survival separates Next-Wave Altar from Extract Hatch and [E] at open hatch extracts cleanly on seed 2 across Acts 1–3', () => {
+    for (const nodeId of ['act1_infinite', 'act2_infinite', 'act3_infinite'] as const) {
+      const s = createInitialSimState(2, 'britta');
+      enterNode(s, nodeId);
+      skipPortIn(s);
+
+      expect(s.waveState?.mode).toBe('infinite');
+      const sep = Math.hypot(
+        s.waveState!.nextWaveX - s.map.exitX,
+        s.waveState!.nextWaveY - s.map.exitY,
+      );
+      expect(sep, `${nodeId} Next-Wave Altar must stay cleanly separated from Extract Hatch`).toBeGreaterThanOrEqual(80);
+
+      // Clear Wave 1 so both Extract Hatch and Next-Wave Altar become active
+      s.enemies.length = 0;
+      stepSim(s, createNeutralInput());
+      expect(s.map.exitUnlocked).toBe(true);
+      expect(s.waveState!.awaitingNextWave).toBe(true);
+
+      // Stand right at the center of the open Extract Hatch and press [E]
+      s.pickups.length = 0;
+      s.player.x = s.map.exitX;
+      s.player.y = s.map.exitY;
+      expect(isNextWaveInteractPreferred(s)).toBe(false);
+      expect(getExitHatchPromptText(s)).toBe('[E] EXTRACT');
+
+      stepSim(s, { ...createNeutralInput(), interactPressed: true });
+      expect(s.roomTransition?.phase, `${nodeId} [E] on open hatch must extract`).toBe('port_out');
+      expect(s.roomTransition?.destination).toBe('overworld');
+      expect(s.waveState!.wave, `${nodeId} [E] on open hatch must not trigger Wave 2`).toBe(1);
+
+      // Separate run: standing on Next-Wave Altar and pressing [E] launches Wave 2 cleanly
+      const sPush = createInitialSimState(2, 'britta');
+      enterNode(sPush, nodeId);
+      skipPortIn(sPush);
+      sPush.enemies.length = 0;
+      stepSim(sPush, createNeutralInput());
+      sPush.pickups.length = 0;
+      sPush.player.x = sPush.waveState!.nextWaveX;
+      sPush.player.y = sPush.waveState!.nextWaveY;
+      expect(isNextWaveInteractPreferred(sPush)).toBe(true);
+      stepSim(sPush, { ...createNeutralInput(), interactPressed: true });
+      expect(sPush.roomTransition).toBeNull();
+      expect(sPush.waveState!.wave).toBe(2);
+      expect(sPush.enemies.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('Blocker 2: Spike-plate damage is neutral environmental damage and never consumes Gustaf stealth or triggers Shadow Execution', () => {
+    const s = createInitialSimState(31031, 'gustaf');
+    enterNode(s, 'act1_keep');
+    skipPortIn(s);
+    expect(s.map.spikePlates && s.map.spikePlates.length > 0).toBe(true);
+
+    const plate = s.map.spikePlates![0];
+    const px = tileToWorldCenter(plate.tx, s.map.tileSize);
+    const py = tileToWorldCenter(plate.ty, s.map.tileSize);
+
+    // Put Gustaf far away in active Shadow Execution stealth
+    s.player.x = s.map.spawnX;
+    s.player.y = s.map.spawnY;
+    s.player.powerActiveTicks = 300;
+    s.player.isInvisible = true;
+
+    s.enemies.length = 0;
+    const foe = createEnemyState(s, 'giant', px, py);
+    foe.armor = 0;
+    const hpBefore = foe.hp;
+    s.enemies.push(foe);
+
+    // Step until spike plate arms and erupts
+    for (let t = 0; t < 35; t++) {
+      foe.x = px;
+      foe.y = py;
+      stepSim(s, createNeutralInput());
+    }
+
+    const dmgTaken = hpBefore - foe.hp;
+    expect(dmgTaken).toBe(28); // Pure environmental spike damage, NOT 112 Shadow Execution crit!
+    expect(s.player.isInvisible).toBe(true); // Gustaf's stealth stays intact!
+    expect(s.player.damageDealt).toBe(0);
+  });
+
+  it('Blocker 3 & Blocker 4: hashSimState covers unlockedMemoryFragments, secretWall alcove coordinates, and claimedShrines', () => {
+    // Blocker 3: Boss Memory Fragments perturb hashSimState (seed-3 crit/gold divergence guard)
+    const sFragA = createInitialSimState(3, 'britta');
+    const sFragB = createInitialSimState(3, 'britta');
+    sFragA.unlockedMemoryFragments = [];
+    sFragB.unlockedMemoryFragments = ['fenrir', 'skadi', 'hel', 'surtur', 'loki_body', 'krunked'];
+    expect(hashSimState(sFragA)).not.toBe(hashSimState(sFragB));
+    // Order-independent canonical sort
+    const sFragBReordered = createInitialSimState(3, 'britta');
+    sFragBReordered.unlockedMemoryFragments = ['krunked', 'loki_body', 'surtur', 'hel', 'skadi', 'fenrir'];
+    expect(hashSimState(sFragB)).toBe(hashSimState(sFragBReordered));
+
+    // Blocker 4: secretWall.alcoveTiles coordinates perturb hashSimState even when count matches
+    const sAlcoveA = createInitialSimState(31040, 'britta');
+    const sAlcoveB = createInitialSimState(31040, 'britta');
+    enterNode(sAlcoveA, 'act1_canyon');
+    enterNode(sAlcoveB, 'act1_canyon');
+    expect(sAlcoveA.map.secretWall).not.toBeNull();
+    expect(hashSimState(sAlcoveA)).toBe(hashSimState(sAlcoveB));
+    sAlcoveB.map.secretWall = {
+      ...sAlcoveB.map.secretWall!,
+      alcoveTiles: sAlcoveB.map.secretWall!.alcoveTiles.map((t, idx) =>
+        idx === 0 ? { tx: t.tx + 1, ty: t.ty } : { ...t },
+      ),
+    };
+    expect(sAlcoveB.map.secretWall.alcoveTiles.length).toBe(
+      sAlcoveA.map.secretWall!.alcoveTiles.length,
+    );
+    expect(hashSimState(sAlcoveA)).not.toBe(hashSimState(sAlcoveB));
+  });
+
+  it('Blocker 5: Wave 3 Arena Victory Chest guarantees high-tier (Tier 4+) weapon payout across seeds 1–20', () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const s = createInitialSimState(seed, 'britta');
+      enterNode(s, 'act1_arena');
+      skipPortIn(s);
+      // Clear any Wave 1 starter chests so we inspect strictly the Wave 3 Victory Chest
+      s.pickups.length = 0;
+
+      // Advance through Waves 1 -> 2 -> 3 clear
+      s.enemies.length = 0;
+      stepSim(s, createNeutralInput());
+      for (let t = 0; t < 95; t++) stepSim(s, createNeutralInput());
+      expect(s.waveState!.wave).toBe(2);
+
+      s.enemies.length = 0;
+      stepSim(s, createNeutralInput());
+      for (let t = 0; t < 95; t++) stepSim(s, createNeutralInput());
+      expect(s.waveState!.wave).toBe(3);
+
+      s.pickups.length = 0;
+      s.enemies.length = 0;
+      stepSim(s, createNeutralInput());
+
+      const victoryChest = s.pickups.find((pk) => pk.kind === 'chest_weapon');
+      expect(victoryChest, `seed ${seed} must spawn Wave 3 Victory Chest`).toBeDefined();
+      expect(victoryChest!.minWeaponTier).toBeGreaterThanOrEqual(4);
+
+      // Open the Victory Chest and confirm dropped weapon is genuinely Tier 4–6
+      collectPickupNow(s, victoryChest!);
+      const droppedWep = s.pickups.find((pk) => pk.kind === 'weapon');
+      expect(droppedWep, `seed ${seed} Victory Chest must drop weapon`).toBeDefined();
+      const wepDef = getWeaponDef(droppedWep!.weaponUniqueId!);
+      expect(
+        wepDef.weaponTier,
+        `seed ${seed} Arena Wave 3 Victory Chest dropped ${wepDef.name} (Tier ${wepDef.weaponTier}) instead of Tier 4+`,
+      ).toBeGreaterThanOrEqual(4);
+
+      const looseMod = s.pickups.find((pk) => pk.kind === 'mod');
+      expect(looseMod).toBeDefined();
+      expect(getModDef(looseMod!.modId!).tier).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it('Blocker 6: Re-entering a cleared Shrine keeps it resolved (no repeat Blood Altar farming), blocks Blood Altar at 45 Max HP floor, and refreshes cleanly on Loop 1', () => {
+    const s = createInitialSimState(32099, 'britta');
+    enterNode(s, 'act1_subway');
+    skipPortIn(s);
+    expect(s.shrineState?.resolved).toBe(false);
+    expect(s.shrineState?.modalOpen).toBe(true);
+
+    // First claim succeeds
+    const hashBeforeClaim = hashSimState(s);
+    expect(useShrineChoice(s, 'blood_altar')).toBe(true);
+    expect(s.shrineState?.resolved).toBe(true);
+    expect(hashSimState(s)).not.toBe(hashBeforeClaim);
+
+    // Leave to overworld and re-enter the exact same Shrine node
+    enterOverworld(s);
+    enterNode(s, 'act1_subway');
+    expect(s.shrineState?.resolved).toBe(true);
+    expect(s.shrineState?.modalOpen).toBe(false);
+    expect(s.shrineState?.choiceTaken).toBe('blood_altar');
+
+    // Attempt to re-claim Blood Altar, Loki's Gamble, or Forge Blessing -> all rejected
+    const pickupsBeforeRetry = s.pickups.length;
+    const hpBeforeRetry = s.player.maxHp;
+    expect(useShrineChoice(s, 'blood_altar')).toBe(false);
+    expect(useShrineChoice(s, 'loki_gamble')).toBe(false);
+    expect(useShrineChoice(s, 'forge_blessing')).toBe(false);
+    expect(s.pickups.length).toBe(pickupsBeforeRetry);
+    expect(s.player.maxHp).toBe(hpBeforeRetry);
+
+    // Even on a fresh Shrine, hitting the 45 Max HP floor refuses free Blood Altar weapons
+    const sFloor = createInitialSimState(32100, 'britta');
+    sFloor.player.maxHp = 45;
+    sFloor.player.hp = 45;
+    enterNode(sFloor, 'act1_subway');
+    expect(useShrineChoice(sFloor, 'blood_altar')).toBe(false);
+    expect(sFloor.shrineState?.resolved).toBe(false);
+
+    // Starting Loop 1 cleanly refreshes the Shrine once for the new Loop
+    startNextLoop(s);
+    enterNode(s, 'act1_subway');
+    expect(s.shrineState?.resolved).toBe(false);
+    expect(s.shrineState?.modalOpen).toBe(true);
   });
 });

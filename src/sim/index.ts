@@ -212,6 +212,7 @@ export {
   formatActRoman,
   getExitHatchPromptText,
   getHubReturnHatchPromptText,
+  isNextWaveInteractPreferred,
   createNeutralInput,
   createInitialSimState,
   drainSimEvents,

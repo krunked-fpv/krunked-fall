@@ -2024,6 +2024,8 @@ export class Overlays {
     body.className = 'kf-modal-body';
 
     const canAffordGamble = p.gold >= ss.gambleCost;
+    const canAffordBlood = p.maxHp > 45;
+    const bloodTier = Math.min(6, Math.max(2, node.act + 1 + state.loopCount));
     const choices: Array<{
       id: ShrineChoiceId;
       icon: IconName;
@@ -2044,10 +2046,11 @@ export class Overlays {
         tag: 'HIGH RISK',
         tagCls: 'kf-pill-crimson',
         title: 'BLOOD ALTAR',
-        costLine: `COST: −${ss.bloodCostHp} MAX HP`,
-        desc: `Offer 20% of your Max HP to forge a Tier+${Math.min(6, Math.max(2, node.act + 1 + state.loopCount))} weapon fitted with 2 attached Mods right at the altar.`,
-        cta: `SACRIFICE ${ss.bloodCostHp} MAX HP`,
+        costLine: canAffordBlood ? `COST: −${ss.bloodCostHp} MAX HP` : 'REQUIRES > 45 MAX HP',
+        desc: `Offer 20% of your Max HP to forge a Tier ${bloodTier}+ weapon fitted with 2 attached Mods right at the altar.`,
+        cta: canAffordBlood ? `SACRIFICE ${ss.bloodCostHp} MAX HP` : 'INSUFFICIENT VITALITY',
         btnClass: 'kf-btn kf-btn-sm kf-btn-danger',
+        disabled: !canAffordBlood,
       },
       {
         id: 'loki_gamble',
@@ -2057,7 +2060,7 @@ export class Overlays {
         tagCls: 'kf-pill-gold',
         title: "LOKI'S GAMBLE",
         costLine: `WAGER: ${ss.gambleCost}G`,
-        desc: '65% chance to win a rare Tier 3 Transformer Rune into your backpack. 35% chance to take a 20 HP shock curse + consolation mod.',
+        desc: '65% chance to win a rare Tier 3 Transformer Rune into your backpack. 35% chance to take a 15 HP curse + 50% gold refund & consolation mod.',
         cta: canAffordGamble ? `WAGER ${ss.gambleCost}G` : `NEED ${ss.gambleCost}G`,
         btnClass: 'kf-btn kf-btn-sm kf-btn-gold',
         disabled: !canAffordGamble,

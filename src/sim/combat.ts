@@ -1297,6 +1297,7 @@ export function spawnPickup(
     golden?: boolean;
     mods?: string[];
     modId?: string;
+    minWeaponTier?: number;
     vx?: number;
     vy?: number;
     lifeTicks?: number;
@@ -1361,6 +1362,7 @@ export function spawnPickup(
     golden: opts.golden,
     mods: opts.mods ? [...opts.mods] : undefined,
     modId: opts.modId,
+    minWeaponTier: opts.minWeaponTier,
     opened: false,
     lifeTicks:
       opts.lifeTicks ??
@@ -1500,6 +1502,7 @@ export interface EnemyDamageOpts {
   isDeflected?: boolean;
   fromProjectile?: boolean;
   fromAbility?: boolean;
+  fromEnvironment?: boolean;
   lifestealChance?: number;
   critChanceBonus?: number;
   forceCrit?: boolean;
@@ -1545,6 +1548,7 @@ export function applyDamageToEnemy(
   const p = state.player;
   const def = getEnemyDef(enemy.defId);
   const element = resolvePrimaryElement(opts);
+  const isEnv = Boolean(opts.fromEnvironment);
 
   let dmg = rawDamage;
   let blockedByFrontShield = false;
@@ -1640,8 +1644,8 @@ export function applyDamageToEnemy(
     dmg *= BOSS_REFLECT_DAMAGE_RESIST;
   }
 
-  // Britta Metal Berserk damage amplification (skip on boss-reflected orbs to avoid multiplicative melt spikes)
-  if (p.outcastId === 'britta' && p.powerActiveTicks > 0 && !isBossReflected) {
+  // Britta Metal Berserk damage amplification (skip on boss-reflected orbs or pure biome traps)
+  if (!isEnv && p.outcastId === 'britta' && p.powerActiveTicks > 0 && !isBossReflected) {
     const berserkMult = getSkillEffectValue(
       state.skillRanks,
       'berserk_damage_mult',
@@ -1651,9 +1655,9 @@ export function applyDamageToEnemy(
     dmg *= berserkMult;
   }
 
-  // Outcast Innate Passives (combat damage hooks):
+  // Outcast Innate Passives (combat damage hooks; never triggered by neutral biome floor traps):
   // - Trulls (Pack Hunter): +6% damage per living enemy within 140px (up to 5 foes)
-  if (p.outcastId === 'trulls' && !isBossReflected) {
+  if (!isEnv && p.outcastId === 'trulls' && !isBossReflected) {
     let nearbyFoes = 0;
     for (let ti = 0; ti < state.enemies.length; ti++) {
       const te = state.enemies[ti];
@@ -1667,20 +1671,21 @@ export function applyDamageToEnemy(
     }
   }
   // - Stellan (Kinetic Ricochet): bounced projectiles deal +22% kinetic bonus damage
-  if (p.outcastId === 'stellan' && opts.hasBounced && !isBossReflected) {
+  if (!isEnv && p.outcastId === 'stellan' && opts.hasBounced && !isBossReflected) {
     dmg *= 1.22;
   }
   // - Hilda (Sylvan Resonance): active companions amplify Hilda's elemental/status hits by +12% each
-  if (p.outcastId === 'hilda' && element !== 'none' && !isBossReflected && state.companions.length > 0) {
+  if (!isEnv && p.outcastId === 'hilda' && element !== 'none' && !isBossReflected && state.companions.length > 0) {
     dmg *= 1 + Math.min(4, state.companions.length) * 0.12;
   }
 
   // Crit calculation (base 5% + Crit King + Memory Archive + Gustaf Ambush Predator + Shadow Execution)
-  let isCrit = Boolean(opts.forceCrit);
+  let isCrit = !isEnv && Boolean(opts.forceCrit);
   let critMult = opts.critMultOverride ?? 1.75;
   const fragmentCritBonus = Math.min(0.06, (state.unlockedMemoryFragments?.length ?? 0) * 0.01);
 
   if (
+    !isEnv &&
     !isBossReflected &&
     p.outcastId === 'gustaf' &&
     p.powerActiveTicks > 0 &&
@@ -1698,6 +1703,7 @@ export function applyDamageToEnemy(
     critMult = Math.max(4.0, 4.0 * (shadowSkill > 1 ? shadowSkill * 0.55 : 1));
     p.isInvisible = false; // Direct Shadow Execution weapon strike breaks stealth on huge crit
   } else if (
+    !isEnv &&
     !isBossReflected &&
     p.outcastId === 'gustaf' &&
     (opts.fromProjectile || opts.isMelee) &&
@@ -1707,7 +1713,7 @@ export function applyDamageToEnemy(
     // Gustaf Innate Passive (Ambush Predator): first strike on unalerted/full-HP foe is a guaranteed ambush crit
     isCrit = true;
     critMult = Math.max(critMult, 1.45);
-  } else if (!isCrit && !isBossReflected) {
+  } else if (!isEnv && !isCrit && !isBossReflected) {
     const baseCrit =
       0.05 +
       fragmentCritBonus +
@@ -1725,14 +1731,14 @@ export function applyDamageToEnemy(
   // Freeze shatter bonus (+30% on crits, explosives, or melee hits)
   if (
     enemy.status.freezeTicks > 0 &&
-    (isCrit || element === 'explosive' || opts.isMelee)
+    (isCrit || element === 'explosive' || (!isEnv && opts.isMelee))
   ) {
     dmg *= 1.3;
   }
 
   // Reward tactical follow-ups: post-dash ambush shots (1.28x) and flank/back hits (1.25x)
   let tacticalTag: 'dash' | 'flank' | null = null;
-  if (!opts.isDeflected && (opts.fromProjectile || opts.isMelee) && enemy.defId !== 'training_dummy') {
+  if (!isEnv && !opts.isDeflected && (opts.fromProjectile || opts.isMelee) && enemy.defId !== 'training_dummy') {
     const dirXIn = opts.dirX ?? 0;
     const dirYIn = opts.dirY ?? 0;
     const hasDir = dirXIn * dirXIn + dirYIn * dirYIn > 0.01;
@@ -1931,35 +1937,37 @@ export function applyDamageToEnemy(
     }
   }
 
-  p.damageDealt += finalDamage;
-  if (opts.fromProjectile) {
-    p.shotsHit += 1;
-  }
+  if (!isEnv) {
+    p.damageDealt += finalDamage;
+    if (opts.fromProjectile) {
+      p.shotsHit += 1;
+    }
 
-  // Build Power ultimate charge (keep boss-reflected orbs modest so deflecting a ring cannot loop ultimates)
-  if (p.powerActiveTicks <= 0) {
-    const chargeMult = isBossReflected ? 0.04 : 0.14;
-    const meleeChargeBonus = opts.isMelee ? (opts.meleePowerChargeBonus ?? 0) : 0;
-    const chargeGain = Math.max(1, finalDamage * chargeMult) + meleeChargeBonus;
-    p.powerCharge = Math.min(p.powerChargeRequired, p.powerCharge + chargeGain);
-  }
+    // Build Power ultimate charge (keep boss-reflected orbs modest so deflecting a ring cannot loop ultimates)
+    if (p.powerActiveTicks <= 0) {
+      const chargeMult = isBossReflected ? 0.04 : 0.14;
+      const meleeChargeBonus = opts.isMelee ? (opts.meleePowerChargeBonus ?? 0) : 0;
+      const chargeGain = Math.max(1, finalDamage * chargeMult) + meleeChargeBonus;
+      p.powerCharge = Math.min(p.powerChargeRequired, p.powerCharge + chargeGain);
+    }
 
-  // Lifesteal & Britta Invigorating Berserk healing
-  if ((opts.lifestealChance ?? 0) > 0 && chance(state, opts.lifestealChance!)) {
-    const heal = Math.max(2, Math.round(finalDamage * 0.12));
-    p.hp = Math.min(p.maxHp, p.hp + heal);
-    state.events.push({
-      type: 'floating_text',
-      x: p.x,
-      y: p.y - 12,
-      text: `+${heal}`,
-      color: '#52b788',
-    });
-  }
-  if (p.outcastId === 'britta' && p.powerActiveTicks > 0) {
-    const healOnHit = getSkillEffectValue(state.skillRanks, 'berserk_heal_on_hit', 0, p.outcastId);
-    if (healOnHit > 0 && chance(state, 0.35)) {
-      p.hp = Math.min(p.maxHp, p.hp + healOnHit);
+    // Lifesteal & Britta Invigorating Berserk healing
+    if ((opts.lifestealChance ?? 0) > 0 && chance(state, opts.lifestealChance!)) {
+      const heal = Math.max(2, Math.round(finalDamage * 0.12));
+      p.hp = Math.min(p.maxHp, p.hp + heal);
+      state.events.push({
+        type: 'floating_text',
+        x: p.x,
+        y: p.y - 12,
+        text: `+${heal}`,
+        color: '#52b788',
+      });
+    }
+    if (p.outcastId === 'britta' && p.powerActiveTicks > 0) {
+      const healOnHit = getSkillEffectValue(state.skillRanks, 'berserk_heal_on_hit', 0, p.outcastId);
+      if (healOnHit > 0 && chance(state, 0.35)) {
+        p.hp = Math.min(p.maxHp, p.hp + healOnHit);
+      }
     }
   }
 
@@ -2003,8 +2011,8 @@ export function applyDamageToEnemy(
     }
   }
 
-  // Apply elemental status effects (Hilda Sylvan Resonance extends status durations by +25%)
-  const statusDurMult = p.outcastId === 'hilda' ? 1.25 : 1.0;
+  // Apply elemental status effects (Hilda Sylvan Resonance extends status durations by +25% on player hits)
+  const statusDurMult = !isEnv && p.outcastId === 'hilda' ? 1.25 : 1.0;
   if ((opts.burnTier ?? 0) > 0 && def.elementResist !== 'burn') {
     enemy.status.burnTicks = Math.max(enemy.status.burnTicks, Math.round(180 * statusDurMult));
     enemy.status.burnTier = Math.max(enemy.status.burnTier, opts.burnTier!);
@@ -2153,7 +2161,7 @@ export function applyDamageToEnemy(
     if (enemy.isBoss && enemy.bossPhase === 1 && enemy.bossId) {
       transitionBossToPhase2(state, enemy);
     } else {
-      const isDirectPlayerKill = Boolean(opts.weaponUniqueId !== undefined || opts.isMelee);
+      const isDirectPlayerKill = !isEnv && Boolean(opts.weaponUniqueId !== undefined || opts.isMelee);
       handleEnemyDeath(
         state,
         enemy,
@@ -4464,13 +4472,24 @@ export function collectPickupNow(state: SimState, pk: PickupState): boolean {
     case 'chest_weapon': {
       if (pk.opened) return false;
       pk.opened = true;
-      let wepId = pickRandomWeaponForNode(state);
-      // Run Modifier `mod_mythic_hunt`: guarantees Mythic Tier 5-6 arsenal chest payout
-      if (runMods.mythicJuggernauts) {
-        const mythicPool = WEAPONS.filter((w) => w.weaponTier >= 5);
-        if (mythicPool.length > 0) wepId = pick(state, mythicPool).uniqueId;
+      let wepId = pk.weaponUniqueId ?? pickRandomWeaponForNode(state);
+      // Enforce guaranteed high-tier floor (e.g. Wave 3 Arena Victory Chest Tier 4+ or Mythic Hunt Tier 5-6)
+      const effectiveMinTier = Math.max(
+        pk.minWeaponTier ?? 0,
+        runMods.mythicJuggernauts ? 5 : 0,
+      );
+      if (effectiveMinTier > 0) {
+        const curDef = getWeaponDef(wepId);
+        if (curDef.weaponTier < effectiveMinTier) {
+          const highPool = WEAPONS.filter((w) => w.weaponTier >= effectiveMinTier);
+          if (highPool.length > 0) wepId = pick(state, highPool).uniqueId;
+        }
       }
-      spawnPickup(state, 'weapon', pk.x + 8, pk.y, { weaponUniqueId: wepId });
+      spawnPickup(state, 'weapon', pk.x + 8, pk.y, {
+        weaponUniqueId: wepId,
+        golden: pk.golden,
+        mods: pk.mods && pk.mods.length > 0 ? [...pk.mods] : undefined,
+      });
       spawnPickup(state, 'gold', pk.x - 8, pk.y, {
         value: runMods.greedMimicAmbush ? 42 : 25,
       });
@@ -4482,7 +4501,13 @@ export function collectPickupNow(state: SimState, pk: PickupState): boolean {
         state.events.push({ type: 'floating_text', x: pk.x, y: pk.y - 22, text: 'GREED MIMIC!', color: '#ff4d6d', scale: 1.15 });
       }
       state.events.push({ type: 'pickup_collect', kind: 'chest_weapon', x: pk.x, y: pk.y, label: 'WEAPON CHEST' });
-      state.events.push({ type: 'floating_text', x: pk.x, y: pk.y - 14, text: 'WEAPON CHEST!', color: '#00f5d4' });
+      state.events.push({
+        type: 'floating_text',
+        x: pk.x,
+        y: pk.y - 14,
+        text: (pk.minWeaponTier ?? 0) >= 4 ? 'CHAMPION CHEST!' : 'WEAPON CHEST!',
+        color: (pk.minWeaponTier ?? 0) >= 4 ? '#ffd700' : '#00f5d4',
+      });
       return false;
     }
     case 'chest_mod': {
