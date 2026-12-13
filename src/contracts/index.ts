@@ -1276,8 +1276,210 @@ export interface QaTelemetrySnapshot {
   stateHash: string;
 }
 
+export interface QaLiveWeaponInfo {
+  uniqueId: number;
+  name: string;
+  golden: boolean;
+  mods: string[];
+  ammoType: AmmoType;
+  isMelee: boolean;
+  cooldownTicks: number;
+}
+
+export interface QaLivePlayer {
+  x: number;
+  y: number;
+  screenX: number;
+  screenY: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  shield: number;
+  maxShield: number;
+  aimAngle: number;
+  aim: number;
+  gold: number;
+  xp: number;
+  xpToNext: number;
+  level: number;
+  skillPoints: number;
+  ammo: [number, number, number, number, number, number];
+  maxAmmo: [number, number, number, number, number, number];
+  activeSlot: 0 | 1;
+  activeWeaponId: number;
+  activeWeaponAmmoType: AmmoType;
+  activeWeaponIsMelee: boolean;
+  weapons: Array<QaLiveWeaponInfo | null>;
+  backpackMods: string[];
+  abilityCooldown: number;
+  abilityCharges: number;
+  powerCharge: number;
+  powerChargeRequired: number;
+  invulnTicks: number;
+  kills: number;
+  damageDealt: number;
+  shotsFired: number;
+  shotsHit: number;
+  outcastId: OutcastId;
+}
+
+export interface QaLiveEnemy {
+  id: number;
+  kind: string;
+  x: number;
+  y: number;
+  screenX: number;
+  screenY: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  aiState: EnemyState['aiState'];
+  telegraphing: boolean;
+  boss: boolean;
+  bossId: BossId | null;
+  phase: 1 | 2 | null;
+}
+
+export interface QaLiveProjectile {
+  id: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  hostile: boolean;
+  radius: number;
+  damage: number;
+}
+
+export interface QaLiveHazard {
+  kind: 'flame_lane' | 'artillery' | 'beam' | 'frost_crystal' | 'explosive_barrel' | 'lava';
+  x: number;
+  y: number;
+  x1?: number;
+  y1?: number;
+  radius: number;
+  halfWidth?: number;
+  angle?: number;
+  length?: number;
+  active: boolean;
+  ticksLeft?: number;
+}
+
+export interface QaLivePickup {
+  id: number;
+  kind: PickupState['kind'];
+  x: number;
+  y: number;
+  screenX: number;
+  screenY: number;
+  weaponId: number | null;
+  modId: string | null;
+  opened: boolean;
+  value: number;
+}
+
+export interface QaLiveExitHatch {
+  active: boolean;
+  x: number;
+  y: number;
+  screenX: number;
+  screenY: number;
+  kind: 'exit' | 'end_run';
+  hubReturnX: number | null;
+  hubReturnY: number | null;
+}
+
+export interface QaLiveObjective {
+  kind: string;
+  label: string;
+  x: number;
+  y: number;
+  screenX: number;
+  screenY: number;
+  active: boolean;
+}
+
+export interface QaLiveHubInteractable {
+  id: HubInteractable['id'];
+  label: string;
+  x: number;
+  y: number;
+  screenX: number;
+  screenY: number;
+  radius: number;
+}
+
+export interface QaLiveInteractiveButton {
+  label: string;
+  tag: string;
+  id: string | null;
+  className: string;
+  action: string | null;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  disabled: boolean;
+}
+
+export interface QaLiveShopOffer {
+  id: string;
+  kind: ShopOffer['kind'];
+  stall: ShopStallKind | null;
+  name: string;
+  price: number;
+  purchased: boolean;
+}
+
+export interface QaLiveState {
+  mode: ScreenMode;
+  screen: ScreenMode;
+  hubPanel: HubPanel;
+  paused: boolean;
+  systemOverlay: 'none' | 'options' | 'keybinds';
+  playtestDrawerOpen: boolean;
+  transitionActive: boolean;
+  blockingGameplay: boolean;
+  godMode: boolean;
+  act: ActId;
+  loopCount: number;
+  nodeId: string;
+  biome: string;
+  tick: number;
+  renderFps: number;
+  stateHash: string;
+  camera: { x: number; y: number; zoom: number };
+  player: QaLivePlayer;
+  enemies: QaLiveEnemy[];
+  projectiles: QaLiveProjectile[];
+  hazards: QaLiveHazard[];
+  pickups: QaLivePickup[];
+  exitHatch: QaLiveExitHatch;
+  objectives: QaLiveObjective[];
+  hubInteractables: QaLiveHubInteractable[];
+  map: {
+    width: number;
+    height: number;
+    tileSize: number;
+    spawnX: number;
+    spawnY: number;
+    exitX: number;
+    exitY: number;
+    tiles: number[];
+  };
+  unlockedNodes: string[];
+  clearedNodes: string[];
+  shopOffers: QaLiveShopOffer[];
+  interactiveButtons: QaLiveInteractiveButton[];
+}
+
 export interface QaTelemetryMirror {
   getSnapshot(): QaTelemetrySnapshot;
+  getState(): QaLiveState;
 }
 
 declare global {

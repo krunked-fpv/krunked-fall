@@ -99,6 +99,7 @@ import {
 } from '../ui/index.js';
 import { bindSpritePreviewPackManager } from '../ui/spritePreview.js';
 import { SaveManager } from './saveManager.js';
+import { createQaTelemetryMirror } from './qaTelemetry.js';
 
 const MAX_FRAME_DELTA_SEC = 0.1;
 const MAX_SUBSTEPS_PER_FRAME = 6;
@@ -1407,40 +1408,15 @@ export class GameApp {
   }
 
   private createQaTelemetryMirror(): QaTelemetryMirror {
-    return Object.freeze({
-      getSnapshot: () => {
-        const s = this.state;
-        const p = s.player;
-        const activeBoss = s.enemies.find((e) => e.isBoss && e.hp > 0);
-        return {
-          screenMode: s.screenMode,
-          currentNodeId: s.currentNodeId,
-          act: s.act,
-          loopCount: s.loopCount,
-          tick: s.tick,
-          paused: s.paused,
-          outcastId: p.outcastId,
-          hp: p.hp,
-          maxHp: p.maxHp,
-          shield: p.shield,
-          maxShield: p.maxShield,
-          gold: p.gold,
-          activeSlot: p.activeSlot,
-          weapons: p.weapons.map((w) =>
-            w ? { uniqueId: w.uniqueId, golden: w.golden, mods: [...w.mods] } : null,
-          ),
-          ammo: [...p.ammo] as [number, number, number, number, number, number],
-          maxAmmo: [...p.maxAmmo] as [number, number, number, number, number, number],
-          enemiesAlive: s.enemies.filter((e) => e.hp > 0).length,
-          activeBossId: s.activeBossId,
-          bossPhase: activeBoss ? activeBoss.bossPhase : null,
-          freezeActive: s.freezeStorm.active,
-          freezeIntensity: s.freezeStorm.intensity,
-          exitUnlocked: s.map.exitUnlocked,
-          fps: Number(this.smoothedFps.toFixed(1)),
-          stateHash: hashSimState(s),
-        };
-      },
+    return createQaTelemetryMirror({
+      getState: () => this.state,
+      getRenderFps: () => this.smoothedFps,
+      getSystemOverlay: () => this.ui.getSystemOverlay(),
+      isPlaytestDrawerOpen: () => this.ui.isPlaytestDrawerOpen(),
+      isTransitionActive: () => this.ui.isTransitionClosingOrHolding(),
+      isBlockingGameplay: (state) => this.ui.isBlockingGameplay(state),
+      worldToScreen: (wx, wy, state) => this.renderer.worldToScreen(wx, wy, state),
+      getUiRoot: () => this.uiRoot,
     });
   }
 
