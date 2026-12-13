@@ -17,14 +17,24 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import type { BossId, InputFrame, RuntimeMetrics, SaveData } from '../src/contracts/index.js';
-import { getBossDef } from '../src/data/index.js';
 import {
+  TileKind,
+  type BossId,
+  type EnemyState,
+  type InputFrame,
+  type RuntimeMetrics,
+  type SaveData,
+  type SimState,
+} from '../src/contracts/index.js';
+import { getBossDef, getWeaponDef } from '../src/data/index.js';
+import {
+  BEAM_WARMUP_TICKS,
   BOSS_BURST_HARD_RATIO,
   BOSS_BURST_SOFT_RATIO,
   BOSS_BURST_WINDOW_TICKS,
   EXIT_DWELL_RADIUS,
   EXIT_INTERACT_RADIUS,
+  FLAME_LANE_WARMUP_TICKS,
   applyDamageToEnemy,
   attachModToWeapon,
   createEnemyState,
@@ -35,10 +45,14 @@ import {
   enterNode,
   equipWeaponByUniqueId,
   getHubReturnHatchPromptText,
+  getTileAt,
+  hasLineOfSight,
   hashSimState,
+  isBlockingForMover,
   stepSim,
   upgradeWeaponGolden,
   verifyMapConnectivity,
+  worldToTile,
 } from '../src/sim/index.js';
 import { DEFAULT_CONTROLLER_SETTINGS } from '../src/input/index.js';
 import { computeHudSafeCardPosition, type HudObstacleRect } from '../src/ui/combatHud.js';
@@ -57,6 +71,368 @@ function skipPortIn(state: ReturnType<typeof createInitialSimState>): void {
   state.roomTransition = null;
 }
 
+function pointToSegmentDist(
+  px: number,
+  py: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+): number {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 1e-6) return Math.hypot(px - x0, py - y0);
+  const t = Math.max(0, Math.min(1, ((px - x0) * dx + (py - y0) * dy) / lenSq));
+  return Math.hypot(px - (x0 + dx * t), py - (y0 + dy * t));
+}
+
+function isSafeBossArenaPoint(state: SimState, wx: number, wy: number, pad: number): boolean {
+  const map = state.map;
+  const ts = map.tileSize;
+  const minX = ts * 1.6;
+  const maxX = (map.width - 1.6) * ts;
+  const minY = ts * 1.6;
+  const maxY = (map.height - 1.6) * ts;
+  if (wx < minX || wx > maxX || wy < minY || wy > maxY) return false;
+  const samples: ReadonlyArray<readonly [number, number]> = [
+    [0, 0],
+    [pad, 0],
+    [-pad, 0],
+    [0, pad],
+    [0, -pad],
+  ];
+  for (const [ox, oy] of samples) {
+    const tile = getTileAt(map, worldToTile(wx + ox, ts), worldToTile(wy + oy, ts));
+    if (isBlockingForMover(tile, false) || tile === TileKind.Lava || tile === TileKind.PitOrWater) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function evalBossArenaSpotCost(
+  state: SimState,
+  boss: EnemyState,
+  x: number,
+  y: number,
+  lookaheadTicks: number,
+  needAmmoType: number,
+): number {
+  const p = state.player;
+  const map = state.map;
+  const ts = map.tileSize;
+  if (!isSafeBossArenaPoint(state, x, y, p.radius + 2)) {
+    return 1e6;
+  }
+
+  let cost = 0;
+
+  // Keep slight breathing room from arena walls & flank lava channels
+  const mapW = map.width * ts;
+  const mapH = map.height * ts;
+  const edgeMargin = ts * 3.2;
+  if (x < edgeMargin) cost += (edgeMargin - x) * 4;
+  if (x > mapW - edgeMargin) cost += (x - (mapW - edgeMargin)) * 4;
+  if (y < edgeMargin) cost += (edgeMargin - y) * 4;
+  if (y > mapH - edgeMargin) cost += (y - (mapH - edgeMargin)) * 4;
+
+  // Avoid nearby lava tiles cleanly so knockback or strafing never clips a moat
+  const cxTile = worldToTile(x, ts);
+  const cyTile = worldToTile(y, ts);
+  for (let ty = cyTile - 2; ty <= cyTile + 2; ty++) {
+    for (let tx = cxTile - 2; tx <= cxTile + 2; tx++) {
+      if (getTileAt(map, tx, ty) === TileKind.Lava) {
+        const lx = (tx + 0.5) * ts;
+        const ly = (ty + 0.5) * ts;
+        const ld = Math.hypot(x - lx, y - ly);
+        if (ld < 36) cost += ((36 - ld) / 36) * 900;
+      }
+    }
+  }
+
+  // Dodge incoming hostile projectiles along their swept velocity path
+  const projHorizon = lookaheadTicks + 16;
+  for (let i = 0; i < state.projectiles.length; i++) {
+    const pr = state.projectiles[i];
+    if (pr.owner === 'player') continue;
+    const speedSq = pr.vx * pr.vx + pr.vy * pr.vy;
+    let tStar = 0;
+    if (speedSq > 1e-4) {
+      tStar = Math.max(
+        0,
+        Math.min(projHorizon, -((pr.x - x) * pr.vx + (pr.y - y) * pr.vy) / speedSq),
+      );
+    }
+    const pxAt = pr.x + pr.vx * tStar;
+    const pyAt = pr.y + pr.vy * tStar;
+    const dMin = Math.hypot(pxAt - x, pyAt - y);
+    const safeR = p.radius + pr.radius + 16;
+    if (dMin < safeR) {
+      const pen = (safeR - dMin) / safeR;
+      cost += pen * pen * (2400 / (1 + tStar * 0.08));
+    }
+    // Immediate distance check at lookaheadTicks
+    const pxNow = pr.x + pr.vx * lookaheadTicks;
+    const pyNow = pr.y + pr.vy * lookaheadTicks;
+    const dNow = Math.hypot(pxNow - x, pyNow - y);
+    if (dNow < safeR) {
+      const pen = (safeR - dNow) / safeR;
+      cost += pen * 1600;
+    }
+  }
+
+  // Dodge Krunked's flame lanes, artillery strikes, and sweeping energy beams
+  const bh = state.bossHazards;
+  if (bh) {
+    for (let i = 0; i < bh.flameLanes.length; i++) {
+      const fl = bh.flameLanes[i];
+      const elapsed = fl.maxLifeTicks - fl.lifeTicks;
+      const urgency = elapsed + lookaheadTicks >= FLAME_LANE_WARMUP_TICKS ? 1.5 : 0.9;
+      const d = pointToSegmentDist(x, y, fl.x0, fl.y0, fl.x1, fl.y1);
+      const safeR = fl.halfWidth + p.radius + 18;
+      if (d < safeR) {
+        cost += ((safeR - d) / safeR) * 3400 * urgency;
+      }
+    }
+    for (let i = 0; i < bh.strikes.length; i++) {
+      const st = bh.strikes[i];
+      const d = Math.hypot(x - st.x, y - st.y);
+      const safeR = st.radius + p.radius + 16;
+      if (d < safeR) {
+        const urgency = st.ticksLeft <= 22 ? 3.2 : 1.5;
+        cost += ((safeR - d) / safeR) * 3200 * urgency;
+      }
+    }
+    for (let i = 0; i < bh.beams.length; i++) {
+      const bm = bh.beams[i];
+      const elapsed = bm.maxLifeTicks - bm.lifeTicks;
+      const safeR = bm.halfWidth + p.radius + 20;
+      for (const dt of [0, 6, 12, 18]) {
+        const activeDt = Math.max(0, elapsed + dt - BEAM_WARMUP_TICKS);
+        const ang = bm.angle + bm.angularVel * Math.max(0, activeDt - Math.max(0, elapsed - BEAM_WARMUP_TICKS));
+        const ex = bm.originX + Math.cos(ang) * bm.length;
+        const ey = bm.originY + Math.sin(ang) * bm.length;
+        const d = pointToSegmentDist(x, y, bm.originX, bm.originY, ex, ey);
+        if (d < safeR) {
+          cost += ((safeR - d) / safeR) * (dt <= 6 ? 4200 : 2200);
+        }
+      }
+    }
+  }
+
+  // Respect boss body, charging path, telegraphs, and summoned minions
+  const distToBoss = Math.hypot(x - boss.x, y - boss.y);
+  const bossSafeR = boss.radius + p.radius + (boss.aiState === 'charge' ? 88 : 60);
+  if (distToBoss < bossSafeR) {
+    cost += ((bossSafeR - distToBoss) / bossSafeR) * 2600;
+  }
+  if (boss.aiState === 'charge') {
+    const dLine = pointToSegmentDist(x, y, boss.x, boss.y, boss.x + boss.vx * 28, boss.y + boss.vy * 28);
+    if (dLine < boss.radius + p.radius + 26) {
+      cost += 3600;
+    }
+  }
+  const tg = boss.bossTelegraph;
+  if (tg) {
+    if (tg.kind === 'circle') {
+      const d = Math.hypot(x - tg.targetX, y - tg.targetY);
+      const safeR = tg.radius + p.radius + 18;
+      if (d < safeR) cost += ((safeR - d) / safeR) * 2600;
+    } else if (tg.kind === 'ring') {
+      const d = Math.hypot(x - tg.x, y - tg.y);
+      const safeR = tg.radius + p.radius + 16;
+      if (d < safeR) cost += ((safeR - d) / safeR) * 1800;
+    } else if (tg.kind === 'line') {
+      const dx = tg.targetX - tg.x;
+      const dy = tg.targetY - tg.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const ex = tg.x + (dx / len) * Math.max(len + 40, tg.radius);
+      const ey = tg.y + (dy / len) * Math.max(len + 40, tg.radius);
+      const d = pointToSegmentDist(x, y, tg.x, tg.y, ex, ey);
+      const safeR = boss.radius + p.radius + 24;
+      if (d < safeR) cost += ((safeR - d) / safeR) * 2400;
+    }
+  }
+
+  for (let i = 0; i < state.enemies.length; i++) {
+    const e = state.enemies[i];
+    if (e.isBoss || e.hp <= 0) continue;
+    const d = Math.hypot(x - e.x, y - e.y);
+    const safeR = e.radius + p.radius + 44;
+    if (d < safeR) {
+      cost += ((safeR - d) / safeR) * 1600;
+    }
+  }
+
+  // Prefer mid-long ranged kiting distance with clear line of sight to the boss
+  const idealDist = 178;
+  cost += Math.abs(distToBoss - idealDist) * 0.65;
+  if (hasLineOfSight(map, x, y, boss.x, boss.y)) {
+    cost -= 55;
+  }
+
+  // Gently steer toward safe arena ammo / HP pickups when running low
+  const needHp = p.hp < p.maxHp * 0.85;
+  for (let i = 0; i < state.pickups.length; i++) {
+    const pk = state.pickups[i];
+    if ((needHp && pk.kind === 'hp') || (needAmmoType > 0 && pk.kind === 'ammo' && pk.ammoType === needAmmoType)) {
+      const pd = Math.hypot(x - pk.x, y - pk.y);
+      cost += pd * 0.22;
+    }
+  }
+
+  return cost;
+}
+
+function isImminentThreat(state: SimState, boss: EnemyState): boolean {
+  const p = state.player;
+  if (p.iframes > 2 || p.dashTicks > 0) return false;
+
+  for (let i = 0; i < state.projectiles.length; i++) {
+    const pr = state.projectiles[i];
+    if (pr.owner === 'player') continue;
+    const speedSq = pr.vx * pr.vx + pr.vy * pr.vy;
+    let tStar = 0;
+    if (speedSq > 1e-4) {
+      tStar = Math.max(0, Math.min(7, -((pr.x - p.x) * pr.vx + (pr.y - p.y) * pr.vy) / speedSq));
+    }
+    const d = Math.hypot(pr.x + pr.vx * tStar - p.x, pr.y + pr.vy * tStar - p.y);
+    if (d <= p.radius + pr.radius + 8) return true;
+  }
+
+  const bh = state.bossHazards;
+  if (bh) {
+    for (let i = 0; i < bh.flameLanes.length; i++) {
+      const fl = bh.flameLanes[i];
+      const elapsed = fl.maxLifeTicks - fl.lifeTicks;
+      if (
+        elapsed + 6 >= FLAME_LANE_WARMUP_TICKS &&
+        pointToSegmentDist(p.x, p.y, fl.x0, fl.y0, fl.x1, fl.y1) <= fl.halfWidth + p.radius + 5
+      ) {
+        return true;
+      }
+    }
+    for (let i = 0; i < bh.strikes.length; i++) {
+      const st = bh.strikes[i];
+      if (st.ticksLeft <= 12 && Math.hypot(p.x - st.x, p.y - st.y) <= st.radius + p.radius + 6) {
+        return true;
+      }
+    }
+    for (let i = 0; i < bh.beams.length; i++) {
+      const bm = bh.beams[i];
+      const elapsed = bm.maxLifeTicks - bm.lifeTicks;
+      if (elapsed + 6 >= BEAM_WARMUP_TICKS) {
+        for (const dt of [0, 4, 8]) {
+          const ang = bm.angle + bm.angularVel * dt;
+          const ex = bm.originX + Math.cos(ang) * bm.length;
+          const ey = bm.originY + Math.sin(ang) * bm.length;
+          if (pointToSegmentDist(p.x, p.y, bm.originX, bm.originY, ex, ey) <= bm.halfWidth + p.radius + 10) {
+            return true;
+          }
+        }
+      }
+    }
+  }
+
+  if (boss.aiState === 'charge' && Math.hypot(p.x - boss.x, p.y - boss.y) <= boss.radius + p.radius + 36) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Pure InputFrame state-aware boss pilot (ZERO HP restores, ZERO sim mutation,
+ * godMode === false). Evaluates 16 candidate movement headings + stand-still
+ * against live projectiles, boss hazards, telegraphs, walls, and lava, using
+ * Britta's Pneumatic Dash strictly when an attack is imminent.
+ */
+function steerBossDuelInput(state: SimState, boss: EnemyState, localTick: number): InputFrame {
+  const p = state.player;
+  const activeWep = p.weapons[p.activeSlot];
+  const activeDef = activeWep ? getWeaponDef(activeWep.uniqueId) : null;
+  const needAmmoType =
+    activeDef && activeDef.ammoType !== 0 && p.ammo[activeDef.ammoType] < p.maxAmmo[activeDef.ammoType] * 0.45
+      ? activeDef.ammoType
+      : 0;
+
+  const walkStep = 2.65 * 8;
+  let bestMx = 0;
+  let bestMy = 0;
+  let bestCost = evalBossArenaSpotCost(state, boss, p.x, p.y, 8, needAmmoType) + 12;
+
+  for (let i = 0; i < 16; i++) {
+    const ang = (Math.PI * 2 * i) / 16;
+    const dx = Math.cos(ang);
+    const dy = Math.sin(ang);
+    const midX = p.x + dx * (walkStep * 0.5);
+    const midY = p.y + dy * (walkStep * 0.5);
+    if (!isSafeBossArenaPoint(state, midX, midY, p.radius + 1)) continue;
+    const candX = p.x + dx * walkStep;
+    const candY = p.y + dy * walkStep;
+    const cost = evalBossArenaSpotCost(state, boss, candX, candY, 8, needAmmoType);
+    if (cost < bestCost) {
+      bestCost = cost;
+      bestMx = dx;
+      bestMy = dy;
+    }
+  }
+
+  let abilityPressed = false;
+  if (p.abilityCharges > 0 && isImminentThreat(state, boss)) {
+    const dashStep = 9.2 * 9;
+    let dashCost = Infinity;
+    let dashMx = bestMx;
+    let dashMy = bestMy;
+    for (let i = 0; i < 16; i++) {
+      const ang = (Math.PI * 2 * i) / 16;
+      const dx = Math.cos(ang);
+      const dy = Math.sin(ang);
+      const candX = p.x + dx * dashStep;
+      const candY = p.y + dy * dashStep;
+      const cost = evalBossArenaSpotCost(state, boss, candX, candY, 12, needAmmoType);
+      if (cost < dashCost) {
+        dashCost = cost;
+        dashMx = dx;
+        dashMy = dy;
+      }
+    }
+    if (dashCost < 1e5) {
+      bestMx = dashMx;
+      bestMy = dashMy;
+      abilityPressed = true;
+    }
+  }
+
+  // Clear close summoned minions before they chip the player, otherwise focus boss
+  let aimX = boss.x;
+  let aimY = boss.y;
+  let nearestMinionDist = 92;
+  for (let i = 0; i < state.enemies.length; i++) {
+    const e = state.enemies[i];
+    if (e.isBoss || e.hp <= 0) continue;
+    const d = Math.hypot(e.x - p.x, e.y - p.y);
+    if (d < nearestMinionDist && hasLineOfSight(state.map, p.x, p.y, e.x, e.y)) {
+      nearestMinionDist = d;
+      aimX = e.x;
+      aimY = e.y;
+    }
+  }
+
+  const targetIsVulnerable = boss.aiState !== 'phase_shift' || nearestMinionDist < 92;
+
+  return makeInput({
+    moveX: bestMx,
+    moveY: bestMy,
+    aimWorldX: aimX,
+    aimWorldY: aimY,
+    firePrimary: targetIsVulnerable,
+    firePrimaryPressed: targetIsVulnerable && localTick % 3 === 0,
+    powerPressed: targetIsVulnerable && p.powerCharge >= p.powerChargeRequired,
+    abilityPressed,
+  });
+}
+
 function runBossDuel(opts: {
   seed: number;
   weaponId: number;
@@ -68,6 +444,11 @@ function runBossDuel(opts: {
   p2Ticks: number;
   bossDefeated: boolean;
   peak1sDmg: number;
+  shotsHit: number;
+  burstCappedTicks: number;
+  finalHp: number;
+  godMode: boolean;
+  screenMode: SimState['screenMode'];
   finalHash: string;
 } {
   const state = createInitialSimState(opts.seed, 'britta');
@@ -83,47 +464,29 @@ function runBossDuel(opts: {
     state.player.ammo[a] = state.player.maxAmmo[a];
   }
   enterNode(state, getBossDef(opts.bossId).nodeId);
-  skipPortIn(state);
+  for (let i = 0; i < 90 && state.roomTransition; i++) {
+    stepSim(state, createNeutralInput());
+  }
   drainSimEvents(state);
 
   let p1Start = -1;
   let p2Start = -1;
   let endTick = -1;
   let bossDefeated = false;
+  let burstCappedTicks = 0;
   const rolling1s: number[] = [];
   let peak1sDmg = 0;
 
-  for (let t = 0; t < 1800; t++) {
+  for (let t = 0; t < 2400; t++) {
     const boss = state.enemies.find((e) => e.isBoss && e.hp > 0);
     if (!boss) break;
 
-    const dx = boss.x - state.player.x;
-    const dy = boss.y - state.player.y;
-    const dist = Math.hypot(dx, dy) || 1;
-    const orbitSign = Math.floor(t / 70) % 2 === 0 ? 1 : -1;
-    const radial = dist > 110 ? 0.8 : dist < 72 ? -0.75 : 0;
-    const mx = (dx / dist) * radial + (-dy / dist) * 0.78 * orbitSign;
-    const my = (dy / dist) * radial + (dx / dist) * 0.78 * orbitSign;
-    const mag = Math.hypot(mx, my) || 1;
+    const input = steerBossDuelInput(state, boss, t);
+    stepSim(state, input);
 
-    // Keep test focused on sustained offensive output (godMode remains false)
-    if (state.player.hp < state.player.maxHp * 0.45) {
-      state.player.hp = state.player.maxHp;
+    if ((boss.bossBurstDamageInWindow ?? 0) >= Math.round(boss.maxHp * BOSS_BURST_SOFT_RATIO)) {
+      burstCappedTicks += 1;
     }
-
-    stepSim(
-      state,
-      makeInput({
-        moveX: mx / mag,
-        moveY: my / mag,
-        aimWorldX: boss.x,
-        aimWorldY: boss.y,
-        firePrimary: true,
-        firePrimaryPressed: t % 3 === 0,
-        powerPressed: state.player.powerCharge >= state.player.powerChargeRequired,
-        abilityPressed: t % 90 === 0,
-      }),
-    );
 
     let tickDmg = 0;
     const evs = drainSimEvents(state);
@@ -155,6 +518,11 @@ function runBossDuel(opts: {
     p2Ticks: p2Start >= 0 && endTick >= 0 ? endTick - p2Start : -1,
     bossDefeated,
     peak1sDmg,
+    shotsHit: state.player.shotsHit,
+    burstCappedTicks,
+    finalHp: state.player.hp,
+    godMode: state.godMode,
+    screenMode: state.screenMode,
     finalHash: hashSimState(state),
   };
 }
@@ -179,9 +547,15 @@ describe('Gauntlet Leg 1 — Track 1: Boss Adaptive Burst-Damage Armor (Act III 
     });
 
     expect(smartstormSurturA.finalHash).toBe(smartstormSurturB.finalHash);
+    expect(smartstormSurturA.godMode).toBe(false);
+    expect(smartstormSurturA.finalHp).toBeGreaterThan(0);
     expect(smartstormSurturA.bossDefeated).toBe(true);
+    expect(smartstormSurturA.shotsHit).toBeGreaterThanOrEqual(300);
+    expect(smartstormSurturA.burstCappedTicks).toBeGreaterThanOrEqual(200);
     expect(smartstormSurturA.p1Ticks).toBeGreaterThanOrEqual(240); // >= 4.0s
+    expect(smartstormSurturA.p1Ticks).toBeLessThanOrEqual(360);
     expect(smartstormSurturA.p2Ticks).toBeGreaterThanOrEqual(240); // >= 4.0s
+    expect(smartstormSurturA.p2Ticks).toBeLessThanOrEqual(480);
 
     const smartstormKrunked = runBossDuel({
       seed: 777001,
@@ -190,9 +564,16 @@ describe('Gauntlet Leg 1 — Track 1: Boss Adaptive Burst-Damage Armor (Act III 
       mods,
       bossId: 'krunked',
     });
+    expect(smartstormKrunked.godMode).toBe(false);
+    expect(smartstormKrunked.finalHp).toBeGreaterThan(0);
+    expect(smartstormKrunked.screenMode).toBe('victory');
     expect(smartstormKrunked.bossDefeated).toBe(true);
+    expect(smartstormKrunked.shotsHit).toBeGreaterThanOrEqual(300);
+    expect(smartstormKrunked.burstCappedTicks).toBeGreaterThanOrEqual(200);
     expect(smartstormKrunked.p1Ticks).toBeGreaterThanOrEqual(240);
+    expect(smartstormKrunked.p1Ticks).toBeLessThanOrEqual(360);
     expect(smartstormKrunked.p2Ticks).toBeGreaterThanOrEqual(240);
+    expect(smartstormKrunked.p2Ticks).toBeLessThanOrEqual(480);
 
     for (const outlierId of [1091, 1046]) {
       const res = runBossDuel({
@@ -202,9 +583,15 @@ describe('Gauntlet Leg 1 — Track 1: Boss Adaptive Burst-Damage Armor (Act III 
         mods,
         bossId: 'surtur',
       });
+      expect(res.godMode, `weapon #${outlierId} must stay godMode=false`).toBe(false);
+      expect(res.finalHp, `weapon #${outlierId} must finish alive without heals`).toBeGreaterThan(0);
       expect(res.bossDefeated, `weapon #${outlierId} must still defeat Surtur cleanly`).toBe(true);
+      expect(res.shotsHit, `weapon #${outlierId} sustained offensive hits`).toBeGreaterThanOrEqual(300);
+      expect(res.burstCappedTicks, `weapon #${outlierId} active burst armor ticks`).toBeGreaterThanOrEqual(200);
       expect(res.p1Ticks, `weapon #${outlierId} P1 ticks`).toBeGreaterThanOrEqual(240);
+      expect(res.p1Ticks, `weapon #${outlierId} P1 ticks not stalled`).toBeLessThanOrEqual(360);
       expect(res.p2Ticks, `weapon #${outlierId} P2 ticks`).toBeGreaterThanOrEqual(240);
+      expect(res.p2Ticks, `weapon #${outlierId} P2 ticks not stalled`).toBeLessThanOrEqual(480);
     }
   });
 
