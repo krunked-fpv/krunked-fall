@@ -68,8 +68,23 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           const normalized = id.replace(/\\/g, '/');
-          if (normalized.includes('/src/data/')) {
+          if (normalized.includes('/src/data/') || normalized.includes('/src/contracts/')) {
             return 'data';
+          }
+          if (normalized.includes('/src/sim/')) {
+            return 'sim';
+          }
+          if (normalized.includes('/src/assets/')) {
+            return 'assets';
+          }
+          if (normalized.includes('/src/render/')) {
+            return 'render';
+          }
+          if (normalized.includes('/src/audio/')) {
+            return 'audio';
+          }
+          if (normalized.includes('/src/ui/') || normalized.includes('/src/input/')) {
+            return 'ui';
           }
           return undefined;
         },

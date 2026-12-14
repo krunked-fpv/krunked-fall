@@ -2,8 +2,10 @@
 // KRUNKEDFALL — Headless Audio Engine & Built-In Asset Pack Verification
 // ============================================================================
 
-import { describe, expect, it } from 'vitest';
-import { LOGICAL_HEIGHT, LOGICAL_WIDTH, type SimEvent } from '../src/contracts/index.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LOGICAL_HEIGHT, LOGICAL_WIDTH, type PackManifest, type SimEvent } from '../src/contracts/index.js';
 import {
   buildBuiltinPackPages,
   getBuiltinFontAtlas,
@@ -17,7 +19,9 @@ import {
   resolveSynthTheme,
   type UiSoundKind,
 } from '../src/audio/index.js';
+import { PackManager } from '../src/render/packManager.js';
 import { BOSSES, OVERWORLD_NODES, collectAllLogicalAssetKeys } from '../src/data/index.js';
+import { FakeAudioContext } from './fakeAudioContext.js';
 
 describe('KRUNKEDFALL Headless Audio Engine & Built-In Pack', () => {
   it('manages headless AudioEngine lifecycle, volume clamping, and Intro -> A -> B -> Outro music state machine', () => {
@@ -255,5 +259,237 @@ describe('KRUNKEDFALL Headless Audio Engine & Built-In Pack', () => {
     expect(font.rgba.byteLength).toBe(font.width * font.height * 4);
     expect(measurePixelText('KRUNKEDFALL', 1).width).toBeGreaterThan(40);
     expect(measurePixelText('KRUNKEDFALL', 2).height).toBeGreaterThan(10);
+  });
+});
+
+describe('Custom Pack Audio-Reload Cache Preservation', () => {
+  const realAudioContext = (globalThis as any).AudioContext;
+
+  beforeEach(() => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'],
+    });
+    (globalThis as any).AudioContext = FakeAudioContext;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    (globalThis as any).AudioContext = realAudioContext;
+    FakeAudioContext.last = null;
+  });
+
+  function makeCustomPackFiles(versionTag: string): File[] {
+    const manifest: PackManifest = {
+      packType: 'custom',
+      version: 1,
+      logicalWidth: LOGICAL_WIDTH,
+      logicalHeight: LOGICAL_HEIGHT,
+      pageCount: 1,
+      pages: [{ index: 0, file: 'pages/page0.png', width: 16, height: 16 }],
+      sprites: {
+        spr_test: {
+          id: 1,
+          name: 'spr_test',
+          width: 16,
+          height: 16,
+          originX: 8,
+          originY: 8,
+          bbox: [0, 0, 16, 16],
+          frames: [
+            {
+              page: 0,
+              srcX: 0,
+              srcY: 0,
+              srcW: 16,
+              srcH: 16,
+              tgtX: 0,
+              tgtY: 0,
+              tgtW: 16,
+              tgtH: 16,
+              boundW: 16,
+              boundH: 16,
+            },
+          ],
+        },
+      },
+      sounds: {
+        sfx_ui_click: { file: `sounds/click_${versionTag}.wav`, volume: 1, pitch: 1 },
+      },
+      spriteIdToName: { '1': 'spr_test' },
+      soundIdToName: {},
+      music: {
+        music_hub_a: `music/hub_${versionTag}.ogg`,
+      },
+      fonts: {},
+      logicalAliases: {},
+    };
+    const makeFile = (rel: string, body: string, type: string): File => {
+      const f = new File([body], path.basename(rel), { type });
+      Object.defineProperty(f, 'webkitRelativePath', { value: `pack/${rel}` });
+      return f;
+    };
+    return [
+      makeFile('manifest.json', JSON.stringify(manifest), 'application/json'),
+      makeFile('pages/page0.png', 'PNG', 'image/png'),
+      makeFile(`sounds/click_${versionTag}.wav`, `WAV-${versionTag}`, 'audio/wav'),
+      makeFile(`music/hub_${versionTag}.ogg`, `OGG-${versionTag}`, 'audio/ogg'),
+    ];
+  }
+
+  it('preserves decoded SFX and music buffers across same-pack refreshes and clears cleanly on real pack switches', async () => {
+    let fetchCount = 0;
+    const fetchedUrls: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      fetchCount++;
+      fetchedUrls.push(url);
+      return { ok: true, arrayBuffer: async () => new ArrayBuffer(16) };
+    });
+
+    const engine = new AudioEngine({ ...DEFAULT_AUDIO_SETTINGS });
+    engine.unlock();
+    const ctx = FakeAudioContext.last!;
+    const decodeSpy = vi.spyOn(ctx, 'decodeAudioData');
+
+    const packManager = new PackManager();
+    const stableResolver = (key: string, kind: 'sfx' | 'music') =>
+      packManager.resolveAudioUrl(key, kind);
+
+    // Mount Custom Pack v1 and sync audio engine
+    const importedV1 = await packManager.loadCustomPackFromFiles(makeCustomPackFiles('v1'));
+    expect(importedV1.ok).toBe(true);
+    const v1PackId = packManager.getAudioPackIdentity();
+    expect(v1PackId).toMatch(/^custom:blob:\d+$/);
+
+    engine.setPackSource(packManager.getMode(), stableResolver, v1PackId);
+
+    // Warm both music and SFX caches for pack v1
+    engine.setMusic('music_hub', 'a');
+    await vi.advanceTimersByTimeAsync(10);
+    engine.playUi('click'); // triggers background SFX fetch+decode
+    await vi.advanceTimersByTimeAsync(10);
+
+    const liveMusicBefore = [...ctx.live].find((n) => n.buffer?.duration === 30);
+    expect(liveMusicBefore).toBeDefined();
+    expect(fetchCount).toBe(2);
+    expect(decodeSpy).toHaveBeenCalledTimes(2);
+
+    // Second click after warm-cache must play the decoded Custom Pack buffer directly (0 new fetches)
+    const bufferSourcesBeforeHit1 = ctx.nodes('buffer').length;
+    vi.advanceTimersByTime(60);
+    engine.playUi('click');
+    await vi.advanceTimersByTimeAsync(10);
+    expect(ctx.nodes('buffer').length).toBeGreaterThan(bufferSourcesBeforeHit1);
+    expect(fetchCount).toBe(2);
+    expect(decodeSpy).toHaveBeenCalledTimes(2);
+
+    // Simulate same-pack refreshes: re-selecting 'custom' mode, texture-page onChange refresh,
+    // and passing the same pack identity repeatedly
+    await packManager.setMode('custom');
+    expect(packManager.getAudioPackIdentity()).toBe(v1PackId);
+    engine.setPackSource('custom', stableResolver, v1PackId);
+    engine.setPackSource('custom', (k, kind) => packManager.resolveAudioUrl(k, kind), v1PackId);
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Active custom music deck must remain uninterrupted and caches intact
+    expect(ctx.live.has(liveMusicBefore!)).toBe(true);
+    expect(liveMusicBefore!.stopAt).toBe(Infinity);
+    expect(fetchCount).toBe(2);
+    expect(decodeSpy).toHaveBeenCalledTimes(2);
+
+    // Another UI click still hits the preserved decoded SFX cache (plays custom buffer, 0 new fetches)
+    const bufferSourcesBeforeHit2 = ctx.nodes('buffer').length;
+    vi.advanceTimersByTime(60);
+    engine.playUi('click');
+    await vi.advanceTimersByTimeAsync(10);
+    expect(ctx.nodes('buffer').length).toBeGreaterThan(bufferSourcesBeforeHit2);
+    expect(fetchCount).toBe(2);
+    expect(decodeSpy).toHaveBeenCalledTimes(2);
+
+    // Real pack switch #1: mounting a brand-new Custom Pack v2 bumps identity and clears caches
+    const importedV2 = await packManager.loadCustomPackFromFiles(makeCustomPackFiles('v2'));
+    expect(importedV2.ok).toBe(true);
+    const v2PackId = packManager.getAudioPackIdentity();
+    expect(v2PackId).not.toBe(v1PackId);
+
+    engine.setPackSource('custom', stableResolver, v2PackId);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(fetchCount).toBe(3); // music_hub re-fetched for v2
+    expect(decodeSpy).toHaveBeenCalledTimes(3);
+
+    vi.advanceTimersByTime(60);
+    engine.playUi('click');
+    await vi.advanceTimersByTimeAsync(10);
+    expect(fetchCount).toBe(4); // click SFX re-fetched for v2
+    expect(decodeSpy).toHaveBeenCalledTimes(4);
+
+    // Real pack switch #2: switching to Built-In and back to Custom v2 invalidates & re-fetches
+    await packManager.setMode('builtin');
+    expect(packManager.getAudioPackIdentity()).toBe('builtin');
+    engine.setPackSource('builtin', undefined, 'builtin');
+    await vi.advanceTimersByTimeAsync(10);
+
+    await packManager.setMode('custom');
+    engine.setPackSource('custom', stableResolver, packManager.getAudioPackIdentity());
+    await vi.advanceTimersByTimeAsync(10);
+    expect(fetchCount).toBe(5);
+    expect(decodeSpy).toHaveBeenCalledTimes(5);
+
+    engine.dispose();
+    packManager.dispose();
+  });
+
+  it('ignores stale in-flight decodes that resolve after switching packs', async () => {
+    let resolveSlowFetch: ((v: { ok: boolean; arrayBuffer: () => Promise<ArrayBuffer> }) => void) | null = null;
+    let callNum = 0;
+    vi.stubGlobal('fetch', (_url: string) => {
+      callNum++;
+      if (callNum === 1) {
+        return new Promise((resolve) => {
+          resolveSlowFetch = resolve;
+        });
+      }
+      return Promise.resolve({ ok: true, arrayBuffer: async () => new ArrayBuffer(16) });
+    });
+
+    const engine = new AudioEngine({ ...DEFAULT_AUDIO_SETTINGS });
+    engine.unlock();
+    const ctx = FakeAudioContext.last!;
+    const decodeSpy = vi.spyOn(ctx, 'decodeAudioData');
+
+    const sharedUrlResolver = (key: string, kind: 'sfx' | 'music') =>
+      kind === 'music' && key === 'music_hub_a' ? '/.krunkedfall-assets/music/hub.ogg' : null;
+
+    engine.setPackSource('custom', sharedUrlResolver, 'custom:dev:1');
+    engine.setMusic('music_hub', 'a');
+    expect(callNum).toBe(1);
+
+    // Switch to builtin while pack 1's fetch is still pending
+    engine.setPackSource('builtin', undefined, 'builtin');
+
+    // Now the stale pack 1 fetch finishes — it must NOT decode or populate the cache
+    resolveSlowFetch!({ ok: true, arrayBuffer: async () => new ArrayBuffer(16) });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(decodeSpy).toHaveBeenCalledTimes(0);
+
+    // Switching to pack 2 using the same dev URL must fetch & decode fresh (not hit stale cache)
+    engine.setPackSource('custom', sharedUrlResolver, 'custom:dev:2');
+    await vi.advanceTimersByTimeAsync(10);
+    expect(callNum).toBe(2);
+    expect(decodeSpy).toHaveBeenCalledTimes(1);
+
+    engine.dispose();
+  });
+
+  it('keeps GameApp.syncAudioPackSource bound to a stable resolver and pack identity', () => {
+    const gameAppSrc = fs.readFileSync(path.resolve(__dirname, '../src/app/gameApp.ts'), 'utf8');
+    expect(gameAppSrc).toContain('private readonly customAudioUrlResolver: AudioUrlResolver');
+    expect(gameAppSrc).toContain('this.packManager.getAudioPackIdentity()');
+    const syncBody = gameAppSrc.slice(
+      gameAppSrc.indexOf('private syncAudioPackSource()'),
+      gameAppSrc.indexOf('private startKeybindCapture('),
+    );
+    expect(syncBody).toContain('this.customAudioUrlResolver');
+    expect(syncBody).not.toContain('=> this.packManager.resolveAudioUrl');
   });
 });

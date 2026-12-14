@@ -1554,7 +1554,7 @@ export class Overlays {
                 ${renderModCategoryBadge(mDef.category, mDef.tier)}
                 ${tags}
               </div>
-              <div class="kf-shop-insp-sub">${mDef.description} · ${destHint}</div>
+              <div class="kf-shop-insp-sub">${destHint}</div>
             </div>
           </div>
           <div class="kf-shop-insp-deltas">${pills || '<span class="kf-shop-insp-sub">Passive rune effect applied while equipped.</span>'}</div>

@@ -118,6 +118,8 @@ export class AudioEngine {
   private readonly synthMusic = new SynthMusicEngine();
 
   private packMode: AssetPackMode = 'builtin';
+  private packIdentity: string | null = 'builtin';
+  private packSourceEpoch = 0;
   private resolveAudioUrl: AudioUrlResolver | null = null;
 
   // Dynamic Music State Machine
@@ -216,15 +218,30 @@ export class AudioEngine {
 
   /**
    * Switch live between Built-In Krunked Synth and Custom Pack (.ogg / .wav) audio.
+   * Preserves decoded audio caches when mode and mounted pack identity are unchanged.
    */
-  public setPackSource(mode: AssetPackMode, resolveAudioUrl?: AudioUrlResolver): void {
+  public setPackSource(
+    mode: AssetPackMode,
+    resolveAudioUrl?: AudioUrlResolver,
+    packId?: string,
+  ): void {
     if (this.disposed) return;
-    const nextResolver = resolveAudioUrl ?? null;
-    const changed = this.packMode !== mode || this.resolveAudioUrl !== nextResolver;
+    const nextResolver = mode === 'custom' ? (resolveAudioUrl ?? null) : null;
+    const nextPackIdentity = mode === 'builtin' ? 'builtin' : (packId ?? null);
+    const identityChanged =
+      nextPackIdentity !== null || this.packIdentity !== null
+        ? this.packIdentity !== nextPackIdentity
+        : this.resolveAudioUrl !== nextResolver;
+    const changed = this.packMode !== mode || identityChanged;
+
     this.packMode = mode;
+    this.packIdentity = nextPackIdentity;
     this.resolveAudioUrl = nextResolver;
 
     if (!changed) return;
+
+    // Advance pack epoch so stale in-flight decodes from a previous pack are ignored
+    this.packSourceEpoch++;
 
     // Clear URL caches when switching source so fresh Blob/dev URLs take effect immediately
     this.sfxBufferCache.clear();
@@ -858,6 +875,7 @@ export class AudioEngine {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.packSourceEpoch++;
     this.musicTransitionToken++;
     this.ambienceTransitionToken++;
 
@@ -1220,8 +1238,14 @@ export class AudioEngine {
     this.synthMusic.play(themeKey, stem, fadeOutSec, fadeInSec);
     if (!customUrl || cached === null) return;
 
+    const epoch = this.packSourceEpoch;
     void this.fetchAndDecodeBuffer(customUrl, 'music').then((buf) => {
-      if (this.disposed || token !== this.musicTransitionToken || this.packMode !== 'custom') {
+      if (
+        this.disposed ||
+        token !== this.musicTransitionToken ||
+        epoch !== this.packSourceEpoch ||
+        this.packMode !== 'custom'
+      ) {
         return;
       }
       if (!buf || !this.ctx || !this.musicBus) {
@@ -1341,8 +1365,14 @@ export class AudioEngine {
 
     this.synthMusic.setAmbience(key, crossfadeSec);
 
+    const epoch = this.packSourceEpoch;
     void this.fetchAndDecodeBuffer(customUrl, 'music').then((buf) => {
-      if (this.disposed || token !== this.ambienceTransitionToken || this.packMode !== 'custom') {
+      if (
+        this.disposed ||
+        token !== this.ambienceTransitionToken ||
+        epoch !== this.packSourceEpoch ||
+        this.packMode !== 'custom'
+      ) {
         return;
       }
       if (!buf || !this.ctx || !this.ambienceBus) return;
@@ -1396,7 +1426,8 @@ export class AudioEngine {
       return Promise.resolve(cache.get(url) ?? null);
     }
 
-    const existing = this.inflightBuffers.get(url);
+    const inflightKey = `${kind}:${url}`;
+    const existing = this.inflightBuffers.get(inflightKey);
     if (existing) return existing;
 
     const ctx = this.ctx;
@@ -1404,27 +1435,35 @@ export class AudioEngine {
       return Promise.resolve(null);
     }
 
-    const promise = (async (): Promise<AudioBuffer | null> => {
+    const epoch = this.packSourceEpoch;
+    let promise!: Promise<AudioBuffer | null>;
+    promise = (async (): Promise<AudioBuffer | null> => {
       try {
         const response = await fetch(url);
+        if (this.disposed || epoch !== this.packSourceEpoch) return null;
         if (!response.ok) {
           this.putCache(cache, url, null, kind);
           return null;
         }
         const arrayBuf = await response.arrayBuffer();
-        if (this.disposed || !this.ctx) return null;
+        if (this.disposed || !this.ctx || epoch !== this.packSourceEpoch) return null;
         const decoded = await this.ctx.decodeAudioData(arrayBuf.slice(0));
+        if (this.disposed || epoch !== this.packSourceEpoch) return null;
         this.putCache(cache, url, decoded, kind);
         return decoded;
       } catch {
-        this.putCache(cache, url, null, kind);
+        if (!this.disposed && epoch === this.packSourceEpoch) {
+          this.putCache(cache, url, null, kind);
+        }
         return null;
       } finally {
-        this.inflightBuffers.delete(url);
+        if (this.inflightBuffers.get(inflightKey) === promise) {
+          this.inflightBuffers.delete(inflightKey);
+        }
       }
     })();
 
-    this.inflightBuffers.set(url, promise);
+    this.inflightBuffers.set(inflightKey, promise);
     return promise;
   }
 

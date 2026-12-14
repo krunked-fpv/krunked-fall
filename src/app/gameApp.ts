@@ -91,7 +91,7 @@ import {
   WebGL2Renderer,
   type CustomPackImportResult,
 } from '../render/index.js';
-import { AudioEngine } from '../audio/index.js';
+import { AudioEngine, type AudioUrlResolver } from '../audio/index.js';
 import { InputManager, type KeybindAction } from '../input/index.js';
 import {
   UiManager,
@@ -140,6 +140,8 @@ export class GameApp {
   private cheatInfiniteAmmo = false;
   private cheatZeroCooldowns = false;
   private wasBlockingGameplay = true;
+  private readonly customAudioUrlResolver: AudioUrlResolver = (key, kind) =>
+    this.packManager.resolveAudioUrl(key, kind);
 
   constructor(
     appRoot: HTMLElement,
@@ -1202,9 +1204,8 @@ export class GameApp {
     const mode = this.packManager.getMode();
     this.audio.setPackSource(
       mode,
-      mode === 'custom'
-        ? (key, kind) => this.packManager.resolveAudioUrl(key, kind)
-        : undefined,
+      mode === 'custom' ? this.customAudioUrlResolver : undefined,
+      this.packManager.getAudioPackIdentity(),
     );
   }
 

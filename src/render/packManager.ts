@@ -269,6 +269,7 @@ export class PackManager {
   // Custom pack (from dev server OR IndexedDB / Folder Picker)
   private customManifest: PackManifest | null = null;
   private customSourceKind: 'none' | 'dev' | 'blob' = 'none';
+  private customPackRevision = 0;
   private customPageBlobs = new Map<string, Blob>();
   private customAudioUrls = new Map<string, string>();
   private customPageTextures = new Map<number, WebGLTexture>();
@@ -400,6 +401,18 @@ export class PackManager {
     return this.mode;
   }
 
+  /**
+   * Stable identity string for the currently active audio pack backing.
+   * Changes only when switching modes or mounting/clearing a distinct Custom Pack,
+   * never when texture pages finish loading or when re-selecting the active mode.
+   */
+  getAudioPackIdentity(): string {
+    if (this.mode !== 'custom' || !this.customManifest || this.customSourceKind === 'none') {
+      return 'builtin';
+    }
+    return `custom:${this.customSourceKind}:${this.customPackRevision}`;
+  }
+
   isCustomPackAvailable(): boolean {
     return this.customPackAvailable;
   }
@@ -449,6 +462,7 @@ export class PackManager {
               this.customManifest = manifest;
               this.customSourceKind = 'dev';
               this.customPackAvailable = true;
+              this.customPackRevision++;
               this.emitChange();
               if (this.mode === 'custom') {
                 this.warmPriorityCustomPages();
@@ -598,6 +612,7 @@ export class PackManager {
     this.customManifest = manifest;
     this.customSourceKind = 'blob';
     this.customPackAvailable = true;
+    this.customPackRevision++;
     this.emitChange();
   }
 
@@ -611,6 +626,7 @@ export class PackManager {
       this.customSourceKind = 'none';
       this.customPackAvailable = false;
       this.mode = 'builtin';
+      this.customPackRevision++;
       this.emitChange();
     }
   }
@@ -1069,6 +1085,7 @@ export class PackManager {
     this.fontTexture = null;
     this.clearCustomTextures();
     this.revokeCustomAudioUrls();
+    this.customPackRevision++;
     this.gl = null;
   }
 }
